@@ -651,7 +651,7 @@ async function updateRingkasan(conversationId, aiKey, aiBase) {
     const ringkasan = await callClaude(
       'Buat ringkasan singkat percakapan CS ini dalam 3-5 kalimat bahasa Indonesia. Fokus pada: keluhan customer, produk yang dibahas, tahap percakapan (konsultasi/tertarik/mau beli/sudah order), dan data yang sudah terkumpul (nama/HP/alamat). Singkat dan padat.',
       [{ role: 'user', content: transcript }],
-      'claude-haiku-4-5-20251001',
+      'claude-haiku-5-5',
       aiKey,
       aiBase
     );
@@ -700,13 +700,14 @@ function resolveAI(product, userAnthropicKey) {
 }
 
 /* ── CALL CLAUDE ──────────────────────────────────────────── */
-async function callClaude(systemPrompt, messages, model = 'claude-sonnet-4-6', apiKey = null, baseUrl = null) {
+async function callClaude(systemPrompt, messages, model = 'claude-haiku-5-5', apiKey = null, baseUrl = null) {
   const key = apiKey;
   if (!key) throw new Error('API key AI belum diset (cek Settings atau Product)');
   const base = baseUrl || ANTHROPIC_BASE;
 
   const FALLBACK_MODEL = 'claude-haiku-5-5';
-  const models = [model, FALLBACK_MODEL];
+  const models = model === FALLBACK_MODEL ? [model] : [model, FALLBACK_MODEL];
+  console.log(`[callClaude:v3] model=${model}, fallback=${FALLBACK_MODEL}`);
 
   for (const currentModel of models) {
     const res = await fetchWithTimeout(`${base}/v1/messages`, {
@@ -825,7 +826,7 @@ Isi field yang ada saja, kosongkan yang tidak disebutkan. Jangan mengarang.`;
     const res = await fetch(`${base}/v1/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({ model: 'claude-haiku-4-5-20251001', max_tokens: 80, messages: [{ role: 'user', content: prompt }] }),
+      body: JSON.stringify({ model: 'claude-haiku-5-5', max_tokens: 80, messages: [{ role: 'user', content: prompt }] }),
     });
     const data = await res.json();
     const raw = data.content?.[0]?.text?.trim() || '';
@@ -853,7 +854,7 @@ Jawab HANYA dengan nama kelurahan persis dari daftar di atas, atau "null" jika b
     const res = await fetch(`${base}/v1/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({ model: 'claude-sonnet-4-6', max_tokens: 50, messages: [{ role: 'user', content: prompt }] }),
+      body: JSON.stringify({ model: 'claude-haiku-5-5', max_tokens: 50, messages: [{ role: 'user', content: prompt }] }),
     });
     const data = await res.json();
     const raw = (data.content?.[0]?.text || '').trim().replace(/^["']|["']$/g, '');
@@ -1778,7 +1779,7 @@ Gaya: hangat, santai, WhatsApp, 3-4 kalimat. Gunakan "kak". Jangan pakai bullet 
     closingCustomer = await callClaude(
       'Kamu CS herbal yang hangat dan peduli. Balas singkat, natural, gaya WA.',
       [{ role: 'user', content: closingPrompt }],
-      'claude-haiku-4-5-20251001',
+      'claude-haiku-5-5',
       aiKey, aiBase
     );
   } catch(e) { closingCustomer = null; }
@@ -1872,7 +1873,7 @@ Data order:
 ${catatanLama ? `- Catatan sebelumnya: ${catatanLama}` : ''}
 
 Format: langsung isinya saja, tanpa label/prefix. Fokus pada keluhan, preferensi kurir/bayar, dan info unik yang berguna untuk order berikutnya.`;
-    const catatanBaru = await callClaude('Kamu asisten CRM. Buat catatan singkat dan padat.', [{ role: 'user', content: catatanPrompt }], 'claude-haiku-4-5-20251001', aiKey, aiBase);
+    const catatanBaru = await callClaude('Kamu asisten CRM. Buat catatan singkat dan padat.', [{ role: 'user', content: catatanPrompt }], 'claude-haiku-5-5', aiKey, aiBase);
     if (catatanBaru) {
       const catatanFinal = catatanLama ? `[Order ${orderKe}] ${catatanBaru.trim()}\n---\n${catatanLama}` : `[Order ${orderKe}] ${catatanBaru.trim()}`;
       await sbPatch('customers', `?id=eq.${customer.id}`, { catatan: catatanFinal }).catch(e => console.error('[closing] Gagal save catatan:', e.message));
@@ -2103,8 +2104,8 @@ module.exports = async function handler(req, res) {
 
     // Model AI: jika user set default_sumber di settings → pakai model sesuai itu
     // (semua chat dianggap tipe yang dipilih user, override deteksi otomatis)
-    const MODEL_SONNET = 'claude-sonnet-4-6';
-    const MODEL_HAIKU  = 'claude-haiku-4-5-20251001';
+    const MODEL_SONNET = 'claude-haiku-5-5';
+    const MODEL_HAIKU  = 'claude-haiku-5-5';
     const defaultModel = { ctwa: MODEL_HAIKU, form: MODEL_SONNET, inbound: MODEL_SONNET };
     const effectiveSumber = userDefaultSumber || sumber;
     const chatModel = defaultModel[effectiveSumber] || MODEL_SONNET;
@@ -2205,7 +2206,7 @@ module.exports = async function handler(req, res) {
             'anthropic-version': '2023-06-01',
           },
           body: JSON.stringify({
-            model: 'claude-haiku-4-5-20251001',
+            model: 'claude-haiku-5-5',
             max_tokens: 300,
             messages: [{
               role: 'user',
@@ -2349,7 +2350,7 @@ rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null j
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'x-api-key': aiKey, 'anthropic-version': '2023-06-01' },
             body: JSON.stringify({
-              model: 'claude-haiku-4-5-20251001',
+              model: 'claude-haiku-5-5',
               max_tokens: 200,
               messages: [{ role: 'user', content:
                 `Dari pesan koreksi berikut, extract perubahan data pesanan. Jawab JSON saja, tanpa penjelasan.
@@ -2519,7 +2520,7 @@ Klasifikasi pesan customer:
 - LAINNYA = pertanyaan, ngobrol, atau tidak terkait konfirmasi order
 
 Jawab SATU KATA saja.` }],
-              'claude-sonnet-4-6',
+              'claude-haiku-5-5',
               aiKey, aiBase
             );
             const cls = (classifyResult || '').trim().toUpperCase();
@@ -3643,7 +3644,15 @@ Minta customer konfirmasi apakah sudah transfer ke rekening yang benar: ${userRe
       rawReply = await callClaude(systemPrompt, history, chatModel, aiKey, aiBase);
     }
 
-    if (!rawReply) return res.status(200).json({ ok: true, skipped: 'no_reply' });
+    if (!rawReply) {
+      console.log(`[callClaude] rawReply kosong — skip`);
+      return res.status(200).json({ ok: true, skipped: 'no_reply' });
+    }
+
+    // Safety net: simpan rawReply asli — kalau processing di bawah error, tetap kirim ini
+    const _safeReply = rawReply.replace(/\[(?:ORDER_CONFIRMED|CEK_ONGKIR|WILAYAH_OK|GANTI_KURIR|ORDER_DATA|ALAMAT_OK)[^\]]*\]/g, '').trim();
+
+    try { // ← safety net — semua processing di bawah kalau error, reply tetap terkirim
 
     // ── Two-step: kelurahan resolved via pendingKec → call 1 konfirmasi, call 2 inject ongkir ──
     if (precomputedOngkir && !autoOngkirResult) {
@@ -4494,6 +4503,12 @@ ${ongkirInfo}`;
 
       // Jangan lanjut kirim reply Claude — pesan konfirmasi sudah cukup
       return res.status(200).json({ ok: true, action: 'order_confirm_sent' });
+    }
+
+    } catch (processingErr) {
+      // Safety net: processing gagal (ongkir/marker/guard error) → tetap kirim reply apa adanya
+      console.error(`[safety-net] Processing error, kirim reply apa adanya: ${processingErr.message}`);
+      reply = _safeReply || rawReply;
     }
 
     if (!reply) return res.status(200).json({ ok: true, skipped: 'empty_reply' });
