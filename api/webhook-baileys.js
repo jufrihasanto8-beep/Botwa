@@ -705,8 +705,10 @@ async function callClaude(systemPrompt, messages, model = 'claude-sonnet-4-6', a
   if (!key) throw new Error('API key AI belum diset (cek Settings atau Product)');
   const base = baseUrl || ANTHROPIC_BASE;
 
-  const maxRetries = 3;
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+  const FALLBACK_MODEL = 'claude-haiku-5-5';
+  const models = [model, FALLBACK_MODEL];
+
+  for (const currentModel of models) {
     const res = await fetchWithTimeout(`${base}/v1/messages`, {
       method: 'POST',
       headers: {
@@ -715,7 +717,7 @@ async function callClaude(systemPrompt, messages, model = 'claude-sonnet-4-6', a
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model,
+        model: currentModel,
         max_tokens: 600,
         system: systemPrompt,
         messages,
@@ -723,22 +725,20 @@ async function callClaude(systemPrompt, messages, model = 'claude-sonnet-4-6', a
     }, 30000);
     const data = await res.json();
 
-    // Rate limit / overloaded / upstream error → retry with backoff
     if (data.error) {
       const errMsg = data.error.message || data.error.type || (typeof data.error === 'string' ? data.error : '');
       const isRateLimit = res.status === 429 || res.status === 529
         || /rate.?limit|overloaded|too many|retry later/i.test(errMsg);
-      if (isRateLimit && attempt < maxRetries) {
-        const delay = Math.pow(2, attempt) * 2000 + Math.random() * 1000;
-        console.log(`[callClaude] Rate limit (${res.status}, "${errMsg.slice(0,60)}"), retry ${attempt + 1}/${maxRetries} in ${Math.round(delay / 1000)}s`);
-        await new Promise(r => setTimeout(r, delay));
-        continue;
+      if (isRateLimit && currentModel !== FALLBACK_MODEL) {
+        console.log(`[callClaude] ${currentModel} rate limited → fallback ke ${FALLBACK_MODEL}`);
+        continue; // coba model berikutnya
       }
       throw new Error(`Claude: ${errMsg}`);
     }
+    if (currentModel !== model) console.log(`[callClaude] Pakai fallback ${currentModel} (${model} rate limited)`);
     return data.content?.[0]?.text || '';
   }
-  throw new Error('Claude: Rate limit exceeded after retries');
+  throw new Error('Claude: Semua model rate limited');
 }
 
 /* ── TRANSCRIBE VOICE NOTE via Groq Whisper ──────────────────── */
