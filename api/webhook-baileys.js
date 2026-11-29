@@ -723,18 +723,19 @@ async function callClaude(systemPrompt, messages, model = 'claude-sonnet-4-6', a
     }, 30000);
     const data = await res.json();
 
-    // Rate limit (429/529) atau MWAPI upstream rate limit → retry with backoff
-    const isRateLimit = res.status === 429 || res.status === 529
-      || (data.error && /rate.?limit|overloaded|too many|retry later/i.test(data.error.message || data.error));
-    if (isRateLimit && attempt < maxRetries) {
-      const retryAfter = res.headers?.get?.('retry-after');
-      const delay = retryAfter ? Math.min(Number(retryAfter) * 1000, 30000) : (Math.pow(2, attempt) * 2000 + Math.random() * 1000);
-      console.log(`[callClaude] Rate limit (status=${res.status}), retry ${attempt + 1}/${maxRetries} in ${Math.round(delay / 1000)}s`);
-      await new Promise(r => setTimeout(r, delay));
-      continue;
+    // Rate limit / overloaded / upstream error → retry with backoff
+    if (data.error) {
+      const errMsg = data.error.message || data.error.type || (typeof data.error === 'string' ? data.error : '');
+      const isRateLimit = res.status === 429 || res.status === 529
+        || /rate.?limit|overloaded|too many|retry later/i.test(errMsg);
+      if (isRateLimit && attempt < maxRetries) {
+        const delay = Math.pow(2, attempt) * 2000 + Math.random() * 1000;
+        console.log(`[callClaude] Rate limit (${res.status}, "${errMsg.slice(0,60)}"), retry ${attempt + 1}/${maxRetries} in ${Math.round(delay / 1000)}s`);
+        await new Promise(r => setTimeout(r, delay));
+        continue;
+      }
+      throw new Error(`Claude: ${errMsg}`);
     }
-
-    if (data.error) throw new Error(`Claude: ${data.error.message}`);
     return data.content?.[0]?.text || '';
   }
   throw new Error('Claude: Rate limit exceeded after retries');
