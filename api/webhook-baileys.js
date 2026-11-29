@@ -721,7 +721,10 @@ async function callClaude(systemPrompt, messages, model = 'claude-haiku-5-5', ap
   }, 30000);
   const data = await res.json();
   if (data.error) throw new Error(`Claude: ${data.error.message || data.error.type || data.error}`);
-  return data.content?.[0]?.text || '';
+  // Ambil text block pertama (skip thinking block kalau ada)
+  const textBlock = data.content?.find(b => b.type === 'text');
+  if (!textBlock?.text) console.log(`[callClaude] Empty response, content:`, JSON.stringify(data.content?.map(b => b.type)));
+  return textBlock?.text || '';
 }
 
 /* ── TRANSCRIBE VOICE NOTE via Groq Whisper ──────────────────── */
@@ -1977,6 +1980,14 @@ module.exports = async function handler(req, res) {
     }
 
     console.log(`wa_number="${wa_number}" reply_jid="${reply_jid}" message="${message}" type="${messageType}"`);
+
+    // Skip message types yang bukan chat (protocol, reaction, dll)
+    const SKIP_TYPES = ['protocolMessage', 'reactionMessage', 'senderKeyDistributionMessage', 'ephemeralMessage'];
+    if (SKIP_TYPES.includes(messageType) || (message && message.startsWith('[protocolMessage'))) {
+      console.log(`[skip] ${messageType} — bukan chat, ga perlu diproses`);
+      return res.status(200).json({ ok: true, skipped: 'non_chat_message' });
+    }
+
     if (!reply_jid || (!message && messageType === 'text')) {
       console.warn('wa_number atau message kosong');
       return res.status(200).json({ ok: false, reason: 'empty_message' });
@@ -3627,12 +3638,13 @@ Minta customer konfirmasi apakah sudah transfer ke rekening yang benar: ${userRe
     }
 
     if (!rawReply) {
-      console.log(`[callClaude] rawReply kosong — skip`);
-      return res.status(200).json({ ok: true, skipped: 'no_reply' });
+      console.log(`[callClaude] rawReply kosong — kirim default reply`);
+      rawReply = 'Halo kak! 😊 Maaf tadi ada kendala. Ada yang bisa kakak tanyakan seputar produk kami?';
     }
 
     // Safety net: simpan rawReply asli — kalau processing di bawah error, tetap kirim ini
     const _safeReply = rawReply.replace(/\[(?:ORDER_CONFIRMED|CEK_ONGKIR|WILAYAH_OK|GANTI_KURIR|ORDER_DATA|ALAMAT_OK)[^\]]*\]/g, '').trim();
+    let reply = _safeReply; // default — akan di-overwrite di processing kalau sukses
 
     try { // ← safety net — semua processing di bawah kalau error, reply tetap terkirim
 
@@ -4115,7 +4127,7 @@ ${ongkirInfo}`;
     }
 
     // ── Bersihkan marker dari reply final (pakai /g agar semua instance terhapus) ──
-    let reply = rawReply
+    reply = rawReply
       .replace(/\[ORDER_CONFIRMED\]/g, '')
       .replace(/\[ORDER_DATA:[^\]]+\]/g, '')
       .replace(/\[KELUHAN:[^\]]+\]/g, '')
