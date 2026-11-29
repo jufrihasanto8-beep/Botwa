@@ -705,26 +705,35 @@ async function callClaude(systemPrompt, messages, model = 'claude-haiku-5-5', ap
   if (!key) throw new Error('API key AI belum diset (cek Settings atau Product)');
   const base = baseUrl || ANTHROPIC_BASE;
 
-  const res = await fetchWithTimeout(`${base}/v1/messages`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': key,
-      'anthropic-version': '2023-06-01',
-    },
-    body: JSON.stringify({
-      model,
-      max_tokens: 600,
-      system: systemPrompt,
-      messages,
-    }),
-  }, 30000);
-  const data = await res.json();
-  if (data.error) throw new Error(`Claude: ${data.error.message || data.error.type || data.error}`);
-  // Ambil text block pertama (skip thinking block kalau ada)
-  const textBlock = data.content?.find(b => b.type === 'text');
-  if (!textBlock?.text) console.log(`[callClaude] Empty response, content:`, JSON.stringify(data.content?.map(b => b.type)));
-  return textBlock?.text || '';
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const res = await fetchWithTimeout(`${base}/v1/messages`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': key,
+        'anthropic-version': '2023-06-01',
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: 600,
+        system: systemPrompt,
+        messages,
+      }),
+    }, 30000);
+    const data = await res.json();
+    if (data.error) throw new Error(`Claude: ${data.error.message || data.error.type || data.error}`);
+    // Ambil text block pertama (skip thinking block kalau ada)
+    const textBlock = data.content?.find(b => b.type === 'text');
+    if (textBlock?.text) return textBlock.text;
+    // Empty response → retry sekali
+    if (attempt === 0) {
+      console.log(`[callClaude] Empty response, retry...`);
+      await new Promise(r => setTimeout(r, 1000));
+      continue;
+    }
+    console.log(`[callClaude] Empty response after retry, content:`, JSON.stringify(data.content?.map(b => b.type)));
+  }
+  return '';
 }
 
 /* ── TRANSCRIBE VOICE NOTE via Groq Whisper ──────────────────── */
@@ -3638,8 +3647,8 @@ Minta customer konfirmasi apakah sudah transfer ke rekening yang benar: ${userRe
     }
 
     if (!rawReply) {
-      console.log(`[callClaude] rawReply kosong — kirim default reply`);
-      rawReply = 'Halo kak! 😊 Maaf tadi ada kendala. Ada yang bisa kakak tanyakan seputar produk kami?';
+      console.log(`[callClaude] rawReply kosong — skip, tidak kirim reply`);
+      return res.status(200).json({ ok: true, skipped: 'empty_reply_from_ai' });
     }
 
     // Safety net: simpan rawReply asli — kalau processing di bawah error, tetap kirim ini
