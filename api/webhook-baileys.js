@@ -705,23 +705,37 @@ async function callClaude(systemPrompt, messages, model = 'claude-sonnet-4-6', a
   if (!key) throw new Error('API key AI belum diset (cek Settings atau Product)');
   const base = baseUrl || ANTHROPIC_BASE;
 
-  const res = await fetchWithTimeout(`${base}/v1/messages`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': key,
-      'anthropic-version': '2023-06-01',
-    },
-    body: JSON.stringify({
-      model,
-      max_tokens: 600,
-      system: systemPrompt,
-      messages,
-    }),
-  }, 30000); // 30 detik timeout untuk AI
-  const data = await res.json();
-  if (data.error) throw new Error(`Claude: ${data.error.message}`);
-  return data.content?.[0]?.text || '';
+  const maxRetries = 3;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const res = await fetchWithTimeout(`${base}/v1/messages`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': key,
+        'anthropic-version': '2023-06-01',
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: 600,
+        system: systemPrompt,
+        messages,
+      }),
+    }, 30000);
+    const data = await res.json();
+
+    // Rate limit (429) atau overloaded (529) → retry with backoff
+    if (data.error && (res.status === 429 || res.status === 529) && attempt < maxRetries) {
+      const retryAfter = res.headers?.get?.('retry-after');
+      const delay = retryAfter ? Math.min(Number(retryAfter) * 1000, 30000) : (Math.pow(2, attempt) * 2000 + Math.random() * 1000);
+      console.log(`[callClaude] Rate limit (${res.status}), retry ${attempt + 1}/${maxRetries} in ${Math.round(delay / 1000)}s`);
+      await new Promise(r => setTimeout(r, delay));
+      continue;
+    }
+
+    if (data.error) throw new Error(`Claude: ${data.error.message}`);
+    return data.content?.[0]?.text || '';
+  }
+  throw new Error('Claude: Rate limit exceeded after retries');
 }
 
 /* ── TRANSCRIBE VOICE NOTE via Groq Whisper ──────────────────── */
