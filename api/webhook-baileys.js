@@ -705,41 +705,23 @@ async function callClaude(systemPrompt, messages, model = 'claude-haiku-5-5', ap
   if (!key) throw new Error('API key AI belum diset (cek Settings atau Product)');
   const base = baseUrl || ANTHROPIC_BASE;
 
-  const FALLBACK_MODEL = 'claude-haiku-5-5';
-  const models = model === FALLBACK_MODEL ? [model] : [model, FALLBACK_MODEL];
-  console.log(`[callClaude:v3] model=${model}, fallback=${FALLBACK_MODEL}`);
-
-  for (const currentModel of models) {
-    const res = await fetchWithTimeout(`${base}/v1/messages`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': key,
-        'anthropic-version': '2023-06-01',
-      },
-      body: JSON.stringify({
-        model: currentModel,
-        max_tokens: 600,
-        system: systemPrompt,
-        messages,
-      }),
-    }, 30000);
-    const data = await res.json();
-
-    if (data.error) {
-      const errMsg = data.error.message || data.error.type || (typeof data.error === 'string' ? data.error : '');
-      const isRateLimit = res.status === 429 || res.status === 529
-        || /rate.?limit|overloaded|too many|retry later/i.test(errMsg);
-      if (isRateLimit && currentModel !== FALLBACK_MODEL) {
-        console.log(`[callClaude] ${currentModel} rate limited → fallback ke ${FALLBACK_MODEL}`);
-        continue; // coba model berikutnya
-      }
-      throw new Error(`Claude: ${errMsg}`);
-    }
-    if (currentModel !== model) console.log(`[callClaude] Pakai fallback ${currentModel} (${model} rate limited)`);
-    return data.content?.[0]?.text || '';
-  }
-  throw new Error('Claude: Semua model rate limited');
+  const res = await fetchWithTimeout(`${base}/v1/messages`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': key,
+      'anthropic-version': '2023-06-01',
+    },
+    body: JSON.stringify({
+      model,
+      max_tokens: 600,
+      system: systemPrompt,
+      messages,
+    }),
+  }, 30000);
+  const data = await res.json();
+  if (data.error) throw new Error(`Claude: ${data.error.message || data.error.type || data.error}`);
+  return data.content?.[0]?.text || '';
 }
 
 /* ── TRANSCRIBE VOICE NOTE via Groq Whisper ──────────────────── */
