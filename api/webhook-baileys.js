@@ -4507,7 +4507,7 @@ ${ongkirInfo}`;
 
     if (!reply) return res.status(200).json({ ok: true, skipped: 'empty_reply' });
 
-    console.log(`Reply untuk ${wa_number}${orderConfirmed?' [ORDER]':''}: ${reply.slice(0, 80)}`);
+    console.log(`Reply untuk ${wa_number}: ${reply.slice(0, 80)}`);
 
     // ── Simpan & kirim balasan ─────────────────────────────────
     // ── Simpan & kirim — wamid dari Baileys untuk fitur edit/hapus ──
