@@ -11,6 +11,7 @@ const { sendWA } = require('./send');
 const { buildOngkirInjeksi } = require('./prompt-builder');
 const { buildCustomerConfirmMsg } = require('./order');
 const { extractProposedWilayah } = require('./media');
+const { applyVoucherToOngkir } = require('./voucher');
 
 /**
  * Process all AI markers in rawReply and handle order confirmation flow.
@@ -848,6 +849,14 @@ ${ongkirInfo}`;
 
     const ekspLabel = ekspedisi.toUpperCase();
 
+    // ── Apply voucher discount (kalau customer punya active_voucher) ──
+    const activeVoucher = latestState.active_voucher;
+    let ongkirBeforeVoucher = ongkirPromo;
+    if (activeVoucher?.disc && activeVoucher.disc.type !== 'none' && activeVoucher.disc.type !== 'hadiah_produk') {
+      ongkirPromo = applyVoucherToOngkir(ongkirPromo, activeVoucher.prize_name);
+      console.log(`[ORDER_CONFIRMED] Voucher ${activeVoucher.code} applied: ongkir ${ongkirBeforeVoucher} → ${ongkirPromo} (${activeVoucher.prize_name})`);
+    }
+
     // Recalculate feeCOD pakai harga bundling yang benar — Transfer selalu 0
     const feeCODCalc  = isCOD ? Math.ceil((harga + ongkirPromo) * 0.03) : 0;
     const feeCOD      = isCOD ? (feeCODCalc || ongkirData?.feeCOD || custAlamat?.feeCOD || 0) : 0;
@@ -881,7 +890,7 @@ ${ongkirInfo}`;
 
     // ── Kirim konfirmasi ke customer (belum tutup — tunggu customer konfirmasi) ──
     try {
-      const confirmMsg = buildCustomerConfirmMsg({
+      let confirmMsg = buildCustomerConfirmMsg({
         customer, alamat, area, qty,
         productNama: product?.nama,
         satuan: product?.satuan,
@@ -889,6 +898,11 @@ ${ongkirInfo}`;
         harga, ongkirAsli, ongkirPromo, feeCOD,
         rekening: !isCOD ? userRekening : null,
       });
+      // Tambah info voucher kalau ada
+      if (activeVoucher?.code && ongkirBeforeVoucher !== ongkirPromo) {
+        const hemat = ongkirBeforeVoucher - ongkirPromo;
+        confirmMsg = confirmMsg.replace('Sudah bener kak?', `🎫 *Voucher ${activeVoucher.code}*: hemat Rp ${hemat.toLocaleString('id-ID')} ongkir!\n\nSudah bener kak?`);
+      }
       const { wamid: wamid_cm } = await sendWA(waSession, reply_jid, confirmMsg).catch(()=>({}));
       await saveMessage(conversation.id, 'ai', confirmMsg, wamid_cm);
       console.log(`Konfirmasi pesanan terkirim ke customer ${wa_number} — menunggu konfirmasi`);

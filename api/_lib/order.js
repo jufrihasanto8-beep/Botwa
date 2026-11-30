@@ -6,6 +6,7 @@ const { sbGet, sbPost, sbPatch } = require('./helpers');
 const { callClaude } = require('./ai');
 const { sendWA } = require('./send');
 const { updateConvState, saveMessage } = require('./customer');
+const { redeemVoucher } = require('./voucher');
 
 /* ── GET ORDER NUMBER ────────────────────────────────────── */
 async function getOrderNumber(userId) {
@@ -194,6 +195,13 @@ Gaya: hangat, santai, WhatsApp, 3-4 kalimat. Gunakan "kak". Jangan pakai bullet 
 
   if (insertedOrderId) {
     await updateConvState(conversation.id, { closed_order_id: insertedOrderId }).catch(() => {});
+    // Redeem voucher kalau ada
+    const activeVoucher = convState.active_voucher;
+    if (activeVoucher?.code) {
+      await redeemVoucher(activeVoucher.code, insertedOrderId);
+      await updateConvState(conversation.id, { active_voucher: null }).catch(() => {});
+      console.log(`[closing] Voucher ${activeVoucher.code} redeemed for order ${insertedOrderId}`);
+    }
   }
 
   // Update total_order
