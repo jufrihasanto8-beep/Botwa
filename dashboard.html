@@ -1720,8 +1720,13 @@ async function showOngkirBox() {
   // Toggle — kalau sudah tampil, tutup
   if (box.style.display === 'block') { box.style.display = 'none'; return; }
 
+  // Refresh state terbaru dari Supabase (bisa berubah sejak chat di-load)
+  const freshConv = await sbGet('conversations', `?id=eq.${activeConvId}&select=state&limit=1`).catch(() => []);
+  if (freshConv[0]?.state) activeConv.state = freshConv[0].state;
+
   const state = activeConv.state || {};
-  const wilayah = state.wilayah || state.proposed_wilayah || '';
+  const wd = state.wilayah_data;
+  const wilayah = wd ? `${wd.kelurahan}, ${wd.kecamatan}, ${wd.kabupaten}, ${wd.provinsi}` : (state.wilayah || state.proposed_wilayah || '');
   const searchInput = document.getElementById('ongkir-search');
 
   // Pre-fill search dengan wilayah dari conversation kalau ada
