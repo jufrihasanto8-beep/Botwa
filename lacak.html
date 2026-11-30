@@ -120,6 +120,13 @@ body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif
 .confetti-wrap { position:fixed; top:0; left:0; width:100%; height:100%; pointer-events:none; z-index:9999; overflow:hidden; }
 .confetti { position:absolute; width:10px; height:10px; opacity:0; }
 
+/* Product photos slider */
+.photo-slider { margin-top:14px; overflow-x:auto; white-space:nowrap; -webkit-overflow-scrolling:touch; scrollbar-width:none; padding-bottom:4px; }
+.photo-slider::-webkit-scrollbar { display:none; }
+.photo-slide { display:inline-block; width:120px; height:120px; border-radius:10px; overflow:hidden; margin-right:8px; flex-shrink:0; vertical-align:top; }
+.photo-slide img { width:100%; height:100%; object-fit:cover; }
+.photo-slide:first-child { width:140px; height:140px; }
+
 /* Detail toggle link */
 .detail-toggle { display:block; text-align:center; margin-top:12px; font-size:13px; color:#999; cursor:pointer; padding:8px; }
 .detail-toggle:hover { color:#666; }
@@ -324,6 +331,9 @@ body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif
         </div>
       </div>
 
+      <!-- Foto produk + testimoni slider -->
+      <div class="photo-slider" id="v-photos" style="display:none"></div>
+
       <!-- COD notice -->
       <div class="cod-notice" id="v-cod" style="display:none">
         Mohon HP tetap aktif ya kak. Paket COD, siapkan uangnya ya kak 🙏
@@ -408,8 +418,13 @@ function formatTanggal(iso) {
 }
 
 let _firstLoad = true;
+let _lastDataHash = '';
 
 function render(data) {
+  // Skip re-render kalau data tidak berubah (cegah flicker saat auto-refresh)
+  const hash = data.step + '|' + data.statusLabel + '|' + (data.history||[]).length + '|' + (data.alert||'');
+  if (!_firstLoad && hash === _lastDataHash) return;
+  _lastDataHash = hash;
   document.getElementById('state-loading').style.display = 'none';
   document.getElementById('state-error').style.display = 'none';
   document.getElementById('state-ok').style.display = 'block';
@@ -462,6 +477,22 @@ function render(data) {
   // Produk
   document.getElementById('v-produk').textContent = data.produk;
   document.getElementById('v-produk-detail').textContent = data.qty > 1 ? data.qty + ' box \u2022 ' + data.nama : data.nama;
+
+  // Foto produk + testimoni slider (render sekali saja)
+  const photoSlider = document.getElementById('v-photos');
+  if (_firstLoad) {
+    const photos = [];
+    if (data.gambar_url) photos.push(data.gambar_url);
+    if (data.testimoni_urls?.length) photos.push(...data.testimoni_urls);
+    if (photos.length) {
+      photoSlider.style.display = 'block';
+      photoSlider.innerHTML = photos.map(url =>
+        `<div class="photo-slide"><img src="${url}" alt="Foto produk" loading="lazy"></div>`
+      ).join('');
+    } else {
+      photoSlider.style.display = 'none';
+    }
+  }
 
   // COD
   document.getElementById('v-cod').style.display = (data.metode || '').toLowerCase() === 'cod' ? 'block' : 'none';
