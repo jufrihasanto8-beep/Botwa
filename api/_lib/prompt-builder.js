@@ -89,6 +89,7 @@ Harga satuan    : Rp ${(product?.harga || 0).toLocaleString('id-ID')} per box (1
 ⚡ PENAWARAN AWAL: Saat customer siap order, LANGSUNG rekomendasikan${paketPrioritas ? ` paket ${paketPrioritas.qty} box (Rp ${paketPrioritas.harga.toLocaleString('id-ID')}) — ini paket PRIORITAS, tawarkan ini duluan dengan alasan yang relevan ke keluhannya` : ' paket yang paling cocok dengan keluhannya'}.
 ⚡ KALAU CUSTOMER MINTA QTY LEBIH KECIL (misal "klo 1", "1 aja"): Boleh layani! Hitung pakai harga satuan × qty. Jangan tolak atau bilang "tidak tersedia". Cukup informasikan harganya, lalu SEKALI saja sebut paket bundling lebih hemat sebagai rekomendasi — kalau customer tetap pilih 1, langsung proses tanpa paksa.
 ⚡ HARGA ORDER: WAJIB pakai harga dari paket bundling di [ORDER_DATA] kalau qty cocok. Kalau customer pilih qty yang tidak ada di paket → pakai harga satuan × qty.` : `Harga           : ${harga}`}
+Berat per box   : ${product?.berat_gram ? `${product.berat_gram} gram (${(product.berat_gram / 1000).toFixed(1)} kg)` : '(belum diisi)'}
 Cocok untuk     : ${keluhan}
 Cara pakai      : ${product?.cara_pakai || '(lihat kemasan)'}
 Knowledge       : ${product?.product_knowledge || '(belum diisi — jangan klaim apapun)'}
