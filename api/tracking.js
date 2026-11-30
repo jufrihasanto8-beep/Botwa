@@ -753,17 +753,7 @@ async function handleCreateMengantar(req, res) {
       const waSession = prod?.wa_session_id || user_id;
 
       // Generate tracking link
-      const kurirLc = (r.kurir || '').toLowerCase();
-      const linkLacak =
-        kurirLc.includes('jne')      ? `https://www.jne.co.id/id/tracking/trace/${r.cnote_no}` :
-        kurirLc.includes('jt') || kurirLc.includes('j&t') ? `https://jet.id/tracking?awb=${r.cnote_no}` :
-        kurirLc.includes('sicepat')  ? `https://www.sicepat.com/checkAwb?awb=${r.cnote_no}` :
-        kurirLc.includes('sap')      ? `https://sap-express.id/track?awb=${r.cnote_no}` :
-        kurirLc.includes('lion')     ? `https://lion.parcel.id/tracking?awb=${r.cnote_no}` :
-        kurirLc.includes('ninja')    ? `https://www.ninjaxpress.co/id-id/tracking?id=${r.cnote_no}` :
-        kurirLc.includes('anteraja') ? `https://anteraja.id/tracking/${r.cnote_no}` :
-        kurirLc.includes('pos')      ? `https://www.posindonesia.co.id/id/tracking/${r.cnote_no}` :
-        `https://cekresi.com/?noresi=${r.cnote_no}`;
+      const linkLacak = trackingUrl(r.kurir, r.cnote_no);
 
       // Bangun pesan resi
       let pesan;
