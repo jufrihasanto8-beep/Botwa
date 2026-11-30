@@ -25,16 +25,18 @@ body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif
 .delivery-illust { text-align:center; margin:12px 0 20px; position:relative; height:60px; overflow:hidden; }
 .delivery-road { position:absolute; bottom:8px; left:0; right:0; height:2px; background:#e5e5e5; }
 .delivery-road::after { content:''; position:absolute; top:0; left:0; width:100%; height:100%; background:repeating-linear-gradient(90deg, #ccc 0,#ccc 8px, transparent 8px, transparent 16px); animation:roadMove 1s linear infinite; }
-.delivery-vehicle { position:absolute; bottom:12px; font-size:36px; transition:left .8s ease; filter:drop-shadow(0 2px 4px rgba(0,0,0,.15)); animation:vehicleBounce 1s ease-in-out infinite; }
-.delivery-vehicle.delivered { animation:vehicleArrive .6s ease both; }
+.delivery-vehicle { position:absolute; bottom:12px; transition:left .8s ease; filter:drop-shadow(0 2px 4px rgba(0,0,0,.15)); animation:vehicleBounce 1s ease-in-out infinite; display:flex; align-items:flex-end; transform:scaleX(-1); }
+.delivery-vehicle .veh-rider { font-size:20px; margin-right:-8px; margin-bottom:14px; z-index:1; }
+.delivery-vehicle .veh-motor { font-size:36px; }
+.delivery-vehicle.delivered { animation:vehicleArrive .6s ease both; transform:scaleX(-1); }
 
 /* Dust particles behind vehicle */
 .dust { position:absolute; bottom:14px; font-size:10px; opacity:0; color:#ccc; }
 .dust.active { animation:dustPuff 1.2s ease-in-out infinite; }
 
 @keyframes roadMove { to { transform:translateX(-16px); } }
-@keyframes vehicleBounce { 0%,100% { transform:translateY(0); } 50% { transform:translateY(-3px); } }
-@keyframes vehicleArrive { 0% { transform:scale(1); } 50% { transform:scale(1.15); } 100% { transform:scale(1); } }
+@keyframes vehicleBounce { 0%,100% { transform:scaleX(-1) translateY(0); } 50% { transform:scaleX(-1) translateY(-3px); } }
+@keyframes vehicleArrive { 0% { transform:scaleX(-1) scale(1); } 50% { transform:scaleX(-1) scale(1.15); } 100% { transform:scaleX(-1) scale(1); } }
 @keyframes dustPuff { 0% { opacity:0; transform:translate(0,0) scale(.5); } 30% { opacity:.6; } 100% { opacity:0; transform:translate(-20px,-8px) scale(1.2); } }
 
 /* Progress */
@@ -150,7 +152,7 @@ body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif
         <div class="delivery-road"></div>
         <div class="dust" id="dust1">💨</div>
         <div class="dust" id="dust2">💨</div>
-        <div class="delivery-vehicle" id="v-vehicle" style="left:0%">🛵</div>
+        <div class="delivery-vehicle" id="v-vehicle" style="left:0%"><span class="veh-rider" id="v-rider">🧑</span><span class="veh-motor">🛵</span></div>
       </div>
 
       <!-- Progress bar -->
@@ -250,7 +252,8 @@ function render(data) {
   const vehicle = document.getElementById('v-vehicle');
   const vehPcts = [5, 33, 66, 90];
   vehicle.style.left = vehPcts[data.step] + '%';
-  vehicle.textContent = isDelivered ? '📦✅' : '🛵';
+  document.getElementById('v-rider').textContent = isDelivered ? '' : '🧑';
+  vehicle.querySelector('.veh-motor').textContent = isDelivered ? '📦✅' : '🛵';
   vehicle.className = 'delivery-vehicle' + (isDelivered ? ' delivered' : '');
 
   // Dust particles — aktif kalau belum delivered
