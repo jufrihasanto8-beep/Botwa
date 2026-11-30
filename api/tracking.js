@@ -826,7 +826,10 @@ module.exports = async function handler(req, res) {
       const o = rows[0];
       const events = o.tracking_events || {};
       let step = 0, statusLabel = 'Dikemas', statusDesc = 'Pesanan sedang diproses';
-      if (events.delivered || o.sampai) { step = 3; statusLabel = 'Diterima'; statusDesc = 'Paket sudah diterima'; }
+      let is_retur = false;
+      if (events.retur) { step = 1; statusLabel = 'Diretur'; statusDesc = 'Paket diretur oleh kurir'; is_retur = true; }
+      else if (events.bermasalah) { step = 1; statusLabel = 'Bermasalah'; statusDesc = 'Ada kendala pengiriman'; is_retur = true; }
+      else if (events.delivered || o.sampai) { step = 3; statusLabel = 'Diterima'; statusDesc = 'Paket sudah diterima'; }
       else if (events.out_for_delivery) { step = 2; statusLabel = 'Dibawa kurir'; statusDesc = 'Paket sedang diantar ke alamat tujuan'; }
       else if (events.dikirim || events.tiba_kota || o.mengantar_sent_at) { step = 1; statusLabel = 'Dikirim'; statusDesc = 'Paket dalam perjalanan'; }
       let alert = null;
@@ -841,7 +844,7 @@ module.exports = async function handler(req, res) {
       if (events.bermasalah) history.push({ waktu: events.bermasalah, label: 'Kendala pengiriman' });
       if (events.retur) history.push({ waktu: events.retur, label: 'Paket diretur' });
       history.sort((a, b) => new Date(a.waktu) - new Date(b.waktu));
-      return res.status(200).json({ ok: true, resi: o.no_resi, kurir: o.ekspedisi || '-', step, statusLabel, statusDesc, alert, produk: o.product_nama || '-', product_id: o.product_id || null, nama: o.customer_nama || '-', qty: o.qty || 1, metode: o.metode || '-', lokasi: o.tracking_lokasi || null, history });
+      return res.status(200).json({ ok: true, resi: o.no_resi, kurir: o.ekspedisi || '-', step, statusLabel, statusDesc, alert, is_retur, produk: o.product_nama || '-', product_id: o.product_id || null, nama: o.customer_nama || '-', qty: o.qty || 1, metode: o.metode || '-', lokasi: o.tracking_lokasi || null, history });
     } catch (e) {
       console.error('[lacak] Error:', e.message);
       return res.status(500).json({ ok: false, error: 'Server error' });
@@ -879,6 +882,7 @@ module.exports = async function handler(req, res) {
       if (!orders.length) return res.status(404).json({ ok: false, error: 'Order not found' });
       const o = orders[0];
       const events = o.tracking_events || {};
+      if (events.retur || events.bermasalah) return res.status(400).json({ ok: false, error: 'Paket retur/bermasalah, tidak bisa spin' });
       if (!o.sampai && !events.delivered) return res.status(400).json({ ok: false, error: 'Paket belum sampai' });
 
       // Load product spin config
