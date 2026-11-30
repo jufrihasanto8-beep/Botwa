@@ -124,6 +124,13 @@ body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif
 .confetti-wrap { position:fixed; top:0; left:0; width:100%; height:100%; pointer-events:none; z-index:9999; overflow:hidden; }
 .confetti { position:absolute; width:10px; height:10px; opacity:0; }
 
+/* Detail toggle link */
+.detail-toggle { display:block; text-align:center; margin-top:12px; font-size:13px; color:#999; cursor:pointer; padding:8px; }
+.detail-toggle:hover { color:#666; }
+
+/* Teaser prize tags */
+.teaser-tag { display:inline-flex; align-items:center; gap:4px; padding:5px 10px; background:#fff; border:1px solid #e0e0e0; border-radius:20px; font-size:12px; font-weight:600; color:#555; }
+
 @keyframes prizeReveal { from { opacity:0; transform:scale(.8); } to { opacity:1; transform:scale(1); } }
 @keyframes confettiFall { 0% { transform:translateY(-10px) rotate(0deg); opacity:1; } 100% { transform:translateY(100vh) rotate(720deg); opacity:0; } }
 
@@ -209,7 +216,7 @@ body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif
 
   <!-- Main content -->
   <div id="state-ok" style="display:none">
-    <div class="card">
+    <div class="card" id="tracking-card">
       <div class="status-main" id="v-status">Dikirim</div>
       <div class="status-desc" id="v-desc">Paket dalam perjalanan</div>
 
@@ -322,6 +329,17 @@ body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif
       <div class="timeline" id="v-timeline"></div>
     </div>
 
+    <!-- Spin Teaser (belum sampai) -->
+    <div class="spin-card" id="spin-teaser" style="display:none">
+      <div style="font-size:36px;margin-bottom:8px">🎁</div>
+      <div class="spin-title" style="color:#e53935">Dapatkan Hadiah GRATIS!</div>
+      <div class="spin-subtitle" style="margin-bottom:14px">Putar roda keberuntungan setelah paket kamu sampai</div>
+      <div id="teaser-prizes" style="display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-bottom:14px"></div>
+      <div style="font-size:12px;color:#aaa;padding:10px 14px;background:rgba(0,0,0,.03);border-radius:8px">
+        Tunggu paket sampai ya kak, baru bisa putar rodanya! 🎉
+      </div>
+    </div>
+
     <!-- Spin Wheel Game (delivered only) -->
     <div class="spin-card" id="spin-card" style="display:none">
       <div class="spin-title">🎉 Paket Sudah Sampai!</div>
@@ -350,6 +368,11 @@ body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif
         <div class="prize-code" id="prize-code"></div>
         <div class="prize-note">Screenshot hadiah ini & kirim ke CS kami via WhatsApp untuk klaim</div>
       </div>
+    </div>
+
+    <!-- Toggle detail tracking (hanya muncul saat delivered) -->
+    <div class="detail-toggle" id="detail-toggle" style="display:none" onclick="toggleTrackingDetail()">
+      Lihat detail pengiriman ▼
     </div>
   </div>
 
@@ -454,7 +477,19 @@ function render(data) {
     tlCard.style.display = 'none';
   }
 
-  // Spin wheel game — only on delivered + product has spin config
+  // Delivered → hide tracking detail, show spin wheel prominent
+  const trackingCard = document.getElementById('tracking-card');
+  const detailToggle = document.getElementById('detail-toggle');
+  if (isDelivered) {
+    trackingCard.style.display = 'none';
+    tlCard.style.display = 'none';
+    detailToggle.style.display = 'block';
+  } else {
+    trackingCard.style.display = 'block';
+    detailToggle.style.display = 'none';
+  }
+
+  // Spin wheel game
   initSpinWheel(data.step, data.product_id);
 
   _firstLoad = false;
@@ -480,6 +515,16 @@ async function loadTracking() {
   } catch (e) {
     showError('Gagal memuat data', 'Coba refresh halaman');
   }
+}
+
+function toggleTrackingDetail() {
+  const card = document.getElementById('tracking-card');
+  const tl = document.getElementById('timeline-card');
+  const btn = document.getElementById('detail-toggle');
+  const isHidden = card.style.display === 'none';
+  card.style.display = isHidden ? 'block' : 'none';
+  tl.style.display = isHidden ? 'block' : 'none';
+  btn.textContent = isHidden ? 'Sembunyikan detail ▲' : 'Lihat detail pengiriman ▼';
 }
 
 // Load + auto-refresh setiap 30 detik
@@ -516,27 +561,31 @@ function drawWheel(prizes) {
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // Label text
+    // Label text — emoji + short name
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(a0 + arc / 2);
     ctx.fillStyle = '#fff';
-    // Font size adapts to segment count
-    const fontSize = seg <= 6 ? 18 : seg <= 8 ? 16 : 13;
-    ctx.font = `bold ${fontSize}px -apple-system, sans-serif`;
+    // Emoji
+    ctx.font = `${seg <= 6 ? 28 : 24}px sans-serif`;
     ctx.textAlign = 'center';
+    ctx.fillText(prizes[i].emoji || '🎁', r * 0.38, 6);
+    // Name text — bigger, max 2 lines
+    const fontSize = seg <= 4 ? 22 : seg <= 6 ? 19 : seg <= 8 ? 16 : 14;
+    ctx.font = `bold ${fontSize}px -apple-system, sans-serif`;
     const label = prizes[i].label || prizes[i].name || '';
-    // Split long labels
     const words = label.split(/\s+/);
     const lines = [];
     let cur = '';
     for (const w of words) {
-      if ((cur + ' ' + w).trim().length > 10 && cur) { lines.push(cur); cur = w; }
+      if ((cur + ' ' + w).trim().length > 9 && cur) { lines.push(cur); cur = w; }
       else { cur = (cur + ' ' + w).trim(); }
     }
     if (cur) lines.push(cur);
+    if (lines.length > 2) lines.length = 2; // max 2 lines
+    const textOffset = r * 0.62;
     lines.forEach((line, li) => {
-      ctx.fillText(line, r * 0.6, (li - (lines.length - 1) / 2) * (fontSize + 4) + 4);
+      ctx.fillText(line, textOffset, (li - (lines.length - 1) / 2) * (fontSize + 3) + 6);
     });
     ctx.restore();
   }
@@ -561,8 +610,34 @@ function getSpinKey() {
 
 async function initSpinWheel(step, productId) {
   const card = document.getElementById('spin-card');
-  if (step !== 3 || !productId) { card.style.display = 'none'; return; }
+  const teaser = document.getElementById('spin-teaser');
+  if (!productId) { card.style.display = 'none'; teaser.style.display = 'none'; return; }
   _productId = productId;
+
+  // Fetch spin config from server (for both teaser and game)
+  let prizes = [];
+  try {
+    const r = await fetch(API_BASE + '/api/tracking?action=spin-config&pid=' + encodeURIComponent(productId));
+    const json = await r.json();
+    if (!json.ok || !json.aktif || !json.prizes?.length) { card.style.display = 'none'; teaser.style.display = 'none'; return; }
+    prizes = json.prizes;
+  } catch { card.style.display = 'none'; teaser.style.display = 'none'; return; }
+
+  // Belum sampai → tampilkan teaser
+  if (step < 3) {
+    card.style.display = 'none';
+    teaser.style.display = 'block';
+    // Render prize tags (filter out "belum beruntung/coba lagi")
+    const realPrizes = prizes.filter(p => !/belum beruntung|coba lagi/i.test(p.name));
+    document.getElementById('teaser-prizes').innerHTML = realPrizes.map(p =>
+      `<span class="teaser-tag">${p.emoji || '🎁'} ${p.name}</span>`
+    ).join('');
+    return;
+  }
+
+  // Sudah sampai → hide teaser, show game
+  teaser.style.display = 'none';
+  _prizes = prizes;
 
   // Check localStorage first (already played)
   const saved = localStorage.getItem(getSpinKey());
@@ -576,14 +651,6 @@ async function initSpinWheel(step, productId) {
     document.getElementById('spin-played-prize').textContent = data.emoji + ' ' + data.name;
     return;
   }
-
-  // Fetch spin config from server
-  try {
-    const r = await fetch(API_BASE + '/api/tracking?action=spin-config&pid=' + encodeURIComponent(productId));
-    const json = await r.json();
-    if (!json.ok || !json.aktif || !json.prizes?.length) { card.style.display = 'none'; return; }
-    _prizes = json.prizes;
-  } catch { card.style.display = 'none'; return; }
 
   card.style.display = 'block';
   document.getElementById('spin-game').style.display = 'block';
