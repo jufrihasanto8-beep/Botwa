@@ -40,6 +40,9 @@
     },
     "api/tracking.js": {
       "maxDuration": 60
+    },
+    "api/retry-unanswered.js": {
+      "maxDuration": 60
     }
   },
   "crons": []
