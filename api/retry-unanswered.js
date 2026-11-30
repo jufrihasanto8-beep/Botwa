@@ -124,7 +124,7 @@ module.exports = async function handler(req, res) {
       console.log(`[retry] Processing: ${customer.nama} (${customer.wa_number}) — "${isi.slice(0, 60)}"`);
 
       // Build history
-      const history = await getContextMessages(conv.id, 30);
+      const history = await getContextMessages(conv.id, null, 30);
 
       // Build system prompt
       let systemPrompt = buildTemplatePrompt(product, customer, conv, conv.sumber, user.rekening);
