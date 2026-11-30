@@ -97,10 +97,10 @@ body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif
 .spin-title { font-size:18px; font-weight:800; color:#43a047; margin-bottom:4px; }
 .spin-subtitle { font-size:13px; color:#888; margin-bottom:16px; }
 
-.wheel-container { position:relative; width:280px; height:280px; margin:0 auto 16px; }
+.wheel-container { position:relative; width:min(80vw, 320px); height:min(80vw, 320px); margin:0 auto 16px; }
 .wheel-pointer { position:absolute; top:-8px; left:50%; transform:translateX(-50%); z-index:10; width:0; height:0; border-left:14px solid transparent; border-right:14px solid transparent; border-top:30px solid #e53935; filter:drop-shadow(0 2px 4px rgba(0,0,0,.3)); }
 .wheel-pointer::after { content:''; position:absolute; top:-34px; left:-6px; width:12px; height:12px; border-radius:50%; background:#e53935; }
-.wheel-canvas { width:280px; height:280px; border-radius:50%; box-shadow:0 4px 20px rgba(0,0,0,.15), inset 0 0 0 8px #fff, 0 0 0 10px #e0e0e0; transition:transform 4s cubic-bezier(.17,.67,.12,.99); }
+.wheel-canvas { width:min(80vw, 320px); height:min(80vw, 320px); border-radius:50%; box-shadow:0 4px 20px rgba(0,0,0,.15), inset 0 0 0 8px #fff, 0 0 0 10px #e0e0e0; transition:transform 4s cubic-bezier(.17,.67,.12,.99); }
 
 .spin-btn { display:inline-block; margin-top:8px; padding:14px 40px; background:linear-gradient(135deg,#e53935,#ff5722); color:#fff; font-size:16px; font-weight:700; border:none; border-radius:50px; cursor:pointer; box-shadow:0 4px 15px rgba(229,57,53,.4); transition:all .2s; }
 .spin-btn:hover { transform:scale(1.05); box-shadow:0 6px 20px rgba(229,57,53,.5); }
@@ -355,7 +355,7 @@ body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif
       <div id="spin-game" style="display:none">
         <div class="wheel-container">
           <div class="wheel-pointer"></div>
-          <canvas class="wheel-canvas" id="wheel-canvas" width="560" height="560"></canvas>
+          <canvas class="wheel-canvas" id="wheel-canvas" width="640" height="640"></canvas>
         </div>
         <button class="spin-btn" id="spin-btn" onclick="spinWheel()">PUTAR SEKARANG!</button>
       </div>
@@ -365,8 +365,16 @@ body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif
         <div class="prize-emoji" id="prize-emoji">🎁</div>
         <div class="prize-label">Selamat! Kamu mendapatkan</div>
         <div class="prize-name" id="prize-name"></div>
-        <div class="prize-code" id="prize-code"></div>
-        <div class="prize-note">Screenshot hadiah ini & kirim ke CS kami via WhatsApp untuk klaim</div>
+        <div style="margin-top:10px">
+          <div style="font-size:12px;color:#888;margin-bottom:4px">Kode Voucher</div>
+          <div style="display:inline-flex;align-items:center;gap:0;border:2px dashed #ffc107;border-radius:8px;overflow:hidden">
+            <div class="prize-code" id="prize-code" style="margin:0;border:none;border-radius:0"></div>
+            <button onclick="copyVoucher()" id="copy-btn" style="padding:8px 14px;background:#ffc107;border:none;color:#795548;font-weight:700;font-size:13px;cursor:pointer;white-space:nowrap">COPY</button>
+          </div>
+        </div>
+        <div class="prize-note" style="margin-top:14px;padding:12px;background:#e8f5e9;border-radius:8px;border:1px solid #c8e6c9;color:#2e7d32;font-size:13px;line-height:1.6">
+          <b>Cara klaim:</b> Copy kode di atas, lalu kirim ke CS kami via WhatsApp untuk redeem voucher kamu!
+        </div>
       </div>
     </div>
 
@@ -541,11 +549,11 @@ function drawWheel(prizes) {
   const canvas = document.getElementById('wheel-canvas');
   if (!canvas || !prizes.length) return;
   const ctx = canvas.getContext('2d');
-  const cx = 280, cy = 280, r = 260;
+  const cx = 320, cy = 320, r = 300;
   const seg = prizes.length;
   const arc = (2 * Math.PI) / seg;
 
-  ctx.clearRect(0, 0, 560, 560);
+  ctx.clearRect(0, 0, 640, 640);
 
   for (let i = 0; i < seg; i++) {
     const a0 = arc * i - Math.PI / 2;
@@ -557,51 +565,52 @@ function drawWheel(prizes) {
     ctx.closePath();
     ctx.fillStyle = prizes[i].color || '#E53935';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,.3)';
+    ctx.strokeStyle = 'rgba(255,255,255,.4)';
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // Label text — emoji + short name
+    // Label text — emoji + name
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(a0 + arc / 2);
     ctx.fillStyle = '#fff';
-    // Emoji
-    ctx.font = `${seg <= 6 ? 28 : 24}px sans-serif`;
+    // Emoji — besar
+    const emojiSize = seg <= 6 ? 36 : 30;
+    ctx.font = `${emojiSize}px sans-serif`;
     ctx.textAlign = 'center';
-    ctx.fillText(prizes[i].emoji || '🎁', r * 0.38, 6);
-    // Name text — bigger, max 2 lines
-    const fontSize = seg <= 4 ? 22 : seg <= 6 ? 19 : seg <= 8 ? 16 : 14;
+    ctx.fillText(prizes[i].emoji || '🎁', r * 0.35, 8);
+    // Name text — besar & tebal
+    const fontSize = seg <= 4 ? 28 : seg <= 6 ? 24 : seg <= 8 ? 20 : 17;
     ctx.font = `bold ${fontSize}px -apple-system, sans-serif`;
     const label = prizes[i].label || prizes[i].name || '';
     const words = label.split(/\s+/);
     const lines = [];
     let cur = '';
     for (const w of words) {
-      if ((cur + ' ' + w).trim().length > 9 && cur) { lines.push(cur); cur = w; }
+      if ((cur + ' ' + w).trim().length > 10 && cur) { lines.push(cur); cur = w; }
       else { cur = (cur + ' ' + w).trim(); }
     }
     if (cur) lines.push(cur);
-    if (lines.length > 2) lines.length = 2; // max 2 lines
-    const textOffset = r * 0.62;
+    if (lines.length > 2) lines.length = 2;
+    const textX = r * 0.62;
     lines.forEach((line, li) => {
-      ctx.fillText(line, textOffset, (li - (lines.length - 1) / 2) * (fontSize + 3) + 6);
+      ctx.fillText(line, textX, (li - (lines.length - 1) / 2) * (fontSize + 4) + 8);
     });
     ctx.restore();
   }
 
   // Center circle
   ctx.beginPath();
-  ctx.arc(cx, cy, 32, 0, 2 * Math.PI);
+  ctx.arc(cx, cy, 38, 0, 2 * Math.PI);
   ctx.fillStyle = '#fff';
   ctx.fill();
   ctx.strokeStyle = '#e0e0e0';
   ctx.lineWidth = 3;
   ctx.stroke();
   ctx.fillStyle = '#e53935';
-  ctx.font = 'bold 14px sans-serif';
+  ctx.font = 'bold 16px sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('SPIN', cx, cy + 5);
+  ctx.fillText('SPIN', cx, cy + 6);
 }
 
 function getSpinKey() {
@@ -700,18 +709,26 @@ async function spinWheel() {
     }
 
     const isLose = /belum beruntung|coba lagi/i.test(result.prize);
+    const codeWrap = document.getElementById('prize-code').parentElement.parentElement; // div wrapping code+copy
+    const noteEl = document.getElementById('prize-result').querySelector('.prize-note');
 
     if (isLose) {
       document.getElementById('prize-emoji').textContent = '😊';
       document.getElementById('prize-name').textContent = 'Belum Beruntung';
-      document.getElementById('prize-code').style.display = 'none';
-      document.getElementById('prize-result').querySelector('.prize-note').textContent = 'Jangan sedih kak, tetap semangat! Terima kasih sudah belanja 🙏';
+      codeWrap.style.display = 'none';
+      noteEl.style.background = '#fff3e0';
+      noteEl.style.borderColor = '#ffe0b2';
+      noteEl.style.color = '#e65100';
+      noteEl.innerHTML = 'Jangan sedih kak, tetap semangat! Terima kasih sudah belanja 🙏';
     } else {
       document.getElementById('prize-emoji').textContent = result.emoji || '🎁';
       document.getElementById('prize-name').textContent = result.prize;
       document.getElementById('prize-code').textContent = result.code;
-      document.getElementById('prize-code').style.display = 'inline-block';
-      document.getElementById('prize-result').querySelector('.prize-note').textContent = 'Screenshot hadiah ini & kirim ke CS kami via WhatsApp untuk klaim';
+      codeWrap.style.display = 'block';
+      noteEl.style.background = '#e8f5e9';
+      noteEl.style.borderColor = '#c8e6c9';
+      noteEl.style.color = '#2e7d32';
+      noteEl.innerHTML = '<b>Cara klaim:</b> Copy kode di atas, lalu kirim ke CS kami via WhatsApp untuk redeem voucher kamu!';
       launchConfetti();
     }
     document.getElementById('prize-result').style.display = 'block';
@@ -720,6 +737,28 @@ async function spinWheel() {
     // Save to localStorage
     localStorage.setItem(getSpinKey(), JSON.stringify({ name: result.prize, emoji: result.emoji || '🎁', code: result.code }));
   }, 4200);
+}
+
+function copyVoucher() {
+  const code = document.getElementById('prize-code').textContent;
+  navigator.clipboard.writeText(code).then(() => {
+    const btn = document.getElementById('copy-btn');
+    btn.textContent = 'COPIED!';
+    btn.style.background = '#43a047';
+    btn.style.color = '#fff';
+    setTimeout(() => { btn.textContent = 'COPY'; btn.style.background = '#ffc107'; btn.style.color = '#795548'; }, 2000);
+  }).catch(() => {
+    // Fallback for older browsers
+    const ta = document.createElement('textarea');
+    ta.value = code;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+    const btn = document.getElementById('copy-btn');
+    btn.textContent = 'COPIED!';
+    setTimeout(() => { btn.textContent = 'COPY'; }, 2000);
+  });
 }
 
 function launchConfetti() {
