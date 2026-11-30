@@ -394,7 +394,7 @@ async function hitungOngkir(wilayahInput, product, qty = 1, userMngOriginId = nu
     // Kirim semua query fallback secara parallel
     const searchResults = await Promise.all(
       queryFallbacks.map(q =>
-        mengantarFetch(`address/autofill?keyword=${encodeURIComponent(q)}`, 15000)
+        mengantarFetch(`address/autofill?keyword=${encodeURIComponent(q)}`, 10000)
           .then(json => {
             const res = Array.isArray(json) ? json : (json?.data || []);
             console.log(`[hitungOngkir] search "${q}" → ${res.length} results`);
@@ -460,7 +460,7 @@ async function hitungOngkir(wilayahInput, product, qty = 1, userMngOriginId = nu
     const originId = userMngOriginId || MENGANTAR_ORIGIN_ID;
     const ratesJson = await mengantarFetch(
       `order/allEstimatePublic?origin_id=${originId}&destination_id=${areaId}&weight=${weight}`,
-      30000
+      15000
     );
     if (!ratesJson) { console.error(`[hitungOngkir] allEstimatePublic null`); return null; }
     console.log(`[hitungOngkir] rates success=${ratesJson.success}`);

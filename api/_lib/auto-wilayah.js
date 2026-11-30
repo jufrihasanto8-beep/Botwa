@@ -34,9 +34,12 @@ async function resolveWilayahPreClaude({
   const kelurahanBelumTerisi = !convState.ongkir?.area?.kelurahan || convState.pending_kecamatan;
   // Sinyal jelas: pesan customer mengandung kata geo eksplisit (kec, kab, desa, jalan, dll)
   const hasGeoKeyword = /\b(kec\.?|kab\.?|kel\.?|desa|ds\.?|jl\.?|jalan|rt\s*\d|rw\s*\d|kodepos|kode\s*pos|kecamatan|kabupaten|kelurahan|provinsi)\b/i.test(message);
+  // Guard: kalau waiting_for_location tapi pesan jelas bukan wilayah, skip search
+  const isObviouslyNotWilayah = convState.waiting_for_location && !hasGeoKeyword && !convState.pending_kecamatan &&
+    /^(masih|sudah|udah|belum|tidak|ga|gak|nggak|engga|lagi|lama|baru|iya|ya|ok|oke|baik|makasih|terima|harga|mahal|murah|berapa|kapan|gimana|bagaimana)\b/i.test(message);
   const perluSearchWilayah = (!convState.wilayah || kelurahanBelumTerisi) && (
     convState.pending_kecamatan ||          // lagi narrowing kelurahan
-    convState.waiting_for_location ||       // bot lagi nanya alamat
+    (convState.waiting_for_location && !isObviouslyNotWilayah) || // bot lagi nanya alamat, tapi bukan jawaban non-geo
     hasGeoKeyword                           // customer langsung kirim alamat dgn kata geo
   );
 
@@ -315,7 +318,11 @@ async function resolveWilayahPreClaude({
         console.log(`[location] ⚠️ Partial, missing: ${validasi.missing?.join(', ')}`);
       }
     } else {
-      console.log(`[location] Tidak ada lokasi dalam pesan, waiting_for_location tetap aktif`);
+      // Pesan tidak mengandung lokasi → clear flag agar tidak terus-menerus trigger search
+      // Flag akan di-set ulang oleh webhook jika AI response berikutnya nanya lokasi lagi
+      await updateConvState(conversation.id, { waiting_for_location: false });
+      convState.waiting_for_location = false;
+      console.log(`[location] Tidak ada lokasi dalam pesan, waiting_for_location di-clear`);
     }
   }
 
@@ -339,7 +346,8 @@ async function resolveWilayahPreClaude({
   }
 
   // Fallback: proposed_wilayah (legacy string) + konfirmasi
-  if (!autoOngkirResult && proposedWilayah && containsConfirmation(message) && !convState.ongkir) {
+  // Pakai isConfirmation (strict) bukan containsConfirmation, agar "sudah cukup lama" dll tidak trigger
+  if (!autoOngkirResult && proposedWilayah && isConfirmation(message) && !convState.ongkir) {
     console.log(`Auto-trigger ongkir untuk wilayah: ${proposedWilayah}`);
     const lokasiParsed = await extractLokasiHaiku(proposedWilayah, aiKey, aiBase).catch(() => null);
     const validasi = lokasiParsed ? await validateWilayahDB(lokasiParsed) : { valid: false };

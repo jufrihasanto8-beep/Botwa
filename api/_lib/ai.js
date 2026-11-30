@@ -33,7 +33,7 @@ async function callClaude(systemPrompt, messages, model = 'claude-haiku-5-5', ap
   if (!key) throw new Error('API key AI belum diset (cek Settings atau Product)');
   const base = baseUrl || ANTHROPIC_BASE;
 
-  // Attempt 1 & 2: primary provider
+  // Attempt 1 & 2: primary provider (timeout 20s per attempt, 500ms retry delay)
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const res = await fetchWithTimeout(`${base}/v1/messages`, {
@@ -49,27 +49,26 @@ async function callClaude(systemPrompt, messages, model = 'claude-haiku-5-5', ap
           system: systemPrompt,
           messages,
         }),
-      }, 30000);
+      }, 20000);
       const data = await res.json();
       if (data.error) {
         console.log(`[callClaude] Attempt ${attempt + 1} error: ${data.error.message || data.error.type}`);
-        if (attempt === 0) { await new Promise(r => setTimeout(r, 1000)); continue; }
-        break; // keluar loop, coba fallback
+        if (attempt === 0) { await new Promise(r => setTimeout(r, 500)); continue; }
+        break;
       }
       const textBlock = data.content?.find(b => b.type === 'text');
       if (textBlock?.text) return textBlock.text;
-      // Empty response → retry
       if (attempt === 0) {
         console.log(`[callClaude] Empty response, retry...`);
-        await new Promise(r => setTimeout(r, 1000));
+        await new Promise(r => setTimeout(r, 500));
         continue;
       }
       console.log(`[callClaude] Empty response after retry, content:`, JSON.stringify(data.content?.map(b => b.type)));
-      break; // keluar loop, coba fallback
+      break;
     } catch (e) {
       console.log(`[callClaude] Attempt ${attempt + 1} exception: ${e.message}`);
-      if (attempt === 0) { await new Promise(r => setTimeout(r, 1000)); continue; }
-      break; // keluar loop, coba fallback
+      if (attempt === 0) { await new Promise(r => setTimeout(r, 500)); continue; }
+      break;
     }
   }
 
@@ -90,7 +89,7 @@ async function callClaude(systemPrompt, messages, model = 'claude-haiku-5-5', ap
           system: systemPrompt,
           messages,
         }),
-      }, 30000);
+      }, 20000);
       const data = await res.json();
       if (data.error) {
         console.log(`[callClaude] Fallback error: ${data.error.message || data.error.type}`);
@@ -119,11 +118,11 @@ Teks: "${text}"
 Jawab dengan JSON saja tanpa penjelasan: {"kelurahan":"...","kecamatan":"...","kabupaten":"..."} atau null jika tidak ada nama wilayah Indonesia yang jelas.
 Isi field yang ada saja, kosongkan yang tidak disebutkan. Jangan mengarang.`;
   try {
-    const res = await fetch(`${base}/v1/messages`, {
+    const res = await fetchWithTimeout(`${base}/v1/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
       body: JSON.stringify({ model: 'claude-haiku-5-5', max_tokens: 80, messages: [{ role: 'user', content: prompt }] }),
-    });
+    }, 10000);
     const data = await res.json();
     const raw = data.content?.[0]?.text?.trim() || '';
     if (!raw || raw === 'null') return null;
@@ -145,11 +144,11 @@ Customer menjawab: "${customerMsg}"
 Kelurahan mana yang dimaksud customer? Pertimbangkan typo, singkatan, atau ejaan tidak baku.
 Jawab HANYA dengan nama kelurahan persis dari daftar di atas, atau "null" jika benar-benar tidak bisa ditentukan.`;
   try {
-    const res = await fetch(`${base}/v1/messages`, {
+    const res = await fetchWithTimeout(`${base}/v1/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
       body: JSON.stringify({ model: 'claude-haiku-5-5', max_tokens: 50, messages: [{ role: 'user', content: prompt }] }),
-    });
+    }, 10000);
     const data = await res.json();
     const raw = (data.content?.[0]?.text || '').trim().replace(/^["']|["']$/g, '');
     if (!raw || raw === 'null') return null;

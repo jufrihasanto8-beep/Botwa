@@ -180,7 +180,8 @@ async function processMarkers({
           convState.qty = qtyFromReply;
           console.log(`[WILAYAH_OK] qty deteksi: ${qtyFromReply} (dari ${qtyMsgMatch ? 'pesan customer' : 'reply AI'})`);
         }
-        const hasil = await hitungOngkir(wilayah, product, qtyState, userMngAreaId);
+        // Pakai object first (dari cariWilayah) agar Mengantar query lebih akurat
+        const hasil = await hitungOngkir(first, product, qtyState, userMngAreaId);
         if (hasil) {
           await updateConvState(conversation.id, { ongkir: hasil });
           convState.ongkir = hasil;

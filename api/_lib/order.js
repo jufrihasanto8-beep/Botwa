@@ -210,16 +210,18 @@ Gaya: hangat, santai, WhatsApp, 3-4 kalimat. Gunakan "kak". Jangan pakai bullet 
     last_order_at: new Date().toISOString(),
   }).catch(e => console.error('[closing] Gagal update total_order:', e.message));
 
-  // Generate catatan
-  try {
-    const snap        = convState.order_snapshot || {};
-    const keluhan     = snap.keluhan  || convState.keluhan  || '-';
-    const metode      = snap.metode   || convState.metode_bayar || '-';
-    const wilayah     = convState.wilayah || '-';
-    const kurir       = snap.ekspedisi || convState.ongkir?.ekspedisi || '-';
-    const catatanLama = customer.catatan || '';
-    const orderKe     = (customer.total_order || 0) + 1;
-    const catatanPrompt = `Buat catatan singkat (1-2 kalimat, max 150 karakter) untuk database CRM customer herbal.
+  // ── Fire-and-forget: catatan, recap grup, validate — tidak perlu di-await ──
+  // Generate catatan (background — tidak block response)
+  (async () => {
+    try {
+      const snap        = convState.order_snapshot || {};
+      const keluhan     = snap.keluhan  || convState.keluhan  || '-';
+      const metode      = snap.metode   || convState.metode_bayar || '-';
+      const wilayah     = convState.wilayah || '-';
+      const kurir       = snap.ekspedisi || convState.ongkir?.ekspedisi || '-';
+      const catatanLama = customer.catatan || '';
+      const orderKe     = (customer.total_order || 0) + 1;
+      const catatanPrompt = `Buat catatan singkat (1-2 kalimat, max 150 karakter) untuk database CRM customer herbal.
 Data order:
 - Keluhan: ${keluhan}
 - Metode bayar: ${metode}
@@ -229,33 +231,36 @@ Data order:
 ${catatanLama ? `- Catatan sebelumnya: ${catatanLama}` : ''}
 
 Format: langsung isinya saja, tanpa label/prefix. Fokus pada keluhan, preferensi kurir/bayar, dan info unik yang berguna untuk order berikutnya.`;
-    const catatanBaru = await callClaude('Kamu asisten CRM. Buat catatan singkat dan padat.', [{ role: 'user', content: catatanPrompt }], 'claude-haiku-5-5', aiKey, aiBase, aiFallback);
-    if (catatanBaru) {
-      const catatanFinal = catatanLama ? `[Order ${orderKe}] ${catatanBaru.trim()}\n---\n${catatanLama}` : `[Order ${orderKe}] ${catatanBaru.trim()}`;
-      await sbPatch('customers', `?id=eq.${customer.id}`, { catatan: catatanFinal }).catch(e => console.error('[closing] Gagal save catatan:', e.message));
-    }
-  } catch(e) { console.error('[closing] Generate catatan error:', e.message); }
+      const catatanBaru = await callClaude('Kamu asisten CRM. Buat catatan singkat dan padat.', [{ role: 'user', content: catatanPrompt }], 'claude-haiku-5-5', aiKey, aiBase, aiFallback);
+      if (catatanBaru) {
+        const catatanFinal = catatanLama ? `[Order ${orderKe}] ${catatanBaru.trim()}\n---\n${catatanLama}` : `[Order ${orderKe}] ${catatanBaru.trim()}`;
+        await sbPatch('customers', `?id=eq.${customer.id}`, { catatan: catatanFinal }).catch(e => console.error('[closing] Gagal save catatan:', e.message));
+      }
+    } catch(e) { console.error('[closing] Generate catatan error:', e.message); }
+  })();
 
-  // Recap ke grup
+  // Recap ke grup (background)
   if (userGroupJid) {
-    try {
-      const snap      = convState.order_snapshot || {};
-      const ongkirSnap = convState.ongkir || {};
-      const csNama    = product?.persona_cs_nama || 'CS';
-      const closingMsg = buildClosingMessage({
-        nomorUrut: nomorUrutClosing, customer,
-        alamat:  snap.alamat  || convState.alamat || '-',
-        ongkir:  ongkirSnap, product,
-        keluhan: snap.keluhan || convState.keluhan || '-',
-        metode:  snap.metode  || convState.metode_bayar || 'COD',
-        qty:     snap.qty     || 1, csNama,
-      });
-      await sendWA(waSession, userGroupJid, closingMsg, true);
-      console.log(`Recap order #${nomorUrutClosing} terkirim ke grup`);
-    } catch(e) { console.error('Send recap ke grup error:', e.message); }
+    (async () => {
+      try {
+        const snap      = convState.order_snapshot || {};
+        const ongkirSnap = convState.ongkir || {};
+        const csNama    = product?.persona_cs_nama || 'CS';
+        const closingMsg = buildClosingMessage({
+          nomorUrut: nomorUrutClosing, customer,
+          alamat:  snap.alamat  || convState.alamat || '-',
+          ongkir:  ongkirSnap, product,
+          keluhan: snap.keluhan || convState.keluhan || '-',
+          metode:  snap.metode  || convState.metode_bayar || 'COD',
+          qty:     snap.qty     || 1, csNama,
+        });
+        await sendWA(waSession, userGroupJid, closingMsg, true);
+        console.log(`Recap order #${nomorUrutClosing} terkirim ke grup`);
+      } catch(e) { console.error('Send recap ke grup error:', e.message); }
+    })();
   }
 
-  // Trigger validation
+  // Trigger validation (already fire-and-forget)
   if (insertedOrderId) {
     const validateUrl = `https://${req.headers.host}/api/validate-order`;
     fetch(validateUrl, {
