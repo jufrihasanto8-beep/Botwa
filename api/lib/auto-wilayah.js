@@ -1,0 +1,482 @@
+/**
+ * Auto-resolve wilayah & ongkir sebelum call Claude.
+ * - Auto-search wilayah dari pesan customer (via tabel lokal wilayah_id)
+ * - Auto-trigger ongkir jika customer konfirmasi wilayah
+ * - Qty change recalc
+ * - Metode bayar hint injection
+ *
+ * Extracted from webhook-baileys.js for maintainability.
+ */
+
+const { sbGet, sbPatch } = require('./helpers');
+const { extractLokasiHaiku, aiMatchKelurahan } = require('./ai');
+const { updateConvState } = require('./customer');
+const { cariWilayah, hitungOngkir, validateWilayahDB, formatWilayah, getKelurahanByKecamatan, cleanKelInput, isConfirmation, containsConfirmation } = require('./wilayah');
+const { extractProposedWilayah } = require('./media');
+
+/**
+ * Pre-Claude wilayah resolution: search wilayah, trigger ongkir, inject hints.
+ *
+ * Mutates: history (push), convState, customer
+ * @returns {{ pendingKecResolvedWilayah, precomputedOngkir, precomputedFirst, autoOngkirResult }}
+ */
+async function resolveWilayahPreClaude({
+  message, convState, conversation, customer, product,
+  history, aiKey, aiBase, userMngAreaId, userRekening, wa_number,
+}) {
+  let pendingKecResolvedWilayah = null;
+  let precomputedOngkir = null;
+  let precomputedFirst  = null;
+  let autoOngkirResult = null;
+  let proposedWilayah = convState.proposed_wilayah;
+
+  // ── WEBHOOK-LEVEL: Auto-search wilayah via tabel lokal wilayah_id ──
+  const lastAiMsg = history.filter(m => m.role === 'assistant').slice(-1)[0]?.content || '';
+  const aiTanyaLokasi = /daerah|wilayah|provinsi|kota|kabupaten|kecamatan|kelurahan|desa|alamat|kirim ke|tinggal di|dari mana|lokasi/i.test(lastAiMsg);
+  const kelurahanBelumTerisi = !convState.ongkir?.area?.kelurahan || convState.pending_kecamatan;
+  const perluSearchWilayah = (!convState.wilayah || kelurahanBelumTerisi) && (aiTanyaLokasi || convState.pending_kecamatan);
+
+  if (perluSearchWilayah && message.length >= 3 && message.length <= 80 && !isConfirmation(message)) {
+    try {
+      const pendingKec = convState.pending_kecamatan;
+      let hasil;
+
+      if (pendingKec?.kecamatan) {
+        const kwClean = cleanKelInput(message);
+
+        const searchDiKec = async (kw) => {
+          if (!kw || kw.length < 2) return [];
+          return sbGet('wilayah_id',
+            `?kelurahan=ilike.*${encodeURIComponent(kw)}*&kecamatan=ilike.${encodeURIComponent(pendingKec.kecamatan)}&kabupaten=ilike.${encodeURIComponent(pendingKec.kabupaten)}&select=kelurahan,kecamatan,kabupaten,provinsi&limit=5`
+          ).catch(() => []);
+        };
+
+        let byKel = await searchDiKec(kwClean);
+
+        if (!byKel.length && kwClean.length >= 5) {
+          byKel = await searchDiKec(kwClean.slice(0, 5));
+        }
+
+        if (!byKel.length && kwClean.length >= 4) {
+          byKel = await searchDiKec(kwClean.slice(0, 4));
+        }
+
+        // Fuzzy: match via subsequence
+        if (!byKel.length && kwClean.length >= 4) {
+          const allKel = await getKelurahanByKecamatan(pendingKec.kecamatan, pendingKec.kabupaten);
+          const inp = kwClean.replace(/[^a-z0-9]/g, '');
+          const isSubseq = (needle, hay) => {
+            let ni = 0;
+            for (let hi = 0; hi < hay.length && ni < needle.length; hi++) {
+              if (needle[ni] === hay[hi]) ni++;
+            }
+            return ni === needle.length;
+          };
+          const match = allKel.find(kel => {
+            const k = kel.toLowerCase().replace(/[^a-z0-9]/g, '');
+            return isSubseq(inp, k) || k.startsWith(inp.slice(0, 4));
+          });
+          if (match) {
+            byKel = await sbGet('wilayah_id',
+              `?kelurahan=ilike.${encodeURIComponent(match)}&kecamatan=ilike.${encodeURIComponent(pendingKec.kecamatan)}&kabupaten=ilike.${encodeURIComponent(pendingKec.kabupaten)}&select=kelurahan,kecamatan,kabupaten,provinsi&limit=5`
+            ).catch(() => []);
+            console.log(`[pendingKec] Fuzzy match: "${kwClean}" → "${match}"`);
+          }
+        }
+
+        // AI Match (Sonnet)
+        if (!byKel.length) {
+          const allKel = byKel.length ? [] : await getKelurahanByKecamatan(pendingKec.kecamatan, pendingKec.kabupaten);
+          if (allKel.length > 0) {
+            const aiMatch = await aiMatchKelurahan(message, allKel, pendingKec.kecamatan, pendingKec.kabupaten, aiKey, aiBase);
+            if (aiMatch) {
+              byKel = await sbGet('wilayah_id',
+                `?kelurahan=ilike.${encodeURIComponent(aiMatch)}&kecamatan=ilike.${encodeURIComponent(pendingKec.kecamatan)}&kabupaten=ilike.${encodeURIComponent(pendingKec.kabupaten)}&select=kelurahan,kecamatan,kabupaten,provinsi&limit=5`
+              ).catch(() => []);
+            }
+          }
+        }
+
+        hasil = byKel;
+        if (byKel.length > 0) {
+          console.log(`[pendingKec] "${message}" (clean:"${kwClean}") → ${byKel.length} hasil di ${pendingKec.kecamatan}`);
+        } else {
+          hasil = await cariWilayah(kwClean || message, 5);
+        }
+      } else {
+        const kwGlobal = cleanKelInput(message);
+        hasil = await cariWilayah(kwGlobal || message, 5);
+      }
+
+      if (hasil.length > 0) {
+        const kecamatanUnik = [...new Set(hasil.map(r => `${r.kecamatan}||${r.kabupaten}`))];
+
+        if (pendingKec?.kecamatan && hasil.length >= 1 && kecamatanUnik.length === 1) {
+          const first = hasil[0];
+          const wilayahKonfirm = `${first.kelurahan}, ${first.kecamatan}, ${first.kabupaten}, ${first.provinsi}`;
+
+          if (customer?.id) {
+            const alamatArea = {
+              ...(customer.alamat || {}),
+              kelurahan: first.kelurahan, kecamatan: first.kecamatan, kabupaten: first.kabupaten, provinsi: first.provinsi,
+            };
+            await sbPatch('customers', `?id=eq.${customer.id}`, { alamat: alamatArea })
+              .catch(e => console.error('[pendingKec] Gagal save area:', e.message));
+            customer.alamat = alamatArea;
+          }
+
+          await updateConvState(conversation.id, { wilayah: wilayahKonfirm, pending_kecamatan: null, proposed_wilayah: null });
+          convState.wilayah = wilayahKonfirm;
+          convState.pending_kecamatan = null;
+
+          const hasilOngkir = await hitungOngkir(wilayahKonfirm, product, parseInt(convState.qty) || 1, userMngAreaId).catch(() => null);
+          if (hasilOngkir) {
+            await updateConvState(conversation.id, { ongkir: hasilOngkir, waiting_for_location: false });
+            convState.ongkir = hasilOngkir;
+            convState.waiting_for_location = false;
+
+            if (customer?.id) {
+              const alamatLengkap = {
+                ...(customer.alamat || {}),
+                kodepos: hasilOngkir.area?.kodePos || '',
+                ekspedisi: hasilOngkir.ekspedisi, ongkirAsli: hasilOngkir.ongkirAsli,
+                ongkirPromo: hasilOngkir.ongkirPromo, feeCOD: hasilOngkir.feeCOD, harga: hasilOngkir.harga,
+              };
+              await sbPatch('customers', `?id=eq.${customer.id}`, { alamat: alamatLengkap })
+                .catch(e => console.error('[pendingKec] Gagal save ongkir:', e.message));
+              customer.alamat = alamatLengkap;
+            }
+
+            precomputedOngkir = hasilOngkir;
+            precomputedFirst  = first;
+          } else {
+            pendingKecResolvedWilayah = wilayahKonfirm;
+            history.push({ role: 'user', content:
+              `[SISTEM] Kelurahan: ${wilayahKonfirm}. Konfirmasi ke customer dan tulis [WILAYAH_OK:${wilayahKonfirm}] di akhir pesan.`
+            });
+          }
+          console.log(`[pendingKec] Kelurahan confirmed & saved: ${first.kelurahan}, ${first.kecamatan}`);
+
+        } else if (kecamatanUnik.length === 1) {
+          const first = hasil[0];
+          const kelurahanList = await getKelurahanByKecamatan(first.kecamatan, first.kabupaten);
+
+          if (kelurahanList.length <= 1) {
+            const wKonfirm = `${first.kelurahan}, ${formatWilayah(first)}`;
+            if (customer?.id) {
+              const alamatArea = { ...(customer.alamat||{}), kelurahan:first.kelurahan, kecamatan:first.kecamatan, kabupaten:first.kabupaten, provinsi:first.provinsi };
+              await sbPatch('customers',`?id=eq.${customer.id}`,{alamat:alamatArea}).catch(()=>{});
+              customer.alamat = alamatArea;
+            }
+            await updateConvState(conversation.id, { wilayah: wKonfirm, pending_kecamatan: null, proposed_wilayah: null });
+            convState.wilayah = wKonfirm;
+            convState.pending_kecamatan = null;
+            const ho = await hitungOngkir(wKonfirm, product, parseInt(convState.qty) || 1, userMngAreaId).catch(()=>null);
+            if (ho) {
+              await updateConvState(conversation.id, { ongkir: ho });
+              convState.ongkir = ho;
+              if (customer?.id) {
+                const al = { ...(customer.alamat||{}), kodepos:ho.area?.kodePos||'', ekspedisi:ho.ekspedisi, ongkirAsli:ho.ongkirAsli, ongkirPromo:ho.ongkirPromo, feeCOD:ho.feeCOD, harga:ho.harga };
+                await sbPatch('customers',`?id=eq.${customer.id}`,{alamat:al}).catch(()=>{});
+                customer.alamat = al;
+              }
+              precomputedOngkir = ho;
+              precomputedFirst  = first;
+            } else {
+              pendingKecResolvedWilayah = wKonfirm;
+              history.push({ role:'user', content: `[SISTEM] Wilayah: ${wKonfirm}. Konfirmasi ke customer dan tulis [WILAYAH_OK:${wKonfirm}] di akhir pesan.` });
+            }
+          } else {
+            const kwCleanGlobal = cleanKelInput(message);
+            const autoMatchKel = kelurahanList.find(kel => {
+              const kelN = kel.toLowerCase().replace(/[^a-z0-9]/g, '');
+              const kwN  = kwCleanGlobal.replace(/[^a-z0-9]/g, '');
+              return kelN === kwN || kelN.startsWith(kwN) || kwN.startsWith(kelN);
+            });
+
+            if (autoMatchKel) {
+              const wKonfirm = `${autoMatchKel}, ${first.kecamatan}, ${first.kabupaten}, ${first.provinsi}`;
+              console.log(`[autoMatchKel] keyword "${kwCleanGlobal}" → kelurahan "${autoMatchKel}" di Kec. ${first.kecamatan}`);
+              if (customer?.id) {
+                const alamatArea = { ...(customer.alamat||{}), kelurahan:autoMatchKel, kecamatan:first.kecamatan, kabupaten:first.kabupaten, provinsi:first.provinsi };
+                await sbPatch('customers',`?id=eq.${customer.id}`,{alamat:alamatArea}).catch(()=>{});
+                customer.alamat = alamatArea;
+              }
+              await updateConvState(conversation.id, { wilayah: wKonfirm, pending_kecamatan: null, proposed_wilayah: null });
+              convState.wilayah = wKonfirm;
+              convState.pending_kecamatan = null;
+              history.push({ role: 'user', content:
+                `[SISTEM] Sistem mendeteksi otomatis: Kelurahan ${autoMatchKel}, Kec. ${first.kecamatan}, ${first.kabupaten}, ${first.provinsi}. Konfirmasi ke customer dengan natural dan tulis [WILAYAH_OK:${wKonfirm}] di akhir pesan. Jangan tanya kelurahan lagi.`
+              });
+              const ho = await hitungOngkir(wKonfirm, product, parseInt(convState.qty) || 1, userMngAreaId).catch(()=>null);
+              if (ho) {
+                await updateConvState(conversation.id, { ongkir: ho });
+                convState.ongkir = ho;
+                if (customer?.id) {
+                  const al = { ...(customer.alamat||{}), kodepos:ho.area?.kodePos||'', ekspedisi:ho.ekspedisi, ongkirAsli:ho.ongkirAsli, ongkirPromo:ho.ongkirPromo, feeCOD:ho.feeCOD, harga:ho.harga };
+                  await sbPatch('customers',`?id=eq.${customer.id}`,{alamat:al}).catch(()=>{});
+                  customer.alamat = al;
+                }
+                precomputedOngkir = ho;
+                precomputedFirst  = { ...first, kelurahan: autoMatchKel };
+              } else {
+                pendingKecResolvedWilayah = wKonfirm;
+              }
+            } else {
+              await updateConvState(conversation.id, {
+                pending_kecamatan: { kecamatan: first.kecamatan, kabupaten: first.kabupaten, provinsi: first.provinsi },
+              });
+              const contohKel = kelurahanList.slice(0, 3).join(', ');
+              const hint = `[SISTEM] Kecamatan "${first.kecamatan}", ${first.kabupaten}, ${first.provinsi} ditemukan.\n`
+                + `Semua kelurahan valid: ${kelurahanList.join(', ')}\n`
+                + `Tanyakan kelurahannya dengan NATURAL — sebut 2-3 contoh (misal: ${contohKel}). Gaya WA santai, 1-2 kalimat.\n`
+                + `Setelah customer sebut kelurahan yang valid, tulis [WILAYAH_OK:kelurahan, ${first.kecamatan}, ${first.kabupaten}, ${first.provinsi}].`;
+              history.push({ role: 'user', content: hint });
+              console.log(`Tawarkan ${kelurahanList.length} kelurahan di Kec. ${first.kecamatan}`);
+            }
+          }
+
+        } else if (pendingKec?.kecamatan) {
+          const kelAll = await getKelurahanByKecamatan(pendingKec.kecamatan, pendingKec.kabupaten);
+          const contoh = kelAll.slice(0, 3).join(', ');
+          const hint = `[SISTEM] Kelurahan "${message}" tidak ditemukan di Kecamatan ${pendingKec.kecamatan}.\n`
+            + `Kelurahan valid di sana: ${kelAll.join(', ')}\n`
+            + `Minta customer pilih kelurahan yang ada dengan ramah, contoh: ${contoh}. Jangan tulis [WILAYAH_OK] sampai customer sebut kelurahan yang valid.`;
+          history.push({ role: 'user', content: hint });
+
+        } else {
+          const kecList = [...new Set(hasil.map(r => r.kecamatan))].slice(0, 4);
+          const hint = `[SISTEM] Sistem menemukan beberapa kecamatan untuk "${message}": ${kecList.join(', ')}, dll.\n`
+            + `Tanyakan kecamatannya dengan NATURAL — sebut 2-3 pilihan sebagai contoh (misal: "${kecList[0]}, ${kecList[1] || kecList[0]}, atau kecamatan lain?"). `
+            + `Jangan kaku, gaya WA santai. Setelah dapat kecamatan, sistem akan bantu cari kelurahannya.`;
+          history.push({ role: 'user', content: hint });
+          console.log(`Multiple kecamatan untuk "${message}": ${kecList.join(' | ')}`);
+        }
+      }
+    } catch(e) { console.error('Wilayah hint error:', e.message); }
+  }
+
+  // ── WEBHOOK-LEVEL: Auto-trigger ongkir jika customer konfirmasi wilayah ──
+  // Deteksi lokasi dari pesan customer (hanya aktif kalau flag waiting_for_location nyala)
+  if (convState.waiting_for_location && !convState.ongkir && !convState.wilayah_data && !isConfirmation(message) && !(proposedWilayah && containsConfirmation(message))) {
+    console.log(`[location] waiting_for_location aktif, extract dari: "${message.slice(0,80)}"`);
+    const lokasi = await extractLokasiHaiku(message, aiKey, aiBase);
+    console.log(`[location] Haiku extract:`, lokasi);
+
+    if (lokasi?.kecamatan || lokasi?.kabupaten || lokasi?.kelurahan) {
+      const partial = convState.wilayah_data_partial || {};
+      const merged = {
+        kelurahan: lokasi.kelurahan || partial.kelurahan || '',
+        kecamatan: lokasi.kecamatan || partial.kecamatan || '',
+        kabupaten: lokasi.kabupaten || partial.kabupaten || '',
+      };
+
+      const validasi = await validateWilayahDB(merged);
+      console.log(`[location] validateWilayahDB:`, JSON.stringify({ valid: validasi.valid, row: validasi.row, missing: validasi.missing }));
+
+      if (validasi.valid) {
+        const wd = validasi.row;
+        const wilayahStr = `${wd.kelurahan}, ${wd.kecamatan}, ${wd.kabupaten}, ${wd.provinsi}`;
+        const hasilOngkir = await hitungOngkir(wd, product, parseInt(convState.qty) || 1, userMngAreaId).catch(() => null);
+
+        const stateUpdate = {
+          wilayah_data: wd, wilayah: wilayahStr,
+          proposed_wilayah: null, pending_kecamatan: null,
+          waiting_for_location: false,
+          wilayah_data_partial: null, wilayah_missing: null, wilayah_candidates: null,
+        };
+        if (hasilOngkir) stateUpdate.ongkir = hasilOngkir;
+        await updateConvState(conversation.id, stateUpdate);
+        Object.assign(convState, stateUpdate);
+        proposedWilayah = null;
+        if (hasilOngkir) {
+          autoOngkirResult = { wilayah: wilayahStr, hasil: hasilOngkir, fromAddress: true };
+        }
+        console.log(`[location] ✅ Wilayah valid: ${wilayahStr}${hasilOngkir ? ' + ongkir OK' : ''}`);
+
+        if (customer?.id) {
+          const alamatBaru = { ...(customer.alamat || {}), kelurahan: wd.kelurahan, kecamatan: wd.kecamatan, kabupaten: wd.kabupaten, provinsi: wd.provinsi };
+          await sbPatch('customers', `?id=eq.${customer.id}`, { alamat: alamatBaru }).catch(() => {});
+          customer.alamat = alamatBaru;
+        }
+      } else {
+        const stateUpdate = {
+          wilayah_data_partial: validasi.row || partial,
+          wilayah_missing: validasi.missing || [],
+          wilayah_candidates: (validasi.candidates || []).slice(0, 10),
+          waiting_for_location: true,
+        };
+        await updateConvState(conversation.id, stateUpdate);
+        Object.assign(convState, stateUpdate);
+        console.log(`[location] ⚠️ Partial, missing: ${validasi.missing?.join(', ')}`);
+      }
+    } else {
+      console.log(`[location] Tidak ada lokasi dalam pesan, waiting_for_location tetap aktif`);
+    }
+  }
+
+  // Auto-trigger ongkir: customer konfirmasi & wilayah_data sudah valid
+  if (convState.wilayah_data && !convState.ongkir && containsConfirmation(message)) {
+    console.log(`[autoOngkir] wilayah_data ada, trigger ongkir dari object bersih`);
+    const wd = convState.wilayah_data;
+    const hasil = await hitungOngkir(wd, product, parseInt(convState.qty) || 1, userMngAreaId);
+    if (hasil) {
+      await updateConvState(conversation.id, { ongkir: hasil, proposed_wilayah: null, pending_kecamatan: null, waiting_for_location: false });
+      convState.ongkir = hasil;
+      convState.pending_kecamatan = null;
+      convState.waiting_for_location = false;
+      autoOngkirResult = { wilayah: `${wd.kelurahan}, ${wd.kecamatan}, ${wd.kabupaten}`, hasil };
+      if (customer?.id) {
+        const alamatBaru = { ...(customer.alamat || {}), kelurahan: wd.kelurahan, kecamatan: wd.kecamatan, kabupaten: wd.kabupaten, provinsi: wd.provinsi, ekspedisi: hasil.ekspedisi, ongkirAsli: hasil.ongkirAsli, ongkirPromo: hasil.ongkirPromo, feeCOD: hasil.feeCOD, harga: hasil.harga };
+        await sbPatch('customers', `?id=eq.${customer.id}`, { alamat: alamatBaru }).catch(() => {});
+        customer.alamat = alamatBaru;
+      }
+    }
+  }
+
+  // Fallback: proposed_wilayah (legacy string) + konfirmasi
+  if (!autoOngkirResult && proposedWilayah && containsConfirmation(message) && !convState.ongkir) {
+    console.log(`Auto-trigger ongkir untuk wilayah: ${proposedWilayah}`);
+    const lokasiParsed = await extractLokasiHaiku(proposedWilayah, aiKey, aiBase).catch(() => null);
+    const validasi = lokasiParsed ? await validateWilayahDB(lokasiParsed) : { valid: false };
+
+    const ongkirInput = validasi.valid ? validasi.row : proposedWilayah;
+    const hasil = await hitungOngkir(ongkirInput, product, parseInt(convState.qty) || 1, userMngAreaId);
+    if (hasil) {
+      const wilayahStr = validasi.valid ? `${validasi.row.kelurahan}, ${validasi.row.kecamatan}, ${validasi.row.kabupaten}, ${validasi.row.provinsi}` : proposedWilayah;
+      const stateUpdate = { wilayah: wilayahStr, proposed_wilayah: null, pending_kecamatan: null, ongkir: hasil, waiting_for_location: false };
+      if (validasi.valid) stateUpdate.wilayah_data = validasi.row;
+      await updateConvState(conversation.id, stateUpdate);
+      Object.assign(convState, stateUpdate);
+      autoOngkirResult = { wilayah: wilayahStr, hasil };
+
+      if (customer?.id) {
+        const alamatBaru = {
+          ...(customer.alamat || {}),
+          ...(hasil.area?.kelurahan ? { kelurahan: hasil.area.kelurahan } : {}),
+          ...(hasil.area?.kecamatan ? { kecamatan: hasil.area.kecamatan } : {}),
+          ...(hasil.area?.kota      ? { kabupaten: hasil.area.kota }      : {}),
+          ...(hasil.area?.provinsi  ? { provinsi:  hasil.area.provinsi }  : {}),
+          ekspedisi: hasil.ekspedisi, ongkirAsli: hasil.ongkirAsli, ongkirPromo: hasil.ongkirPromo, feeCOD: hasil.feeCOD, harga: hasil.harga,
+        };
+        await sbPatch('customers', `?id=eq.${customer.id}`, { alamat: alamatBaru }).catch(() => {});
+        customer.alamat = alamatBaru;
+      }
+    } else {
+      console.warn(`[autoOngkir] hitungOngkir gagal untuk "${proposedWilayah}", inject hint WILAYAH_OK ke Claude`);
+      history.push({ role: 'user', content: `[SISTEM] Customer mengkonfirmasi wilayah "${proposedWilayah}". WAJIB tulis [WILAYAH_OK:${proposedWilayah}] di balasanmu sekarang agar sistem bisa hitung ongkir.` });
+    }
+  }
+
+  // Fallback: customer konfirmasi tapi proposed_wilayah null → coba extract dari last AI message
+  if (!autoOngkirResult && !proposedWilayah && !convState.ongkir && !convState.wilayah && !convState.wilayah_data && isConfirmation(message)) {
+    const lastAiFallback = [...history].reverse().find(h => h.role === 'assistant');
+    if (lastAiFallback?.content) {
+      const extracted = extractProposedWilayah(lastAiFallback.content);
+      if (extracted) {
+        console.log(`[fallback-confirm] Extract wilayah dari last AI message: "${extracted}"`);
+        history.push({ role: 'user', content: `[SISTEM] Customer mengkonfirmasi wilayah. Wilayah yang disebutkan sebelumnya: "${extracted}". WAJIB tulis [WILAYAH_OK:${extracted}] di balasanmu sekarang.` });
+      }
+    }
+  }
+
+  // ── Deteksi qty berubah → recalc ongkir (berat beda = ongkir beda) ──
+  if (convState.ongkir && !autoOngkirResult) {
+    const qtyMatch = message.match(/\b(\d+)\s*(?:box|botol|pcs|buah|paket|biji|butir)\b/i)
+                   || message.match(/\b(?:mau|beli|ambil|pesan|order|qty)\s*(\d+)\b/i);
+    if (qtyMatch) {
+      const qtyBaru = parseInt(qtyMatch[1] || qtyMatch[2]);
+      const qtyLama = parseInt(convState.qty) || 0;
+      if (qtyBaru > 0 && qtyBaru !== qtyLama) {
+        console.log(`[qty-change] Customer ganti qty: ${qtyLama} → ${qtyBaru}, recalc ongkir (berat berubah)`);
+        await updateConvState(conversation.id, { qty: qtyBaru });
+        convState.qty = qtyBaru;
+        const wilayahRecalc = convState.wilayah_data || convState.wilayah;
+        if (wilayahRecalc && product) {
+          try {
+            const freshOngkir = await hitungOngkir(wilayahRecalc, product, qtyBaru, userMngAreaId);
+            if (freshOngkir) {
+              await updateConvState(conversation.id, { ongkir: freshOngkir });
+              convState.ongkir = freshOngkir;
+              console.log(`[qty-change] Ongkir recalc qty=${qtyBaru}: asli=${freshOngkir.ongkirAsli} promo=${freshOngkir.ongkirPromo} (berat ${((product.berat_gram||1000)/1000)*qtyBaru}kg)`);
+            }
+          } catch(e) { console.error('[qty-change] Recalc error:', e.message); }
+        }
+      }
+    }
+  }
+
+  // ── HINT: Customer pilih metode bayar → inject total reminder ke Claude ──
+  if (convState.ongkir && !autoOngkirResult) {
+    const pilihCOD = /\bcod\b/i.test(message);
+    const pilihTF  = /\btransfer\b|\btf\b|\bbank\b/i.test(message);
+    if (pilihCOD || pilihTF) {
+      const fmt = n => `Rp ${n.toLocaleString('id-ID')}`;
+      const d = convState.ongkir;
+      const ongkirDisplay = d.ongkirAsli !== d.ongkirPromo
+        ? `~${fmt(d.ongkirAsli)}~ ${fmt(d.ongkirPromo)}`
+        : fmt(d.ongkirPromo);
+      const ekspLabel = d.ekspedisi || 'KURIR';
+
+      const hasNama   = customer?.nama && customer.nama !== wa_number;
+      const hasAlamat = !!(convState.alamat || convState.form_alamat);
+      const dataLengkap = hasNama && hasAlamat;
+
+      const alamatFinal = convState.alamat || convState.form_alamat || '';
+      const namaFinal   = customer?.nama || '';
+      const keluhanFinal = convState.keluhan || '-';
+      const qtyFinal    = parseInt(convState.qty) || 1;
+      const metode      = pilihCOD ? 'COD' : 'Transfer';
+
+      let hint;
+      if (dataLengkap) {
+        if (pilihCOD) {
+          hint = `[SISTEM] Customer memilih COD. Data sudah LENGKAP:\n`
+            + `- Nama: ${namaFinal}\n- Alamat: ${alamatFinal}\n- HP: ${wa_number}\n\n`
+            + `WAJIB lakukan SEKARANG dalam 1 pesan:\n`
+            + `1. Tampilkan total:\n`
+            + `📦 COD\n`
+            + `${product?.nama || 'Produk'} ${fmt(d.harga)} + ongkir ${fmt((d.ongkirPromo || 0) + (d.feeCOD || 0))} = TOTAL ${fmt(d.totalCOD)}\n`
+            + `Via ${ekspLabel} ya kak 🚗\n\n`
+            + `2. Langsung tulis marker di AKHIR pesan (jangan tanya konfirmasi lagi):\n`
+            + `[ORDER_CONFIRMED]\n`
+            + `[ORDER_DATA:alamat="${alamatFinal}" keluhan="${keluhanFinal}" metode="COD" qty=${qtyFinal}]`;
+        } else {
+          hint = `[SISTEM] Customer memilih Transfer. Data sudah LENGKAP:\n`
+            + `- Nama: ${namaFinal}\n- Alamat: ${alamatFinal}\n- HP: ${wa_number}\n\n`
+            + `WAJIB lakukan SEKARANG dalam 1 pesan:\n`
+            + `1. Tampilkan total:\n`
+            + `💳 Transfer\n`
+            + `${product?.nama || 'Produk'} ${fmt(d.harga)} + ongkir ${ongkirDisplay} = TOTAL ${fmt(d.totalTransfer)}\n`
+            + `Via ${ekspLabel} ya kak 🚗\n\n`
+            + `2. Kasih info rekening: ${userRekening || '(rekening belum diisi)'}\n\n`
+            + `3. Langsung tulis marker di AKHIR pesan (jangan tanya konfirmasi lagi):\n`
+            + `[ORDER_CONFIRMED]\n`
+            + `[ORDER_DATA:alamat="${alamatFinal}" keluhan="${keluhanFinal}" metode="Transfer" qty=${qtyFinal}]`;
+        }
+        console.log(`[metode-hint] ${metode} — data LENGKAP, inject direct closing`);
+      } else {
+        if (pilihCOD) {
+          hint = `[SISTEM] Customer memilih COD. WAJIB tampilkan ULANG total lengkap ke customer PERSIS seperti ini:\n\n`
+            + `📦 COD\n`
+            + `${product?.nama || 'Produk'} ${fmt(d.harga)} + ongkir ${fmt((d.ongkirPromo || 0) + (d.feeCOD || 0))} = TOTAL ${fmt(d.totalCOD)}\n`
+            + `Via ${ekspLabel} ya kak 🚗\n\n`
+            + `Setelah tampilkan total di atas, minta data yang BELUM ADA saja (nama, nomor HP, alamat lengkap). `
+            + `Cek dulu dari data customer yang sudah diketahui — jangan tanya ulang yang sudah ada. JANGAN hanya bilang "Siap kak" tanpa total.`;
+        } else {
+          hint = `[SISTEM] Customer memilih Transfer. WAJIB tampilkan ULANG total lengkap ke customer PERSIS seperti ini:\n\n`
+            + `💳 Transfer\n`
+            + `${product?.nama || 'Produk'} ${fmt(d.harga)} + ongkir ${ongkirDisplay} = TOTAL ${fmt(d.totalTransfer)}\n`
+            + `Via ${ekspLabel} ya kak 🚗\n\n`
+            + `Setelah tampilkan total di atas, langsung kasih info rekening lalu minta data yang BELUM ADA saja (nama, nomor HP, alamat lengkap). JANGAN hanya bilang "Siap kak" tanpa total.`;
+        }
+        console.log(`[metode-hint] ${metode} — data BELUM lengkap (nama:${hasNama}, alamat:${hasAlamat}), inject reminder`);
+      }
+      history.push({ role: 'user', content: hint });
+    }
+  }
+
+  return { pendingKecResolvedWilayah, precomputedOngkir, precomputedFirst, autoOngkirResult };
+}
+
+module.exports = { resolveWilayahPreClaude };
