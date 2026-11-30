@@ -5,17 +5,17 @@
  */
 
 // ── Modules ──
-const { SUPABASE_URL, SUPABASE_SERVICE_KEY, fetchWithTimeout, sbGet, sbPost, sbPatch, normalizeWA } = require('./lib/helpers');
-const { resolveAI, callClaude, extractLokasiHaiku, updateRingkasan } = require('./lib/ai');
-const { findOrCreateCustomer, findOrCreateConversation, resolveProduct, getContextMessages, saveMessage, updateConvState } = require('./lib/customer');
-const { validateWilayahDB, isAlamatLengkap, hitungOngkir, resolveGoogleMapsUrl, reverseGeocode, resolveHargaBundling, MENGANTAR_ORIGIN_ID } = require('./lib/wilayah');
-const { transcribeAudio } = require('./lib/media');
-const { sendWA } = require('./lib/send');
-const { buildTemplatePrompt, buildOngkirInjeksi } = require('./lib/prompt-builder');
-const { buildCustomerConfirmMsg, handleCODClosing } = require('./lib/order');
-const { processMarkers } = require('./lib/process-markers');
-const { getChatModel } = require('./lib/source-config');
-const { resolveWilayahPreClaude } = require('./lib/auto-wilayah');
+const { SUPABASE_URL, SUPABASE_SERVICE_KEY, fetchWithTimeout, sbGet, sbPost, sbPatch, normalizeWA } = require('./_lib/helpers');
+const { resolveAI, callClaude, extractLokasiHaiku, updateRingkasan } = require('./_lib/ai');
+const { findOrCreateCustomer, findOrCreateConversation, resolveProduct, getContextMessages, saveMessage, updateConvState } = require('./_lib/customer');
+const { validateWilayahDB, isAlamatLengkap, hitungOngkir, resolveGoogleMapsUrl, reverseGeocode, resolveHargaBundling, MENGANTAR_ORIGIN_ID } = require('./_lib/wilayah');
+const { transcribeAudio } = require('./_lib/media');
+const { sendWA } = require('./_lib/send');
+const { buildTemplatePrompt, buildOngkirInjeksi } = require('./_lib/prompt-builder');
+const { buildCustomerConfirmMsg, handleCODClosing } = require('./_lib/order');
+const { processMarkers } = require('./_lib/process-markers');
+const { getChatModel } = require('./_lib/source-config');
+const { resolveWilayahPreClaude } = require('./_lib/auto-wilayah');
 
 const WEBHOOK_SECRET     = process.env.WEBHOOK_SECRET;
 const WA_GROUP_JID       = process.env.WA_GROUP_JID;
