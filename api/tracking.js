@@ -874,8 +874,8 @@ module.exports = async function handler(req, res) {
       const existing = await sbGet('spin_results', `?resi=eq.${encodeURIComponent(resi)}&limit=1`);
       if (existing.length) return res.json({ ok: true, already: true, prize: existing[0].prize_name, emoji: existing[0].prize_emoji, code: existing[0].prize_code });
 
-      // Cek order benar-benar delivered
-      const orders = await sbGet('orders_new', `?no_resi=eq.${encodeURIComponent(resi)}&select=sampai,tracking_events,product_id&limit=1`);
+      // Cek order benar-benar delivered + ambil customer_phone
+      const orders = await sbGet('orders_new', `?no_resi=eq.${encodeURIComponent(resi)}&select=sampai,tracking_events,product_id,customer_phone&limit=1`);
       if (!orders.length) return res.status(404).json({ ok: false, error: 'Order not found' });
       const o = orders[0];
       const events = o.tracking_events || {};
@@ -909,13 +909,17 @@ module.exports = async function handler(req, res) {
       let code = 'TA-';
       for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
 
-      // Save result
+      // Save result — include customer_phone + expires_at for voucher redemption
+      const expiresAt = new Date();
+      expiresAt.setDate(expiresAt.getDate() + 30);
       await sbPost('spin_results', {
         resi,
         product_id: productId,
         prize_name: winner.name,
         prize_emoji: winner.emoji || '🎁',
         prize_code: code,
+        customer_phone: o.customer_phone || null,
+        expires_at: expiresAt.toISOString(),
       });
 
       console.log(`[spin] resi=${resi} product=${productId} totalSpins=${totalSpins} → "${winner.name}" (code=${code})`);
