@@ -114,7 +114,7 @@ async function hitungOngkirByWilayah(wilayah, product, userId, qty = 1) {
     const exact = Array.isArray(bundling) && bundling.find(b => b.qty == qty);
     if (exact) harga = exact.harga;
 
-    const feeCOD = Math.ceil((harga + ongkirPromo) * 0.05);
+    const feeCOD = Math.ceil((harga + ongkirPromo) * 0.03);
     const ongkirDisplay = best.price !== ongkirPromo
       ? `~${fmt(best.price)}~ ${fmt(ongkirPromo)}`
       : fmt(ongkirPromo);
