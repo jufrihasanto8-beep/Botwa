@@ -337,8 +337,10 @@ async function hitungOngkir(wilayahInput, product, qty = 1, userMngOriginId = nu
     // String legacy — strip prefix & cari di DB lokal
     let wilayah = String(wilayahInput || '');
     // Guard: skip kalau jelas bukan wilayah (terlalu panjang atau kata-kata non-lokasi)
-    if (wilayah.length > 100 || /\b(dokter|obat|sakit|keluhan|harga|order|bayar|transfer|cod|terima kasih|makasih)\b/i.test(wilayah)) {
-      console.log(`[hitungOngkir] SKIP — input bukan wilayah: "${wilayah.slice(0, 60)}"`);
+    // Safety net: skip kalau terlalu panjang atau terlalu banyak kata (bukan wilayah)
+    const wordCount = wilayah.trim().split(/\s+/).length;
+    if (wilayah.length > 80 || wordCount > 6) {
+      console.log(`[hitungOngkir] SKIP — input terlalu panjang (${wordCount} kata, ${wilayah.length} chars): "${wilayah.slice(0, 60)}"`);
       return null;
     }
     wilayah = wilayah.replace(/\b(kelurahannya|kelurahan|kel\.?|desanya|desa|ds\.?|kecamatannya|kecamatan|kec\.?|kabupatennya|kabupaten|kab\.?|kotanya|kota|provinsinya|provinsi|prov\.?|alamatnya|alamat|daerahnya|daerah|wilayahnya|wilayah)\b/gi, '').replace(/\s+/g, ' ').trim();

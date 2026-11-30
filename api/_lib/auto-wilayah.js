@@ -31,10 +31,14 @@ async function resolveWilayahPreClaude({
   let proposedWilayah = convState.proposed_wilayah;
 
   // ── WEBHOOK-LEVEL: Auto-search wilayah via tabel lokal wilayah_id ──
-  const lastAiMsg = history.filter(m => m.role === 'assistant').slice(-1)[0]?.content || '';
-  const aiTanyaLokasi = /daerah|wilayah|provinsi|kota|kabupaten|kecamatan|kelurahan|desa|alamat|kirim ke|tinggal di|dari mana|lokasi/i.test(lastAiMsg);
   const kelurahanBelumTerisi = !convState.ongkir?.area?.kelurahan || convState.pending_kecamatan;
-  const perluSearchWilayah = (!convState.wilayah || kelurahanBelumTerisi) && (aiTanyaLokasi || convState.pending_kecamatan);
+  // Sinyal jelas: pesan customer mengandung kata geo eksplisit (kec, kab, desa, jalan, dll)
+  const hasGeoKeyword = /\b(kec\.?|kab\.?|kel\.?|desa|ds\.?|jl\.?|jalan|rt\s*\d|rw\s*\d|kodepos|kode\s*pos|kecamatan|kabupaten|kelurahan|provinsi)\b/i.test(message);
+  const perluSearchWilayah = (!convState.wilayah || kelurahanBelumTerisi) && (
+    convState.pending_kecamatan ||          // lagi narrowing kelurahan
+    convState.waiting_for_location ||       // bot lagi nanya alamat
+    hasGeoKeyword                           // customer langsung kirim alamat dgn kata geo
+  );
 
   if (perluSearchWilayah && message.length >= 3 && message.length <= 80 && !isConfirmation(message)) {
     try {
