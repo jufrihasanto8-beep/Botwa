@@ -145,6 +145,11 @@ module.exports = async function handler(req, res) {
     return handleCustomerRisk(req, res);
   }
 
+  // ── GET: Cek Ongkir by keyword (dari dashboard) ──
+  if (req.method === 'GET' && req.query?.action === 'cek-ongkir') {
+    return handleCekOngkir(req, res);
+  }
+
   if (req.method !== 'POST') return res.status(405).end();
 
   // Fallback parse kalau body belum di-parse Vercel
@@ -323,6 +328,7 @@ Saran balasan: minta customer balas ulang dengan kecamatan saja supaya sistem bi
         .replace(/\[SISTEM[^\]]*\]/g, '')
         .replace(/\[WILAYAH_OK:[^\]]+\]/g, '')
         .replace(/\[CEK_ONGKIR:[^\]]+\]/g, '')
+        .replace(/\[NAMA:[^\]]+\]/g, '')
         .replace(/\[KELUHAN:[^\]]+\]/g, '')
         .replace(/\[ALAMAT_OK:[^\]]+\]/g, '')
         .replace(/\[ORDER_CONFIRMED\]/g, '')
@@ -505,4 +511,54 @@ async function handleCustomerRisk(req, res) {
   }
 
   return res.status(200).json(result);
+}
+
+/* ── CEK ONGKIR BY KEYWORD (dashboard) ─────────────────────── */
+async function handleCekOngkir(req, res) {
+  const { wilayah, product_id, user_id } = req.query;
+  if (!wilayah || !product_id || !user_id) {
+    return res.status(400).json({ error: 'wilayah, product_id, user_id wajib' });
+  }
+
+  try {
+    const prods = await sbGet(`products?id=eq.${product_id}&limit=1`);
+    const product = prods[0];
+    if (!product) return res.status(404).json({ error: 'Produk tidak ditemukan' });
+
+    // Hitung ongkir per qty
+    let bundling = product.harga_bundling || [];
+    if (typeof bundling === 'string') try { bundling = JSON.parse(bundling); } catch { bundling = []; }
+
+    const qtySet = new Set([1, 2, 3]);
+    if (Array.isArray(bundling)) bundling.forEach(b => qtySet.add(b.qty));
+    const qtyList = [...qtySet].sort((a, b) => a - b);
+
+    const results = [];
+    // Hitung sekali untuk qty=1 dulu — ambil kurir & ongkir dasar
+    const base = await hitungOngkirByWilayah(wilayah, product, user_id, 1);
+    if (!base) return res.status(200).json({ ok: false, error: 'Wilayah tidak ditemukan atau ongkir tidak tersedia', results: [] });
+
+    for (const qty of qtyList) {
+      const hasil = await hitungOngkirByWilayah(wilayah, product, user_id, qty);
+      if (hasil) {
+        const paket = Array.isArray(bundling) && bundling.find(b => b.qty === qty);
+        results.push({
+          qty,
+          label: paket ? `${qty} box (paket)` : `${qty} box`,
+          harga: hasil.harga,
+          kurir: hasil.kurir,
+          ongkirAsli: hasil.ongkirAsli,
+          ongkirPromo: hasil.ongkirPromo,
+          feeCOD: hasil.feeCOD,
+          totalTF: hasil.totalTF,
+          totalCOD: hasil.totalCOD,
+        });
+      }
+    }
+
+    return res.status(200).json({ ok: true, wilayah, kurir: base.kurir, results });
+  } catch (e) {
+    console.error('[cek-ongkir] Error:', e.message);
+    return res.status(500).json({ error: e.message });
+  }
 }
