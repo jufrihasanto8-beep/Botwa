@@ -92,6 +92,41 @@ body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif
 .footer { text-align:center; padding:20px 0; font-size:11px; color:#bbb; }
 .footer a { color:#e53935; text-decoration:none; }
 
+/* ── Spin Wheel Game ── */
+.spin-card { background:#fff; border-radius:16px; padding:24px 20px; margin-top:12px; box-shadow:0 2px 12px rgba(0,0,0,.08); animation:slideUp .5s ease .5s both; text-align:center; }
+.spin-title { font-size:18px; font-weight:800; color:#43a047; margin-bottom:4px; }
+.spin-subtitle { font-size:13px; color:#888; margin-bottom:16px; }
+
+.wheel-container { position:relative; width:280px; height:280px; margin:0 auto 16px; }
+.wheel-pointer { position:absolute; top:-8px; left:50%; transform:translateX(-50%); z-index:10; width:0; height:0; border-left:14px solid transparent; border-right:14px solid transparent; border-top:30px solid #e53935; filter:drop-shadow(0 2px 4px rgba(0,0,0,.3)); }
+.wheel-pointer::after { content:''; position:absolute; top:-34px; left:-6px; width:12px; height:12px; border-radius:50%; background:#e53935; }
+.wheel-canvas { width:280px; height:280px; border-radius:50%; box-shadow:0 4px 20px rgba(0,0,0,.15), inset 0 0 0 8px #fff, 0 0 0 10px #e0e0e0; transition:transform 4s cubic-bezier(.17,.67,.12,.99); }
+
+.spin-btn { display:inline-block; margin-top:8px; padding:14px 40px; background:linear-gradient(135deg,#e53935,#ff5722); color:#fff; font-size:16px; font-weight:700; border:none; border-radius:50px; cursor:pointer; box-shadow:0 4px 15px rgba(229,57,53,.4); transition:all .2s; }
+.spin-btn:hover { transform:scale(1.05); box-shadow:0 6px 20px rgba(229,57,53,.5); }
+.spin-btn:active { transform:scale(.98); }
+.spin-btn:disabled { background:#ccc; box-shadow:none; cursor:not-allowed; transform:none; }
+
+/* Prize result */
+.prize-result { display:none; margin-top:16px; padding:20px; background:linear-gradient(135deg,#fff8e1,#fff3e0); border-radius:12px; border:2px solid #ffc107; animation:prizeReveal .5s ease; }
+.prize-emoji { font-size:48px; margin-bottom:8px; }
+.prize-label { font-size:14px; color:#888; margin-bottom:4px; }
+.prize-name { font-size:20px; font-weight:800; color:#e65100; }
+.prize-code { margin-top:8px; display:inline-block; padding:8px 16px; background:#fff; border:2px dashed #ffc107; border-radius:8px; font-size:16px; font-weight:700; letter-spacing:2px; color:#e65100; }
+.prize-note { margin-top:12px; font-size:12px; color:#999; }
+
+/* Already played */
+.spin-played { padding:16px; background:#f1f8e9; border-radius:12px; text-align:center; }
+.spin-played-title { font-size:14px; font-weight:600; color:#43a047; margin-bottom:4px; }
+.spin-played-prize { font-size:16px; font-weight:700; color:#e65100; }
+
+/* Confetti */
+.confetti-wrap { position:fixed; top:0; left:0; width:100%; height:100%; pointer-events:none; z-index:9999; overflow:hidden; }
+.confetti { position:absolute; width:10px; height:10px; opacity:0; }
+
+@keyframes prizeReveal { from { opacity:0; transform:scale(.8); } to { opacity:1; transform:scale(1); } }
+@keyframes confettiFall { 0% { transform:translateY(-10px) rotate(0deg); opacity:1; } 100% { transform:translateY(100vh) rotate(720deg); opacity:0; } }
+
 /* Loading */
 .loading { text-align:center; padding:40px 20px; }
 .loading-scene { position:relative; height:80px; overflow:hidden; margin-bottom:12px; }
@@ -286,6 +321,36 @@ body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif
       <div class="timeline-title">Riwayat Pengiriman</div>
       <div class="timeline" id="v-timeline"></div>
     </div>
+
+    <!-- Spin Wheel Game (delivered only) -->
+    <div class="spin-card" id="spin-card" style="display:none">
+      <div class="spin-title">🎉 Paket Sudah Sampai!</div>
+      <div class="spin-subtitle">Putar roda keberuntungan & dapatkan hadiah spesial</div>
+
+      <!-- Already played state -->
+      <div id="spin-played" class="spin-played" style="display:none">
+        <div class="spin-played-title">Kamu sudah memutar roda! 🎊</div>
+        <div class="spin-played-prize" id="spin-played-prize"></div>
+      </div>
+
+      <!-- Wheel -->
+      <div id="spin-game" style="display:none">
+        <div class="wheel-container">
+          <div class="wheel-pointer"></div>
+          <canvas class="wheel-canvas" id="wheel-canvas" width="560" height="560"></canvas>
+        </div>
+        <button class="spin-btn" id="spin-btn" onclick="spinWheel()">PUTAR SEKARANG!</button>
+      </div>
+
+      <!-- Prize result -->
+      <div class="prize-result" id="prize-result">
+        <div class="prize-emoji" id="prize-emoji">🎁</div>
+        <div class="prize-label">Selamat! Kamu mendapatkan</div>
+        <div class="prize-name" id="prize-name"></div>
+        <div class="prize-code" id="prize-code"></div>
+        <div class="prize-note">Screenshot hadiah ini & kirim ke CS kami via WhatsApp untuk klaim</div>
+      </div>
+    </div>
   </div>
 
   <div class="footer">
@@ -389,6 +454,9 @@ function render(data) {
     tlCard.style.display = 'none';
   }
 
+  // Spin wheel game — only on delivered
+  initSpinWheel(data.step);
+
   _firstLoad = false;
 }
 
@@ -417,6 +485,187 @@ async function loadTracking() {
 // Load + auto-refresh setiap 30 detik
 loadTracking();
 setInterval(loadTracking, 30000);
+
+/* ── Spin Wheel Game ─────────────────────────── */
+const PRIZES = [
+  { label: 'Potongan\nOngkir 10rb', emoji: '💰', color: '#E53935', text: '#fff', name: 'Potongan Ongkir Rp10.000' },
+  { label: 'Coba Lagi\nNext Time', emoji: '😊', color: '#FFB300', text: '#fff', name: 'Belum beruntung' },
+  { label: 'Gratis\nOngkir!', emoji: '🚀', color: '#43A047', text: '#fff', name: 'GRATIS ONGKIR' },
+  { label: 'Potongan\nOngkir 5rb', emoji: '🎫', color: '#1E88E5', text: '#fff', name: 'Potongan Ongkir Rp5.000' },
+  { label: 'Hadiah\nProduk!', emoji: '🎁', color: '#8E24AA', text: '#fff', name: 'Hadiah Produk Spesial' },
+  { label: 'Coba Lagi\nNext Time', emoji: '😊', color: '#FF7043', text: '#fff', name: 'Belum beruntung' },
+  { label: 'Diskon\n10%', emoji: '🏷️', color: '#00897B', text: '#fff', name: 'Diskon 10% Pembelian Berikutnya' },
+  { label: 'Potongan\nOngkir 5rb', emoji: '🎫', color: '#5C6BC0', text: '#fff', name: 'Potongan Ongkir Rp5.000' },
+];
+
+// Weighted probability: "Coba Lagi" lebih sering
+const WEIGHTED_INDICES = [0, 1, 1, 2, 3, 3, 4, 5, 5, 5, 6, 7, 7];
+
+let _spinning = false;
+let _wheelAngle = 0;
+
+function drawWheel() {
+  const canvas = document.getElementById('wheel-canvas');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const cx = 280, cy = 280, r = 260;
+  const seg = PRIZES.length;
+  const arc = (2 * Math.PI) / seg;
+
+  ctx.clearRect(0, 0, 560, 560);
+
+  for (let i = 0; i < seg; i++) {
+    const a0 = arc * i - Math.PI / 2;
+    const a1 = a0 + arc;
+
+    // Segment
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, r, a0, a1);
+    ctx.closePath();
+    ctx.fillStyle = PRIZES[i].color;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,.3)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Text
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(a0 + arc / 2);
+    ctx.fillStyle = PRIZES[i].text;
+    ctx.font = 'bold 18px -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    const lines = PRIZES[i].label.split('\n');
+    lines.forEach((line, li) => {
+      ctx.fillText(line, r * 0.6, (li - (lines.length - 1) / 2) * 22 + 4);
+    });
+    ctx.restore();
+  }
+
+  // Center circle
+  ctx.beginPath();
+  ctx.arc(cx, cy, 32, 0, 2 * Math.PI);
+  ctx.fillStyle = '#fff';
+  ctx.fill();
+  ctx.strokeStyle = '#e0e0e0';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.fillStyle = '#e53935';
+  ctx.font = 'bold 14px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('SPIN', cx, cy + 5);
+}
+
+function getSpinKey() {
+  return 'trackingadsy_spin_' + getResi();
+}
+
+function initSpinWheel(step) {
+  const card = document.getElementById('spin-card');
+  if (step !== 3) { card.style.display = 'none'; return; }
+  card.style.display = 'block';
+
+  const saved = localStorage.getItem(getSpinKey());
+  if (saved) {
+    // Already played
+    document.getElementById('spin-game').style.display = 'none';
+    document.getElementById('prize-result').style.display = 'none';
+    const played = document.getElementById('spin-played');
+    played.style.display = 'block';
+    const data = JSON.parse(saved);
+    document.getElementById('spin-played-prize').textContent = data.emoji + ' ' + data.name;
+    return;
+  }
+
+  document.getElementById('spin-game').style.display = 'block';
+  document.getElementById('spin-played').style.display = 'none';
+  document.getElementById('prize-result').style.display = 'none';
+  drawWheel();
+}
+
+function spinWheel() {
+  if (_spinning) return;
+  _spinning = true;
+
+  const btn = document.getElementById('spin-btn');
+  btn.disabled = true;
+  btn.textContent = 'Memutar...';
+
+  // Pick random weighted prize
+  const winIdx = WEIGHTED_INDICES[Math.floor(Math.random() * WEIGHTED_INDICES.length)];
+  const prize = PRIZES[winIdx];
+  const seg = PRIZES.length;
+  const arc = 360 / seg;
+
+  // Calculate target angle: prize segment center should be at top (0°/360°)
+  // Canvas is drawn with segment 0 starting at -90° (top), so segment i center = arc*i
+  // We want winIdx center at top → rotate so that (arc * winIdx + arc/2) aligns with 0
+  const targetSegCenter = arc * winIdx + arc / 2;
+  // Spin multiple full rotations + offset
+  const spins = 5 + Math.floor(Math.random() * 3); // 5-7 full spins
+  const targetAngle = 360 * spins + (360 - targetSegCenter);
+
+  const canvas = document.getElementById('wheel-canvas');
+  _wheelAngle += targetAngle;
+  canvas.style.transform = `rotate(${_wheelAngle}deg)`;
+
+  setTimeout(() => {
+    _spinning = false;
+
+    // Generate prize code
+    const code = generateCode();
+
+    // Show result
+    if (prize.name === 'Belum beruntung') {
+      document.getElementById('prize-emoji').textContent = '😊';
+      document.getElementById('prize-name').textContent = 'Belum Beruntung';
+      document.getElementById('prize-code').style.display = 'none';
+      document.getElementById('prize-result').querySelector('.prize-note').textContent = 'Jangan sedih kak, tetap semangat! Terima kasih sudah belanja 🙏';
+    } else {
+      document.getElementById('prize-emoji').textContent = prize.emoji;
+      document.getElementById('prize-name').textContent = prize.name;
+      document.getElementById('prize-code').textContent = code;
+      document.getElementById('prize-code').style.display = 'inline-block';
+      document.getElementById('prize-result').querySelector('.prize-note').textContent = 'Screenshot hadiah ini & kirim ke CS kami via WhatsApp untuk klaim';
+      launchConfetti();
+    }
+    document.getElementById('prize-result').style.display = 'block';
+    btn.style.display = 'none';
+
+    // Save to localStorage
+    localStorage.setItem(getSpinKey(), JSON.stringify({ name: prize.name, emoji: prize.emoji, code }));
+  }, 4200);
+}
+
+function generateCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = 'TA-';
+  for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
+  return code;
+}
+
+function launchConfetti() {
+  const wrap = document.createElement('div');
+  wrap.className = 'confetti-wrap';
+  document.body.appendChild(wrap);
+
+  const colors = ['#e53935','#ff5722','#ffc107','#43a047','#1e88e5','#8e24aa','#ff4081'];
+  for (let i = 0; i < 60; i++) {
+    const c = document.createElement('div');
+    c.className = 'confetti';
+    c.style.left = Math.random() * 100 + '%';
+    c.style.top = '-10px';
+    c.style.width = (6 + Math.random() * 8) + 'px';
+    c.style.height = (6 + Math.random() * 8) + 'px';
+    c.style.background = colors[Math.floor(Math.random() * colors.length)];
+    c.style.borderRadius = Math.random() > 0.5 ? '50%' : '2px';
+    c.style.animation = `confettiFall ${1.5 + Math.random() * 2}s ease-out ${Math.random() * 0.5}s forwards`;
+    wrap.appendChild(c);
+  }
+
+  setTimeout(() => wrap.remove(), 4000);
+}
 </script>
 </body>
 </html>
