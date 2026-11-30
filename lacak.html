@@ -454,8 +454,8 @@ function render(data) {
     tlCard.style.display = 'none';
   }
 
-  // Spin wheel game — only on delivered
-  initSpinWheel(data.step);
+  // Spin wheel game — only on delivered + product has spin config
+  initSpinWheel(data.step, data.product_id);
 
   _firstLoad = false;
 }
@@ -486,30 +486,18 @@ async function loadTracking() {
 loadTracking();
 setInterval(loadTracking, 30000);
 
-/* ── Spin Wheel Game ─────────────────────────── */
-const PRIZES = [
-  { label: 'Potongan\nOngkir 10rb', emoji: '💰', color: '#E53935', text: '#fff', name: 'Potongan Ongkir Rp10.000' },
-  { label: 'Coba Lagi\nNext Time', emoji: '😊', color: '#FFB300', text: '#fff', name: 'Belum beruntung' },
-  { label: 'Gratis\nOngkir!', emoji: '🚀', color: '#43A047', text: '#fff', name: 'GRATIS ONGKIR' },
-  { label: 'Potongan\nOngkir 5rb', emoji: '🎫', color: '#1E88E5', text: '#fff', name: 'Potongan Ongkir Rp5.000' },
-  { label: 'Hadiah\nProduk!', emoji: '🎁', color: '#8E24AA', text: '#fff', name: 'Hadiah Produk Spesial' },
-  { label: 'Coba Lagi\nNext Time', emoji: '😊', color: '#FF7043', text: '#fff', name: 'Belum beruntung' },
-  { label: 'Diskon\n10%', emoji: '🏷️', color: '#00897B', text: '#fff', name: 'Diskon 10% Pembelian Berikutnya' },
-  { label: 'Potongan\nOngkir 5rb', emoji: '🎫', color: '#5C6BC0', text: '#fff', name: 'Potongan Ongkir Rp5.000' },
-];
-
-// Weighted probability: "Coba Lagi" lebih sering
-const WEIGHTED_INDICES = [0, 1, 1, 2, 3, 3, 4, 5, 5, 5, 6, 7, 7];
-
+/* ── Spin Wheel Game (Server-side) ─────────────── */
+let _prizes = [];     // loaded from API per product
+let _productId = null;
 let _spinning = false;
 let _wheelAngle = 0;
 
-function drawWheel() {
+function drawWheel(prizes) {
   const canvas = document.getElementById('wheel-canvas');
-  if (!canvas) return;
+  if (!canvas || !prizes.length) return;
   const ctx = canvas.getContext('2d');
   const cx = 280, cy = 280, r = 260;
-  const seg = PRIZES.length;
+  const seg = prizes.length;
   const arc = (2 * Math.PI) / seg;
 
   ctx.clearRect(0, 0, 560, 560);
@@ -518,27 +506,37 @@ function drawWheel() {
     const a0 = arc * i - Math.PI / 2;
     const a1 = a0 + arc;
 
-    // Segment
     ctx.beginPath();
     ctx.moveTo(cx, cy);
     ctx.arc(cx, cy, r, a0, a1);
     ctx.closePath();
-    ctx.fillStyle = PRIZES[i].color;
+    ctx.fillStyle = prizes[i].color || '#E53935';
     ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,.3)';
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // Text
+    // Label text
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(a0 + arc / 2);
-    ctx.fillStyle = PRIZES[i].text;
-    ctx.font = 'bold 18px -apple-system, sans-serif';
+    ctx.fillStyle = '#fff';
+    // Font size adapts to segment count
+    const fontSize = seg <= 6 ? 18 : seg <= 8 ? 16 : 13;
+    ctx.font = `bold ${fontSize}px -apple-system, sans-serif`;
     ctx.textAlign = 'center';
-    const lines = PRIZES[i].label.split('\n');
+    const label = prizes[i].label || prizes[i].name || '';
+    // Split long labels
+    const words = label.split(/\s+/);
+    const lines = [];
+    let cur = '';
+    for (const w of words) {
+      if ((cur + ' ' + w).trim().length > 10 && cur) { lines.push(cur); cur = w; }
+      else { cur = (cur + ' ' + w).trim(); }
+    }
+    if (cur) lines.push(cur);
     lines.forEach((line, li) => {
-      ctx.fillText(line, r * 0.6, (li - (lines.length - 1) / 2) * 22 + 4);
+      ctx.fillText(line, r * 0.6, (li - (lines.length - 1) / 2) * (fontSize + 4) + 4);
     });
     ctx.restore();
   }
@@ -561,14 +559,15 @@ function getSpinKey() {
   return 'trackingadsy_spin_' + getResi();
 }
 
-function initSpinWheel(step) {
+async function initSpinWheel(step, productId) {
   const card = document.getElementById('spin-card');
-  if (step !== 3) { card.style.display = 'none'; return; }
-  card.style.display = 'block';
+  if (step !== 3 || !productId) { card.style.display = 'none'; return; }
+  _productId = productId;
 
+  // Check localStorage first (already played)
   const saved = localStorage.getItem(getSpinKey());
   if (saved) {
-    // Already played
+    card.style.display = 'block';
     document.getElementById('spin-game').style.display = 'none';
     document.getElementById('prize-result').style.display = 'none';
     const played = document.getElementById('spin-played');
@@ -578,54 +577,72 @@ function initSpinWheel(step) {
     return;
   }
 
+  // Fetch spin config from server
+  try {
+    const r = await fetch(API_BASE + '/api/tracking?action=spin-config&pid=' + encodeURIComponent(productId));
+    const json = await r.json();
+    if (!json.ok || !json.aktif || !json.prizes?.length) { card.style.display = 'none'; return; }
+    _prizes = json.prizes;
+  } catch { card.style.display = 'none'; return; }
+
+  card.style.display = 'block';
   document.getElementById('spin-game').style.display = 'block';
   document.getElementById('spin-played').style.display = 'none';
   document.getElementById('prize-result').style.display = 'none';
-  drawWheel();
+  drawWheel(_prizes);
 }
 
-function spinWheel() {
-  if (_spinning) return;
+async function spinWheel() {
+  if (_spinning || !_prizes.length) return;
   _spinning = true;
 
   const btn = document.getElementById('spin-btn');
   btn.disabled = true;
   btn.textContent = 'Memutar...';
 
-  // Pick random weighted prize
-  const winIdx = WEIGHTED_INDICES[Math.floor(Math.random() * WEIGHTED_INDICES.length)];
-  const prize = PRIZES[winIdx];
-  const seg = PRIZES.length;
-  const arc = 360 / seg;
+  // Animate wheel spinning (random visual spin — server decides actual prize)
+  const spins = 5 + Math.floor(Math.random() * 3);
+  const randomStop = Math.random() * 360;
+  _wheelAngle += 360 * spins + randomStop;
+  document.getElementById('wheel-canvas').style.transform = `rotate(${_wheelAngle}deg)`;
 
-  // Calculate target angle: prize segment center should be at top (0°/360°)
-  // Canvas is drawn with segment 0 starting at -90° (top), so segment i center = arc*i
-  // We want winIdx center at top → rotate so that (arc * winIdx + arc/2) aligns with 0
-  const targetSegCenter = arc * winIdx + arc / 2;
-  // Spin multiple full rotations + offset
-  const spins = 5 + Math.floor(Math.random() * 3); // 5-7 full spins
-  const targetAngle = 360 * spins + (360 - targetSegCenter);
+  // Call server to determine prize
+  let result;
+  try {
+    const r = await fetch(API_BASE + '/api/tracking', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'spin', resi: getResi(), product_id: _productId }),
+    });
+    result = await r.json();
+  } catch (e) {
+    _spinning = false;
+    btn.disabled = false;
+    btn.textContent = 'PUTAR SEKARANG!';
+    return;
+  }
 
-  const canvas = document.getElementById('wheel-canvas');
-  _wheelAngle += targetAngle;
-  canvas.style.transform = `rotate(${_wheelAngle}deg)`;
-
+  // Wait for animation to finish
   setTimeout(() => {
     _spinning = false;
 
-    // Generate prize code
-    const code = generateCode();
+    if (!result.ok) {
+      btn.disabled = false;
+      btn.textContent = 'PUTAR SEKARANG!';
+      return;
+    }
 
-    // Show result
-    if (prize.name === 'Belum beruntung') {
+    const isLose = /belum beruntung|coba lagi/i.test(result.prize);
+
+    if (isLose) {
       document.getElementById('prize-emoji').textContent = '😊';
       document.getElementById('prize-name').textContent = 'Belum Beruntung';
       document.getElementById('prize-code').style.display = 'none';
       document.getElementById('prize-result').querySelector('.prize-note').textContent = 'Jangan sedih kak, tetap semangat! Terima kasih sudah belanja 🙏';
     } else {
-      document.getElementById('prize-emoji').textContent = prize.emoji;
-      document.getElementById('prize-name').textContent = prize.name;
-      document.getElementById('prize-code').textContent = code;
+      document.getElementById('prize-emoji').textContent = result.emoji || '🎁';
+      document.getElementById('prize-name').textContent = result.prize;
+      document.getElementById('prize-code').textContent = result.code;
       document.getElementById('prize-code').style.display = 'inline-block';
       document.getElementById('prize-result').querySelector('.prize-note').textContent = 'Screenshot hadiah ini & kirim ke CS kami via WhatsApp untuk klaim';
       launchConfetti();
@@ -634,15 +651,8 @@ function spinWheel() {
     btn.style.display = 'none';
 
     // Save to localStorage
-    localStorage.setItem(getSpinKey(), JSON.stringify({ name: prize.name, emoji: prize.emoji, code }));
+    localStorage.setItem(getSpinKey(), JSON.stringify({ name: result.prize, emoji: result.emoji || '🎁', code: result.code }));
   }, 4200);
-}
-
-function generateCode() {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let code = 'TA-';
-  for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
-  return code;
 }
 
 function launchConfetti() {

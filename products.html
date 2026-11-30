@@ -414,6 +414,7 @@ body.light .fu-msg-lbl{color:#94a3b8}
         <button class="tab-btn" onclick="switchTab('ongkir',this)">Ongkir & Promo</button>
         <button class="tab-btn" onclick="switchTab('mapping',this)">CTWA Mapping</button>
         <button class="tab-btn" onclick="switchTab('laporan',this);loadLaporanAdvList()">Laporan Akuisisi</button>
+        <button class="tab-btn" onclick="switchTab('spin',this)">Spin Wheel</button>
       </div>
 
       <!-- Tab: Info Dasar -->
@@ -633,6 +634,34 @@ body.light .fu-msg-lbl{color:#94a3b8}
           </div>
         </div>
         <div id="laporan-adv-status" style="font-size:12px;color:#64748b;margin-top:4px;"></div>
+      </div>
+
+      <!-- Tab: Spin Wheel -->
+      <div class="tab-pane" id="tab-spin">
+        <p style="font-size:13px;color:#64748b;margin-bottom:12px;">
+          Atur hadiah spin wheel yang muncul di halaman tracking setelah paket sampai. Setiap produk bisa punya hadiah berbeda.
+        </p>
+        <label style="display:flex;align-items:center;gap:8px;margin-bottom:16px;cursor:pointer;user-select:none">
+          <input type="checkbox" id="f-spin-aktif" style="width:15px;height:15px;accent-color:#6ee7b7">
+          <span style="font-size:13px;color:#e2e8f0">Aktifkan Spin Wheel untuk produk ini</span>
+        </label>
+
+        <div id="spin-config-area">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+            <div style="font-size:13px;font-weight:600;color:#e2e8f0">Daftar Hadiah</div>
+            <button type="button" onclick="tambahSpinPrize()" style="font-size:11px;padding:4px 10px;border:1px solid rgba(52,211,153,.4);background:rgba(52,211,153,.08);color:#6ee7b7;border-radius:6px;cursor:pointer">+ Tambah Hadiah</button>
+          </div>
+          <div style="font-size:11px;color:#64748b;margin-bottom:10px">
+            <b>Probabilitas</b>: berat relatif (makin besar makin sering kena). <b>Min Spin</b>: total spin semua customer sebelum hadiah ini bisa muncul (0 = langsung bisa).
+          </div>
+          <div id="spin-prize-rows" style="display:flex;flex-direction:column;gap:8px"></div>
+          <div style="margin-top:12px;padding:10px 12px;background:rgba(255,255,255,.03);border-radius:8px;border:1px solid var(--border)">
+            <div style="font-size:11px;color:#64748b">
+              💡 <b>Contoh setup</b>: "Belum Beruntung" prob=50 minSpin=0 · "Potongan 5rb" prob=25 minSpin=0 · "Gratis Ongkir" prob=3 minSpin=100<br>
+              Artinya: Gratis Ongkir baru bisa keluar setelah total 100 orang spin di produk ini.
+            </div>
+          </div>
+        </div>
       </div>
 
     </div>
@@ -1130,6 +1159,9 @@ function openAdd() {
   document.getElementById('f-laporan-produk').value = '';
   document.getElementById('f-laporan-platform').value = 'Meta';
   document.getElementById('f-laporan-channel').value = 'CTWA';
+  // Reset spin wheel
+  document.getElementById('f-spin-aktif').checked = false;
+  loadSpinPrizes([]);
   switchTab('info', document.querySelector('.tab-btn'));
   document.getElementById('prod-modal').classList.add('open');
 }
@@ -1189,6 +1221,9 @@ async function openEdit(id) {
     document.getElementById('f-laporan-advertiser').value = p.laporan_advertiser || '';
     document.getElementById('f-laporan-produk').value = p.laporan_produk || '';
   });
+  // Load spin wheel config
+  document.getElementById('f-spin-aktif').checked = !!p.spin_aktif;
+  loadSpinPrizes(p.spin_prizes || []);
   switchTab('info', document.querySelector('.tab-btn'));
   document.getElementById('prod-modal').classList.add('open');
 }
@@ -1339,6 +1374,8 @@ async function saveProduk() {
     ai_api_key: document.getElementById('f-ai-api-key').value.trim() || null,
     promo_ongkir: null, // deprecated — diskon sekarang lewat diskon_ongkir_per_qty
     harga_bundling: getBundlingData(),
+    spin_aktif: document.getElementById('f-spin-aktif').checked || false,
+    spin_prizes: getSpinPrizesData(),
   };
 
   try {
@@ -1381,6 +1418,77 @@ async function hapusProduk(id) {
   await sbDelete('products', `?id=eq.${id}`);
   toast('Produk dihapus');
   await loadProducts();
+}
+
+/* ── Spin Wheel Config ── */
+let spinPrizes = [];
+const SPIN_COLORS = ['#E53935','#FFB300','#43A047','#1E88E5','#8E24AA','#FF7043','#00897B','#5C6BC0','#F06292','#26A69A'];
+const SPIN_EMOJIS = ['💰','😊','🚀','🎫','🎁','🏷️','✨','🎉'];
+
+function tambahSpinPrize(data) {
+  const idx = spinPrizes.length;
+  spinPrizes.push(data || { label: '', emoji: '🎁', color: SPIN_COLORS[idx % SPIN_COLORS.length], name: '', probability: 10, min_spins: 0 });
+  renderSpinPrizes();
+}
+
+function hapusSpinPrize(idx) {
+  spinPrizes.splice(idx, 1);
+  renderSpinPrizes();
+}
+
+function renderSpinPrizes() {
+  const wrap = document.getElementById('spin-prize-rows');
+  wrap.innerHTML = spinPrizes.map((p, i) => `
+    <div style="padding:10px 12px;background:rgba(255,255,255,.03);border-radius:8px;border:1px solid var(--border)">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+        <div style="width:28px;height:28px;border-radius:50%;background:${p.color};display:flex;align-items:center;justify-content:center;font-size:14px;flex-shrink:0">${p.emoji}</div>
+        <div style="flex:1;font-size:13px;font-weight:600;color:#e2e8f0">${p.name || 'Hadiah ' + (i + 1)}</div>
+        <button type="button" onclick="hapusSpinPrize(${i})" style="padding:2px 8px;border:1px solid rgba(248,113,113,.2);background:none;color:#f87171;border-radius:4px;font-size:11px;cursor:pointer">Hapus</button>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:6px">
+        <div class="form-group" style="margin:0">
+          <label style="font-size:11px">Nama Hadiah *</label>
+          <input type="text" value="${p.name || ''}" placeholder="cth: Potongan Ongkir 5rb" onchange="spinPrizes[${i}].name=this.value;spinPrizes[${i}].label=this.value" style="font-size:12px">
+        </div>
+        <div class="form-group" style="margin:0">
+          <label style="font-size:11px">Emoji</label>
+          <select onchange="spinPrizes[${i}].emoji=this.value;renderSpinPrizes()" style="font-size:12px">
+            ${SPIN_EMOJIS.map(e => `<option value="${e}" ${p.emoji === e ? 'selected' : ''}>${e}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
+        <div class="form-group" style="margin:0">
+          <label style="font-size:11px">Warna</label>
+          <input type="color" value="${p.color}" onchange="spinPrizes[${i}].color=this.value" style="height:30px;padding:2px;cursor:pointer">
+        </div>
+        <div class="form-group" style="margin:0">
+          <label style="font-size:11px">Probabilitas</label>
+          <input type="number" value="${p.probability}" min="0" max="100" onchange="spinPrizes[${i}].probability=parseInt(this.value)||0" style="font-size:12px" placeholder="10">
+        </div>
+        <div class="form-group" style="margin:0">
+          <label style="font-size:11px">Min Spin</label>
+          <input type="number" value="${p.min_spins}" min="0" onchange="spinPrizes[${i}].min_spins=parseInt(this.value)||0" style="font-size:12px" placeholder="0">
+        </div>
+      </div>
+    </div>
+  `).join('');
+}
+
+function loadSpinPrizes(data) {
+  spinPrizes = Array.isArray(data) ? data.map(d => ({ ...d })) : [];
+  renderSpinPrizes();
+}
+
+function getSpinPrizesData() {
+  return spinPrizes.filter(p => p.name).map(p => ({
+    label: p.label || p.name,
+    emoji: p.emoji || '🎁',
+    color: p.color || '#E53935',
+    name: p.name,
+    probability: p.probability || 10,
+    min_spins: p.min_spins || 0,
+  }));
 }
 
 /* ── Tabs ── */
