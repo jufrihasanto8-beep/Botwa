@@ -820,7 +820,7 @@ module.exports = async function handler(req, res) {
     if (!resi || resi.length < 5) return res.status(400).json({ ok: false, error: 'Nomor resi tidak valid' });
     try {
       const rows = await sbGet('orders_new',
-        `?no_resi=eq.${encodeURIComponent(resi)}&select=no_resi,ekspedisi,status,status_tracking,tracking_lokasi,tracking_events,metode,product_nama,customer_nama,qty,sampai,sampai_at,mengantar_sent_at,created_at&limit=1`
+        `?no_resi=eq.${encodeURIComponent(resi)}&select=no_resi,ekspedisi,status,status_tracking,tracking_lokasi,tracking_events,metode,product_nama,product_id,customer_nama,qty,sampai,sampai_at,mengantar_sent_at,created_at&limit=1`
       );
       if (!rows.length) return res.status(404).json({ ok: false, error: 'Resi tidak ditemukan' });
       const o = rows[0];
@@ -841,9 +841,87 @@ module.exports = async function handler(req, res) {
       if (events.bermasalah) history.push({ waktu: events.bermasalah, label: 'Kendala pengiriman' });
       if (events.retur) history.push({ waktu: events.retur, label: 'Paket diretur' });
       history.sort((a, b) => new Date(a.waktu) - new Date(b.waktu));
-      return res.status(200).json({ ok: true, resi: o.no_resi, kurir: o.ekspedisi || '-', step, statusLabel, statusDesc, alert, produk: o.product_nama || '-', nama: o.customer_nama || '-', qty: o.qty || 1, metode: o.metode || '-', lokasi: o.tracking_lokasi || null, history });
+      return res.status(200).json({ ok: true, resi: o.no_resi, kurir: o.ekspedisi || '-', step, statusLabel, statusDesc, alert, produk: o.product_nama || '-', product_id: o.product_id || null, nama: o.customer_nama || '-', qty: o.qty || 1, metode: o.metode || '-', lokasi: o.tracking_lokasi || null, history });
     } catch (e) {
       console.error('[lacak] Error:', e.message);
+      return res.status(500).json({ ok: false, error: 'Server error' });
+    }
+  }
+
+  // Route: spin-config — PUBLIC, load spin wheel prizes untuk produk tertentu
+  if (req.method === 'GET' && req.query?.action === 'spin-config') {
+    const productId = (req.query.pid || '').trim();
+    if (!productId) return res.status(400).json({ ok: false, error: 'Missing product_id' });
+    try {
+      const rows = await sbGet('products', `?id=eq.${productId}&select=id,nama,spin_aktif,spin_prizes&limit=1`);
+      if (!rows.length || !rows[0].spin_aktif) return res.json({ ok: true, aktif: false, prizes: [] });
+      const prizes = rows[0].spin_prizes || [];
+      // Strip min_spins from client response (server decides eligibility)
+      return res.json({ ok: true, aktif: true, prizes: prizes.map(p => ({ label: p.label || p.name, emoji: p.emoji, color: p.color, name: p.name })) });
+    } catch (e) {
+      console.error('[spin-config] Error:', e.message);
+      return res.status(500).json({ ok: false, error: 'Server error' });
+    }
+  }
+
+  // Route: spin — PUBLIC POST, server-side prize determination
+  if (req.method === 'POST' && req.body?.action === 'spin') {
+    const resi = (req.body.resi || '').trim();
+    const productId = (req.body.product_id || '').trim();
+    if (!resi || !productId) return res.status(400).json({ ok: false, error: 'Missing resi/product_id' });
+    try {
+      // Cek sudah pernah spin?
+      const existing = await sbGet('spin_results', `?resi=eq.${encodeURIComponent(resi)}&limit=1`);
+      if (existing.length) return res.json({ ok: true, already: true, prize: existing[0].prize_name, emoji: existing[0].prize_emoji, code: existing[0].prize_code });
+
+      // Cek order benar-benar delivered
+      const orders = await sbGet('orders_new', `?no_resi=eq.${encodeURIComponent(resi)}&select=sampai,tracking_events,product_id&limit=1`);
+      if (!orders.length) return res.status(404).json({ ok: false, error: 'Order not found' });
+      const o = orders[0];
+      const events = o.tracking_events || {};
+      if (!o.sampai && !events.delivered) return res.status(400).json({ ok: false, error: 'Paket belum sampai' });
+
+      // Load product spin config
+      const prods = await sbGet('products', `?id=eq.${productId}&select=spin_aktif,spin_prizes&limit=1`);
+      if (!prods.length || !prods[0].spin_aktif) return res.json({ ok: false, error: 'Spin tidak aktif' });
+      const allPrizes = prods[0].spin_prizes || [];
+      if (!allPrizes.length) return res.json({ ok: false, error: 'Belum ada hadiah' });
+
+      // Hitung total spin untuk produk ini
+      const countRes = await sbGet('spin_results', `?product_id=eq.${productId}&select=id&limit=10000`);
+      const totalSpins = countRes.length;
+
+      // Filter prizes yang eligible (total spins >= min_spins)
+      const eligible = allPrizes.filter(p => totalSpins >= (p.min_spins || 0));
+      if (!eligible.length) return res.json({ ok: false, error: 'Belum ada hadiah yang tersedia' });
+
+      // Weighted random pick
+      const totalWeight = eligible.reduce((s, p) => s + (p.probability || 1), 0);
+      let rand = Math.random() * totalWeight;
+      let winner = eligible[0];
+      for (const p of eligible) {
+        rand -= (p.probability || 1);
+        if (rand <= 0) { winner = p; break; }
+      }
+
+      // Generate code
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let code = 'TA-';
+      for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
+
+      // Save result
+      await sbPost('spin_results', {
+        resi,
+        product_id: productId,
+        prize_name: winner.name,
+        prize_emoji: winner.emoji || '🎁',
+        prize_code: code,
+      });
+
+      console.log(`[spin] resi=${resi} product=${productId} totalSpins=${totalSpins} → "${winner.name}" (code=${code})`);
+      return res.json({ ok: true, already: false, prize: winner.name, emoji: winner.emoji || '🎁', code });
+    } catch (e) {
+      console.error('[spin] Error:', e.message);
       return res.status(500).json({ ok: false, error: 'Server error' });
     }
   }
