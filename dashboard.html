@@ -404,6 +404,9 @@ body.light .ongkir-row.header{color:#059669}
 .ongkir-qty{font-weight:600;min-width:60px}
 .ongkir-tf,.ongkir-cod{min-width:110px;text-align:right}
 .ongkir-nodata{color:#64748b;text-align:center;padding:12px 0}
+.ongkir-row.selectable{cursor:pointer;border-radius:4px;padding:4px 6px;transition:background .12s}
+.ongkir-row.selectable:hover{background:rgba(16,185,129,.08)}
+.ongkir-row.selectable.selected{background:rgba(16,185,129,.15);border-color:rgba(16,185,129,.3)}
 .tool-pill.ongkir-btn{background:rgba(16,185,129,.08);color:#6ee7b7;border-color:rgba(16,185,129,.2)}
 .tool-pill.ongkir-btn:hover{background:rgba(16,185,129,.15)}
 body.light .tool-pill.ongkir-btn{color:#059669;border-color:rgba(16,185,129,.3)}
@@ -1736,6 +1739,8 @@ async function showOngkirBox() {
   }
 }
 
+let _ongkirData = null; // simpan hasil search untuk generate teks
+
 async function searchOngkir() {
   const keyword = (document.getElementById('ongkir-search').value || '').trim();
   if (!keyword) return showToast('Ketik nama kecamatan/kota dulu');
@@ -1756,34 +1761,72 @@ async function searchOngkir() {
 
     if (!data.ok || !data.results?.length) {
       content.innerHTML = `<div class="ongkir-nodata">${esc(data.error || 'Wilayah tidak ditemukan')}</div>`;
+      _ongkirData = null;
       return;
     }
+
+    // Ambil nama produk
+    const prods = await sbGet('products', `?id=eq.${activeConv.product_id}&select=nama&limit=1`);
+    const prodNama = prods[0]?.nama || 'Produk';
+    _ongkirData = { ...data, prodNama };
 
     const fmt = n => 'Rp ' + (n||0).toLocaleString('id-ID');
 
     let html = `<div style="margin-bottom:8px;font-size:11px;color:#94a3b8">
-      📍 ${esc(data.wilayah)}<br>
-      🚚 ${esc(data.kurir)}
+      📍 ${esc(data.wilayah)} &nbsp;🚚 ${esc(data.kurir)}
     </div>`;
 
     html += `<div class="ongkir-row header">
       <span class="ongkir-qty">Qty</span>
       <span class="ongkir-tf">💳 Transfer</span>
       <span class="ongkir-cod">📦 COD</span>
+      <span style="min-width:30px"></span>
     </div>`;
 
-    for (const r of data.results) {
-      html += `<div class="ongkir-row">
+    for (let i = 0; i < data.results.length; i++) {
+      const r = data.results[i];
+      html += `<div class="ongkir-row selectable" onclick="selectOngkirRow(${i})">
         <span class="ongkir-qty">${esc(r.label)}</span>
         <span class="ongkir-tf">${fmt(r.totalTF)}</span>
         <span class="ongkir-cod">${fmt(r.totalCOD)}</span>
+        <span style="min-width:30px;text-align:center;font-size:11px;color:#6ee7b7">📋</span>
       </div>`;
     }
 
+    html += `<div style="font-size:10px;color:#475569;margin-top:6px;text-align:center">Klik baris untuk copy teks ongkir</div>`;
     content.innerHTML = html;
   } catch(e) {
     content.innerHTML = `<div class="ongkir-nodata">Error: ${esc(e.message)}</div>`;
+    _ongkirData = null;
   }
+}
+
+function selectOngkirRow(idx) {
+  if (!_ongkirData?.results?.[idx]) return;
+  const r = _ongkirData.results[idx];
+  const d = _ongkirData;
+  const fmt = n => 'Rp ' + (n||0).toLocaleString('id-ID');
+  const namaCustomer = activeCustomer?.nama || 'kak';
+
+  // Hitung ongkir COD (ongkir + fee COD)
+  const ongkirCOD = r.ongkirPromo + r.feeCOD;
+
+  const teks = `Oke kak, ongkir ke ${d.wilayah} ya 😊\n\n`
+    + `Paket ${r.qty} box ${d.prodNama}:\n`
+    + `💳 Transfer: ${fmt(r.harga)} + ongkir ${fmt(r.ongkirPromo)} = TOTAL ${fmt(r.totalTF)}\n`
+    + `📦 COD: ${fmt(r.harga)} + ongkir ${fmt(ongkirCOD)} = TOTAL ${fmt(r.totalCOD)}\n\n`
+    + `Via ${r.kurir} ya kak 🚚\n`
+    + `Kakak enaknya COD atau Transfer? 😊`;
+
+  // Copy ke clipboard + isi ke input
+  navigator.clipboard.writeText(teks).then(() => showToast('Teks ongkir disalin!'));
+  document.getElementById('msg-input').value = teks;
+  document.getElementById('msg-input').style.height = 'auto';
+  document.getElementById('msg-input').style.height = document.getElementById('msg-input').scrollHeight + 'px';
+
+  // Highlight row yang dipilih
+  document.querySelectorAll('.ongkir-row.selectable').forEach(el => el.classList.remove('selected'));
+  document.querySelectorAll('.ongkir-row.selectable')[idx]?.classList.add('selected');
 }
 
 function closeOngkirBox() {
