@@ -529,8 +529,12 @@ async function handleCekOngkir(req, res) {
     let bundling = product.harga_bundling || [];
     if (typeof bundling === 'string') try { bundling = JSON.parse(bundling); } catch { bundling = []; }
 
-    const qtySet = new Set([1, 2, 3]);
-    if (Array.isArray(bundling)) bundling.forEach(b => qtySet.add(b.qty));
+    const qtySet = new Set([1]);
+    if (Array.isArray(bundling) && bundling.length) {
+      bundling.forEach(b => qtySet.add(b.qty));
+    } else {
+      qtySet.add(2).add(3);
+    }
     const qtyList = [...qtySet].sort((a, b) => a - b);
 
     const results = [];
