@@ -23,7 +23,7 @@ const { resolveWilayahPreClaude } = require('./_lib/auto-wilayah');
 
 const CRON_SECRET    = process.env.CRON_SECRET;
 const MENGANTAR_ORIGIN_ID = process.env.MENGANTAR_ORIGIN_ID;
-const MAX_PER_RUN    = 5;
+const MAX_PER_RUN    = 2;  // Reduced from 5 — Vercel Hobby 60s timeout, each conv ~20-30s
 const MIN_DELAY_MS   = 2 * 60 * 1000;   // 2 menit — bukan lag biasa
 const MAX_DELAY_MS   = 30 * 60 * 1000;  // 30 menit — customer nunggu, harus tetap dijawab kontekstual
 
