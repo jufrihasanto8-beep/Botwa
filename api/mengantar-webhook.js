@@ -85,16 +85,7 @@ function normCourier(c) {
 }
 
 function trackingUrl(kurir, resi) {
-  const k = (kurir || '').toLowerCase();
-  if (k.includes('jne'))      return `https://www.jne.co.id/id/tracking/trace/${resi}`;
-  if (k.includes('jt') || k.includes('j&t')) return `https://jet.id/tracking?awb=${resi}`;
-  if (k.includes('sicepat'))  return `https://www.sicepat.com/checkAwb?awb=${resi}`;
-  if (k.includes('sap'))      return `https://sap-express.id/track?awb=${resi}`;
-  if (k.includes('lion'))     return `https://lion.parcel.id/tracking?awb=${resi}`;
-  if (k.includes('ninja'))    return `https://www.ninjaxpress.co/id-id/tracking?id=${resi}`;
-  if (k.includes('anteraja')) return `https://anteraja.id/tracking/${resi}`;
-  if (k.includes('pos'))      return `https://www.posindonesia.co.id/id/tracking/${resi}`;
-  return `https://cekresi.com/?noresi=${resi}`;
+  return `https://csadsy.vercel.app/lacak.html?r=${encodeURIComponent(resi)}`;
 }
 
 // Baca raw body untuk HMAC verification
