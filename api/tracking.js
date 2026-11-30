@@ -191,16 +191,7 @@ async function kirimNotif(sessionId, waNumber, pesan) {
 }
 
 function trackingUrl(kurir, resi) {
-  const k = (kurir || '').toLowerCase();
-  if (k.includes('jne'))      return `https://www.jne.co.id/id/tracking/trace/${resi}`;
-  if (k.includes('jt') || k.includes('j&t')) return `https://jet.id/tracking?awb=${resi}`;
-  if (k.includes('sicepat'))  return `https://www.sicepat.com/checkAwb?awb=${resi}`;
-  if (k.includes('sap'))      return `https://sap-express.id/track?awb=${resi}`;
-  if (k.includes('lion'))     return `https://lion.parcel.id/tracking?awb=${resi}`;
-  if (k.includes('ninja'))    return `https://www.ninjaxpress.co/id-id/tracking?id=${resi}`;
-  if (k.includes('anteraja')) return `https://anteraja.id/tracking/${resi}`;
-  if (k.includes('pos'))      return `https://www.posindonesia.co.id/id/tracking/${resi}`;
-  return `https://cekresi.com/?noresi=${resi}`;
+  return `https://csadsy.vercel.app/lacak.html?r=${encodeURIComponent(resi)}`;
 }
 
 /* ── Template pesan per event ────────────────────────────── */
@@ -832,6 +823,40 @@ async function handleCreateMengantar(req, res) {
 module.exports = async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   if (req.method === 'OPTIONS') return res.status(200).end();
+
+  // Route: lacak paket — PUBLIC, tanpa auth (untuk customer)
+  if (req.method === 'GET' && req.query?.action === 'lacak') {
+    const resi = (req.query.r || '').trim();
+    if (!resi || resi.length < 5) return res.status(400).json({ ok: false, error: 'Nomor resi tidak valid' });
+    try {
+      const rows = await sbGet('orders_new',
+        `?no_resi=eq.${encodeURIComponent(resi)}&select=no_resi,ekspedisi,status,status_tracking,tracking_lokasi,tracking_events,metode,product_nama,customer_nama,qty,sampai,sampai_at,mengantar_sent_at,created_at&limit=1`
+      );
+      if (!rows.length) return res.status(404).json({ ok: false, error: 'Resi tidak ditemukan' });
+      const o = rows[0];
+      const events = o.tracking_events || {};
+      let step = 0, statusLabel = 'Dikemas', statusDesc = 'Pesanan sedang diproses';
+      if (events.delivered || o.sampai) { step = 3; statusLabel = 'Diterima'; statusDesc = 'Paket sudah diterima'; }
+      else if (events.out_for_delivery) { step = 2; statusLabel = 'Dibawa kurir'; statusDesc = 'Paket sedang diantar ke alamat tujuan'; }
+      else if (events.dikirim || events.tiba_kota || o.mengantar_sent_at) { step = 1; statusLabel = 'Dikirim'; statusDesc = 'Paket dalam perjalanan'; }
+      let alert = null;
+      if (events.retur) alert = 'Paket diretur oleh kurir';
+      else if (events.bermasalah) alert = 'Ada kendala pengiriman, sedang ditangani';
+      const history = [];
+      if (o.created_at) history.push({ waktu: o.created_at, label: 'Pesanan dibuat' });
+      if (events.dikirim) history.push({ waktu: events.dikirim, label: 'Paket dikirim dari gudang' });
+      if (events.tiba_kota) history.push({ waktu: events.tiba_kota, label: `Tiba di kota tujuan${o.tracking_lokasi ? ' (' + o.tracking_lokasi + ')' : ''}` });
+      if (events.out_for_delivery) history.push({ waktu: events.out_for_delivery, label: 'Paket dibawa kurir untuk diantar' });
+      if (events.delivered) history.push({ waktu: events.delivered, label: 'Paket diterima' });
+      if (events.bermasalah) history.push({ waktu: events.bermasalah, label: 'Kendala pengiriman' });
+      if (events.retur) history.push({ waktu: events.retur, label: 'Paket diretur' });
+      history.sort((a, b) => new Date(a.waktu) - new Date(b.waktu));
+      return res.status(200).json({ ok: true, resi: o.no_resi, kurir: o.ekspedisi || '-', step, statusLabel, statusDesc, alert, produk: o.product_nama || '-', nama: o.customer_nama || '-', qty: o.qty || 1, metode: o.metode || '-', lokasi: o.tracking_lokasi || null, history });
+    } catch (e) {
+      console.error('[lacak] Error:', e.message);
+      return res.status(500).json({ ok: false, error: 'Server error' });
+    }
+  }
 
   // Route: search area Mengantar (proxy CORS)
   if (req.method === 'POST' && req.body?.action === 'search-area') {
