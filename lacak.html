@@ -167,6 +167,13 @@ body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif
 <body>
 
 <div class="container">
+  <!-- Spin Retur (paket retur/bermasalah) -->
+  <div class="spin-card" id="spin-retur" style="display:none;margin-top:12px">
+    <div style="font-size:36px;margin-bottom:8px">😔</div>
+    <div class="spin-title" style="color:#999">Sayang Banget Kak...</div>
+    <div style="font-size:14px;color:#777;margin-top:8px;line-height:1.6">Kamu tidak bisa mendapatkan hadiah gratis karena paket kamu <b>diretur</b>. Yuk order lagi supaya bisa putar roda keberuntungan!</div>
+  </div>
+
   <!-- Spin Teaser (belum sampai) — di paling atas -->
   <div class="spin-card" id="spin-teaser" style="display:none;margin-top:12px">
     <div style="font-size:36px;margin-bottom:8px">🎁</div>
@@ -490,7 +497,14 @@ function render(data) {
   }
 
   // Spin wheel game — block kalau retur/bermasalah
-  initSpinWheel(data.is_retur ? -1 : data.step, data.product_id);
+  document.getElementById('spin-retur').style.display = 'none';
+  if (data.is_retur) {
+    document.getElementById('spin-retur').style.display = 'block';
+    document.getElementById('spin-teaser').style.display = 'none';
+    document.getElementById('spin-card').style.display = 'none';
+  } else {
+    initSpinWheel(data.step, data.product_id);
+  }
 
   _firstLoad = false;
 }
