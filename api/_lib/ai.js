@@ -45,7 +45,7 @@ async function callClaude(systemPrompt, messages, model = 'claude-haiku-5-5', ap
         },
         body: JSON.stringify({
           model,
-          max_tokens: 600,
+          max_tokens: 2048,
           system: systemPrompt,
           messages,
         }),
@@ -86,7 +86,7 @@ async function callClaude(systemPrompt, messages, model = 'claude-haiku-5-5', ap
         },
         body: JSON.stringify({
           model,
-          max_tokens: 600,
+          max_tokens: 2048,
           system: systemPrompt,
           messages,
         }),
