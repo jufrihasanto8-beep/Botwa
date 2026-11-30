@@ -979,6 +979,7 @@ Jawab SATU KATA saja.` }],
           if (o.tracking_lokasi) orderCtx += ` (${o.tracking_lokasi})`;
         });
         orderCtx += '\n\nKalau customer tanya resi/nomor pengiriman, berikan langsung. Kalau resi "belum ada", sampaikan bahwa pesanan sedang diproses dan resi akan dikirimkan segera setelah barang dikirim.';
+        orderCtx += '\nUntuk link lacak, gunakan format: https://csadsy.vercel.app/lacak.html?r=NOMOR_RESI (ganti NOMOR_RESI dengan resi asli). JANGAN pakai link mengantar.com atau link lain.';
         systemPrompt += orderCtx;
       }
     }
