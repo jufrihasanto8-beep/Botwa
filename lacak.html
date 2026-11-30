@@ -22,23 +22,22 @@ body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif
 .status-desc { font-size:14px; color:#777; margin-bottom:8px; animation:fadeIn .6s ease .3s both; }
 
 /* Delivery illustration */
-.delivery-illust { text-align:center; margin:12px 0 20px; position:relative; height:60px; overflow:hidden; }
-.delivery-road { position:absolute; bottom:8px; left:0; right:0; height:2px; background:#e5e5e5; }
-.delivery-road::after { content:''; position:absolute; top:0; left:0; width:100%; height:100%; background:repeating-linear-gradient(90deg, #ccc 0,#ccc 8px, transparent 8px, transparent 16px); animation:roadMove 1s linear infinite; }
-.delivery-vehicle { position:absolute; bottom:12px; transition:left .8s ease; filter:drop-shadow(0 2px 4px rgba(0,0,0,.15)); animation:vehicleBounce 1s ease-in-out infinite; }
-.delivery-vehicle .veh-wrap { position:relative; display:inline-block; }
-.delivery-vehicle .veh-motor { font-size:36px; display:block; transform:scaleX(-1); }
-.delivery-vehicle .veh-rider { font-size:16px; position:absolute; top:-10px; left:50%; transform:translateX(-50%); z-index:1; }
-.delivery-vehicle.delivered { animation:vehicleArrive .6s ease both; }
+.delivery-illust { text-align:center; margin:12px 0 20px; position:relative; height:80px; overflow:hidden; }
+.delivery-road { position:absolute; bottom:6px; left:0; right:0; height:2px; background:#e0e0e0; }
+.delivery-road::after { content:''; position:absolute; top:0; left:0; width:200%; height:100%; background:repeating-linear-gradient(90deg, #ccc 0,#ccc 8px, transparent 8px, transparent 20px); animation:roadMove 1.2s linear infinite; }
+.delivery-vehicle { position:absolute; bottom:8px; transition:left .8s ease; filter:drop-shadow(0 3px 6px rgba(0,0,0,.12)); animation:vehicleBounce 1s ease-in-out infinite; }
+.delivery-vehicle svg { width:70px; height:65px; }
+.delivery-vehicle.delivered svg { animation:vehicleArrive .6s ease both; }
 
-/* Dust particles behind vehicle */
-.dust { position:absolute; bottom:14px; font-size:10px; opacity:0; color:#ccc; }
-.dust.active { animation:dustPuff 1.2s ease-in-out infinite; }
+/* Dust/speed lines */
+.speed-lines { position:absolute; bottom:18px; opacity:0; }
+.speed-lines.active { animation:speedFade 1s ease-in-out infinite; }
+.speed-line { height:2px; background:#ddd; border-radius:1px; margin-bottom:4px; }
 
-@keyframes roadMove { to { transform:translateX(-16px); } }
+@keyframes roadMove { to { transform:translateX(-20px); } }
 @keyframes vehicleBounce { 0%,100% { transform:translateY(0); } 50% { transform:translateY(-3px); } }
-@keyframes vehicleArrive { 0% { transform:scale(1); } 50% { transform:scale(1.15); } 100% { transform:scale(1); } }
-@keyframes dustPuff { 0% { opacity:0; transform:translate(0,0) scale(.5); } 30% { opacity:.6; } 100% { opacity:0; transform:translate(-20px,-8px) scale(1.2); } }
+@keyframes vehicleArrive { 0% { transform:scale(1); } 50% { transform:scale(1.2); } 100% { transform:scale(1); } }
+@keyframes speedFade { 0%,100% { opacity:0; transform:translateX(0); } 20% { opacity:.5; } 80% { opacity:.3; transform:translateX(-15px); } }
 
 /* Progress */
 .progress-wrap { position:relative; margin:0 10px 8px; }
@@ -95,15 +94,10 @@ body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif
 
 /* Loading */
 .loading { text-align:center; padding:40px 20px; }
-.loading-scene { position:relative; height:70px; overflow:hidden; margin-bottom:12px; }
-.loading-road { position:absolute; bottom:8px; left:0; right:0; height:2px; background:#e5e5e5; }
-.loading-road::after { content:''; position:absolute; top:0; left:0; width:200%; height:100%; background:repeating-linear-gradient(90deg, #ccc 0,#ccc 8px, transparent 8px, transparent 16px); animation:roadMove 1s linear infinite; }
-.loading-vehicle { position:absolute; bottom:12px; left:50%; transform:translateX(-50%); animation:loadingBounce .8s ease-in-out infinite; }
-.loading-vehicle .lv-wrap { position:relative; display:inline-block; }
-.loading-vehicle .lv-motor { font-size:40px; display:block; transform:scaleX(-1); }
-.loading-vehicle .lv-rider { font-size:18px; position:absolute; top:-10px; left:50%; transform:translateX(-50%); }
-.loading-dust { position:absolute; bottom:14px; left:42%; font-size:12px; animation:dustPuff 1s ease-in-out infinite; color:#ccc; }
-.loading-dust:nth-child(2) { left:38%; animation-delay:.3s; }
+.loading-scene { position:relative; height:80px; overflow:hidden; margin-bottom:12px; }
+.loading-road { position:absolute; bottom:6px; left:0; right:0; height:2px; background:#e0e0e0; }
+.loading-road::after { content:''; position:absolute; top:0; left:0; width:200%; height:100%; background:repeating-linear-gradient(90deg, #ccc 0,#ccc 8px, transparent 8px, transparent 20px); animation:roadMove 1.2s linear infinite; }
+.loading-vehicle { position:absolute; bottom:8px; left:50%; transform:translateX(-50%); animation:loadingBounce .8s ease-in-out infinite; filter:drop-shadow(0 3px 6px rgba(0,0,0,.12)); }
 .loading-text { font-size:14px; color:#999; }
 .loading-dots::after { content:''; animation:loadDots 1.5s steps(4) infinite; }
 
@@ -143,9 +137,30 @@ body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif
   <div id="state-loading" class="loading">
     <div class="loading-scene">
       <div class="loading-road"></div>
-      <div class="loading-dust">💨</div>
-      <div class="loading-dust">💨</div>
-      <div class="loading-vehicle"><div class="lv-wrap"><span class="lv-rider">🧑</span><span class="lv-motor">🛵</span></div></div>
+      <div class="loading-vehicle">
+        <svg viewBox="0 0 120 100" fill="none" width="70" height="65" xmlns="http://www.w3.org/2000/svg">
+          <ellipse cx="35" cy="82" rx="12" ry="12" fill="#444"/><ellipse cx="35" cy="82" rx="6" ry="6" fill="#888"/>
+          <ellipse cx="90" cy="82" rx="12" ry="12" fill="#444"/><ellipse cx="90" cy="82" rx="6" ry="6" fill="#888"/>
+          <path d="M28 75 Q40 55 55 58 L85 58 Q95 58 95 68 L92 75" fill="#F5A623" stroke="#E09400" stroke-width="1.5"/>
+          <path d="M85 58 Q92 48 95 42 L98 42 Q100 42 99 45 L96 55" fill="#F5A623" stroke="#E09400" stroke-width="1"/>
+          <path d="M92 40 L105 38" stroke="#888" stroke-width="3" stroke-linecap="round"/>
+          <circle cx="99" cy="45" r="3" fill="#FFE082"/>
+          <path d="M25 68 L30 55 Q32 50 38 50 L45 52" fill="#E53935" stroke="#C62828" stroke-width="1"/>
+          <rect x="18" y="38" width="22" height="16" rx="2" fill="#E53935" stroke="#C62828" stroke-width="1"/>
+          <rect x="20" y="40" width="18" height="4" rx="1" fill="#EF5350"/>
+          <path d="M55 56 Q52 40 54 32" stroke="#E53935" stroke-width="6" stroke-linecap="round" fill="none"/>
+          <path d="M54 45 Q65 42 75 48" stroke="#E53935" stroke-width="4" stroke-linecap="round" fill="none"/>
+          <path d="M54 45 Q45 42 40 48" stroke="#E53935" stroke-width="4" stroke-linecap="round" fill="none"/>
+          <path d="M55 58 Q60 68 65 72" stroke="#2962FF" stroke-width="5" stroke-linecap="round" fill="none"/>
+          <path d="M53 58 Q48 68 45 72" stroke="#2962FF" stroke-width="5" stroke-linecap="round" fill="none"/>
+          <ellipse cx="66" cy="74" rx="5" ry="3" fill="#E53935"/><ellipse cx="44" cy="74" rx="5" ry="3" fill="#E53935"/>
+          <circle cx="54" cy="26" r="9" fill="#FFE0B2"/>
+          <path d="M44 24 Q44 14 54 14 Q64 14 64 24" fill="#F5A623" stroke="#E09400" stroke-width="1"/>
+          <path d="M44 24 L64 24" stroke="#E09400" stroke-width="1.5"/>
+          <circle cx="50" cy="26" r="1.5" fill="#333"/><circle cx="58" cy="26" r="1.5" fill="#333"/>
+          <path d="M50 30 Q54 33 58 30" stroke="#333" stroke-width="1" fill="none"/>
+        </svg>
+      </div>
     </div>
     <div class="loading-text">Memuat data tracking<span class="loading-dots"></span></div>
   </div>
@@ -166,9 +181,58 @@ body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif
       <!-- Delivery illustration -->
       <div class="delivery-illust">
         <div class="delivery-road"></div>
-        <div class="dust" id="dust1">💨</div>
-        <div class="dust" id="dust2">💨</div>
-        <div class="delivery-vehicle" id="v-vehicle" style="left:0%"><div class="veh-wrap"><span class="veh-rider" id="v-rider">🧑</span><span class="veh-motor">🛵</span></div></div>
+        <div class="speed-lines" id="speed1" style="left:0%">
+          <div class="speed-line" style="width:16px"></div>
+          <div class="speed-line" style="width:10px"></div>
+          <div class="speed-line" style="width:13px"></div>
+        </div>
+        <div class="delivery-vehicle" id="v-vehicle" style="left:0%">
+          <svg id="v-svg" viewBox="0 0 120 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <!-- Scooter body -->
+            <ellipse cx="35" cy="82" rx="12" ry="12" fill="#444"/><!-- rear wheel -->
+            <ellipse cx="35" cy="82" rx="6" ry="6" fill="#888"/>
+            <ellipse cx="90" cy="82" rx="12" ry="12" fill="#444"/><!-- front wheel -->
+            <ellipse cx="90" cy="82" rx="6" ry="6" fill="#888"/>
+            <path d="M28 75 Q40 55 55 58 L85 58 Q95 58 95 68 L92 75" fill="#F5A623" stroke="#E09400" stroke-width="1.5"/><!-- body -->
+            <path d="M85 58 Q92 48 95 42 L98 42 Q100 42 99 45 L96 55" fill="#F5A623" stroke="#E09400" stroke-width="1"/><!-- handlebar stem -->
+            <path d="M92 40 L105 38" stroke="#888" stroke-width="3" stroke-linecap="round"/><!-- handlebar -->
+            <rect x="96" y="36" width="4" height="4" rx="1" fill="#87CEEB"/><!-- mirror -->
+            <circle cx="99" cy="45" r="3" fill="#FFE082"/><!-- headlight -->
+            <path d="M25 68 L30 55 Q32 50 38 50 L45 52" fill="#E53935" stroke="#C62828" stroke-width="1"/><!-- rear fender -->
+            <!-- Delivery box -->
+            <rect x="18" y="38" width="22" height="16" rx="2" fill="#E53935" stroke="#C62828" stroke-width="1"/>
+            <rect x="20" y="40" width="18" height="4" rx="1" fill="#EF5350"/>
+            <!-- Rider - body -->
+            <path d="M55 56 Q52 40 54 32" stroke="#E53935" stroke-width="6" stroke-linecap="round" fill="none"/><!-- torso -->
+            <path d="M54 45 Q65 42 75 48" stroke="#E53935" stroke-width="4" stroke-linecap="round" fill="none"/><!-- right arm to handlebar -->
+            <path d="M54 45 Q45 42 40 48" stroke="#E53935" stroke-width="4" stroke-linecap="round" fill="none"/><!-- left arm -->
+            <!-- Legs -->
+            <path d="M55 58 Q60 68 65 72" stroke="#2962FF" stroke-width="5" stroke-linecap="round" fill="none"/><!-- right leg -->
+            <path d="M53 58 Q48 68 45 72" stroke="#2962FF" stroke-width="5" stroke-linecap="round" fill="none"/><!-- left leg -->
+            <!-- Shoes -->
+            <ellipse cx="66" cy="74" rx="5" ry="3" fill="#E53935"/>
+            <ellipse cx="44" cy="74" rx="5" ry="3" fill="#E53935"/>
+            <!-- Head -->
+            <circle cx="54" cy="26" r="9" fill="#FFE0B2"/><!-- face -->
+            <!-- Helmet -->
+            <path d="M44 24 Q44 14 54 14 Q64 14 64 24" fill="#F5A623" stroke="#E09400" stroke-width="1"/>
+            <path d="M44 24 L64 24" stroke="#E09400" stroke-width="1.5"/>
+            <rect x="44" y="22" width="20" height="4" rx="1" fill="#E09400" opacity=".3"/><!-- visor -->
+            <!-- Face -->
+            <circle cx="50" cy="26" r="1.5" fill="#333"/><!-- left eye -->
+            <circle cx="58" cy="26" r="1.5" fill="#333"/><!-- right eye -->
+            <path d="M50 30 Q54 33 58 30" stroke="#333" stroke-width="1" fill="none"/><!-- smile -->
+          </svg>
+          <svg id="v-svg-done" viewBox="0 0 80 80" style="display:none" xmlns="http://www.w3.org/2000/svg">
+            <!-- Delivered: package with checkmark -->
+            <rect x="10" y="20" width="60" height="45" rx="4" fill="#E53935"/>
+            <rect x="10" y="20" width="60" height="12" rx="4" fill="#C62828"/>
+            <line x1="40" y1="20" x2="40" y2="65" stroke="#C62828" stroke-width="2"/>
+            <line x1="10" y1="42" x2="70" y2="42" stroke="#C62828" stroke-width="2"/>
+            <circle cx="56" cy="52" r="14" fill="#43A047"/>
+            <path d="M49 52 L54 57 L63 47" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+          </svg>
+        </div>
       </div>
 
       <!-- Progress bar -->
@@ -268,29 +332,14 @@ function render(data) {
   const vehicle = document.getElementById('v-vehicle');
   const vehPcts = [5, 33, 66, 90];
   vehicle.style.left = vehPcts[data.step] + '%';
-  const rider = document.getElementById('v-rider');
-  const motor = vehicle.querySelector('.veh-motor');
-  if (isDelivered) {
-    rider.style.display = 'none';
-    motor.textContent = '📦✅';
-    motor.style.transform = 'none';
-  } else {
-    rider.style.display = '';
-    rider.textContent = '🧑';
-    motor.textContent = '🛵';
-    motor.style.transform = 'scaleX(-1)';
-  }
+  document.getElementById('v-svg').style.display = isDelivered ? 'none' : 'block';
+  document.getElementById('v-svg-done').style.display = isDelivered ? 'block' : 'none';
   vehicle.className = 'delivery-vehicle' + (isDelivered ? ' delivered' : '');
 
-  // Dust particles — aktif kalau belum delivered
-  document.getElementById('dust1').className = 'dust' + (!isDelivered && data.step > 0 ? ' active' : '');
-  document.getElementById('dust2').className = 'dust' + (!isDelivered && data.step > 0 ? ' active' : '');
-  if (!isDelivered && data.step > 0) {
-    const dustLeft = Math.max(0, vehPcts[data.step] - 5);
-    document.getElementById('dust1').style.left = dustLeft + '%';
-    document.getElementById('dust2').style.left = (dustLeft - 3) + '%';
-    document.getElementById('dust2').style.animationDelay = '.4s';
-  }
+  // Speed lines — aktif kalau belum delivered dan sudah jalan
+  const speedEl = document.getElementById('speed1');
+  speedEl.className = 'speed-lines' + (!isDelivered && data.step > 0 ? ' active' : '');
+  speedEl.style.left = Math.max(0, vehPcts[data.step] - 8) + '%';
 
   // Progress bar
   const pcts = [0, 33, 66, 100];
