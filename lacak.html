@@ -477,10 +477,10 @@ function render(data) {
     tlCard.style.display = 'none';
   }
 
-  // Delivered → hide tracking detail, show spin wheel prominent
+  // Delivered (bukan retur) → hide tracking detail, show spin wheel prominent
   const trackingCard = document.getElementById('tracking-card');
   const detailToggle = document.getElementById('detail-toggle');
-  if (isDelivered) {
+  if (isDelivered && !data.is_retur) {
     trackingCard.style.display = 'none';
     tlCard.style.display = 'none';
     detailToggle.style.display = 'block';
@@ -489,8 +489,8 @@ function render(data) {
     detailToggle.style.display = 'none';
   }
 
-  // Spin wheel game
-  initSpinWheel(data.step, data.product_id);
+  // Spin wheel game — block kalau retur/bermasalah
+  initSpinWheel(data.is_retur ? -1 : data.step, data.product_id);
 
   _firstLoad = false;
 }
