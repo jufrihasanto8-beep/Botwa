@@ -33,46 +33,36 @@ async function callClaude(systemPrompt, messages, model = 'claude-haiku-5-5', ap
   if (!key) throw new Error('API key AI belum diset (cek Settings atau Product)');
   const base = baseUrl || ANTHROPIC_BASE;
 
-  // Attempt 1 & 2: primary provider (timeout 20s per attempt, 500ms retry delay)
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const res = await fetchWithTimeout(`${base}/v1/messages`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': key,
-          'anthropic-version': '2023-06-01',
-        },
-        body: JSON.stringify({
-          model,
-          max_tokens: 2048,
-          system: systemPrompt,
-          messages,
-        }),
-      }, 20000);
-      const data = await res.json();
-      if (data.error) {
-        console.log(`[callClaude] Attempt ${attempt + 1} error: ${data.error.message || data.error.type}`);
-        if (attempt === 0) { await new Promise(r => setTimeout(r, 500)); continue; }
-        break;
-      }
+  // Single attempt primary provider (25s timeout) — langsung fallback kalau gagal
+  // Vercel Hobby limit 60s, jadi ga bisa retry 2x (25+25 = 50s habis sebelum fallback)
+  try {
+    const res = await fetchWithTimeout(`${base}/v1/messages`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': key,
+        'anthropic-version': '2023-06-01',
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: 2048,
+        system: systemPrompt,
+        messages,
+      }),
+    }, 25000);
+    const data = await res.json();
+    if (data.error) {
+      console.log(`[callClaude] Primary error: ${data.error.message || data.error.type}`);
+    } else {
       const textBlock = data.content?.find(b => b.type === 'text');
       if (textBlock?.text) return textBlock.text;
-      if (attempt === 0) {
-        console.log(`[callClaude] Empty response, retry...`);
-        await new Promise(r => setTimeout(r, 500));
-        continue;
-      }
-      console.log(`[callClaude] Empty response after retry, content:`, JSON.stringify(data.content?.map(b => b.type)));
-      break;
-    } catch (e) {
-      console.log(`[callClaude] Attempt ${attempt + 1} exception: ${e.message}`);
-      if (attempt === 0) { await new Promise(r => setTimeout(r, 500)); continue; }
-      break;
+      console.log(`[callClaude] Empty response, content:`, JSON.stringify(data.content?.map(b => b.type)));
     }
+  } catch (e) {
+    console.log(`[callClaude] Primary exception: ${e.message}`);
   }
 
-  // Attempt 3: fallback ke Anthropic direct (kalau ada)
+  // Fallback ke Anthropic direct (kalau ada)
   if (fallback?.key) {
     console.log(`[callClaude] ⚡ Fallback ke Anthropic direct...`);
     try {
@@ -89,7 +79,7 @@ async function callClaude(systemPrompt, messages, model = 'claude-haiku-5-5', ap
           system: systemPrompt,
           messages,
         }),
-      }, 20000);
+      }, 25000);
       const data = await res.json();
       if (data.error) {
         console.log(`[callClaude] Fallback error: ${data.error.message || data.error.type}`);
