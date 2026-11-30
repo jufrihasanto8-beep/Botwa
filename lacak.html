@@ -25,18 +25,19 @@ body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif
 .delivery-illust { text-align:center; margin:12px 0 20px; position:relative; height:60px; overflow:hidden; }
 .delivery-road { position:absolute; bottom:8px; left:0; right:0; height:2px; background:#e5e5e5; }
 .delivery-road::after { content:''; position:absolute; top:0; left:0; width:100%; height:100%; background:repeating-linear-gradient(90deg, #ccc 0,#ccc 8px, transparent 8px, transparent 16px); animation:roadMove 1s linear infinite; }
-.delivery-vehicle { position:absolute; bottom:12px; transition:left .8s ease; filter:drop-shadow(0 2px 4px rgba(0,0,0,.15)); animation:vehicleBounce 1s ease-in-out infinite; display:flex; align-items:flex-end; transform:scaleX(-1); }
-.delivery-vehicle .veh-rider { font-size:20px; margin-right:-8px; margin-bottom:14px; z-index:1; }
-.delivery-vehicle .veh-motor { font-size:36px; }
-.delivery-vehicle.delivered { animation:vehicleArrive .6s ease both; transform:scaleX(-1); }
+.delivery-vehicle { position:absolute; bottom:12px; transition:left .8s ease; filter:drop-shadow(0 2px 4px rgba(0,0,0,.15)); animation:vehicleBounce 1s ease-in-out infinite; }
+.delivery-vehicle .veh-wrap { position:relative; display:inline-block; }
+.delivery-vehicle .veh-motor { font-size:36px; display:block; transform:scaleX(-1); }
+.delivery-vehicle .veh-rider { font-size:16px; position:absolute; top:-10px; left:50%; transform:translateX(-50%); z-index:1; }
+.delivery-vehicle.delivered { animation:vehicleArrive .6s ease both; }
 
 /* Dust particles behind vehicle */
 .dust { position:absolute; bottom:14px; font-size:10px; opacity:0; color:#ccc; }
 .dust.active { animation:dustPuff 1.2s ease-in-out infinite; }
 
 @keyframes roadMove { to { transform:translateX(-16px); } }
-@keyframes vehicleBounce { 0%,100% { transform:scaleX(-1) translateY(0); } 50% { transform:scaleX(-1) translateY(-3px); } }
-@keyframes vehicleArrive { 0% { transform:scaleX(-1) scale(1); } 50% { transform:scaleX(-1) scale(1.15); } 100% { transform:scaleX(-1) scale(1); } }
+@keyframes vehicleBounce { 0%,100% { transform:translateY(0); } 50% { transform:translateY(-3px); } }
+@keyframes vehicleArrive { 0% { transform:scale(1); } 50% { transform:scale(1.15); } 100% { transform:scale(1); } }
 @keyframes dustPuff { 0% { opacity:0; transform:translate(0,0) scale(.5); } 30% { opacity:.6; } 100% { opacity:0; transform:translate(-20px,-8px) scale(1.2); } }
 
 /* Progress */
@@ -93,11 +94,21 @@ body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif
 .footer a { color:#e53935; text-decoration:none; }
 
 /* Loading */
-.loading { text-align:center; padding:60px 20px; }
-.loading-truck { font-size:48px; animation:truckDrive 1.5s ease-in-out infinite; display:inline-block; }
-.loading-text { font-size:14px; color:#999; margin-top:12px; }
+.loading { text-align:center; padding:40px 20px; }
+.loading-scene { position:relative; height:70px; overflow:hidden; margin-bottom:12px; }
+.loading-road { position:absolute; bottom:8px; left:0; right:0; height:2px; background:#e5e5e5; }
+.loading-road::after { content:''; position:absolute; top:0; left:0; width:200%; height:100%; background:repeating-linear-gradient(90deg, #ccc 0,#ccc 8px, transparent 8px, transparent 16px); animation:roadMove 1s linear infinite; }
+.loading-vehicle { position:absolute; bottom:12px; left:50%; transform:translateX(-50%); animation:loadingBounce .8s ease-in-out infinite; }
+.loading-vehicle .lv-wrap { position:relative; display:inline-block; }
+.loading-vehicle .lv-motor { font-size:40px; display:block; transform:scaleX(-1); }
+.loading-vehicle .lv-rider { font-size:18px; position:absolute; top:-10px; left:50%; transform:translateX(-50%); }
+.loading-dust { position:absolute; bottom:14px; left:42%; font-size:12px; animation:dustPuff 1s ease-in-out infinite; color:#ccc; }
+.loading-dust:nth-child(2) { left:38%; animation-delay:.3s; }
+.loading-text { font-size:14px; color:#999; }
+.loading-dots::after { content:''; animation:loadDots 1.5s steps(4) infinite; }
 
-@keyframes truckDrive { 0%,100% { transform:translateX(0) translateY(0); } 25% { transform:translateX(8px) translateY(-2px); } 75% { transform:translateX(-8px) translateY(-1px); } }
+@keyframes loadingBounce { 0%,100% { transform:translateX(-50%) translateY(0); } 50% { transform:translateX(-50%) translateY(-4px); } }
+@keyframes loadDots { 0% { content:''; } 25% { content:'.'; } 50% { content:'..'; } 75% { content:'...'; } }
 
 /* Error */
 .error-box { text-align:center; padding:60px 20px; }
@@ -130,8 +141,13 @@ body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif
 
   <!-- Loading state -->
   <div id="state-loading" class="loading">
-    <div class="loading-truck">🛵</div>
-    <div class="loading-text">Memuat data tracking...</div>
+    <div class="loading-scene">
+      <div class="loading-road"></div>
+      <div class="loading-dust">💨</div>
+      <div class="loading-dust">💨</div>
+      <div class="loading-vehicle"><div class="lv-wrap"><span class="lv-rider">🧑</span><span class="lv-motor">🛵</span></div></div>
+    </div>
+    <div class="loading-text">Memuat data tracking<span class="loading-dots"></span></div>
   </div>
 
   <!-- Error state -->
@@ -152,7 +168,7 @@ body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif
         <div class="delivery-road"></div>
         <div class="dust" id="dust1">💨</div>
         <div class="dust" id="dust2">💨</div>
-        <div class="delivery-vehicle" id="v-vehicle" style="left:0%"><span class="veh-rider" id="v-rider">🧑</span><span class="veh-motor">🛵</span></div>
+        <div class="delivery-vehicle" id="v-vehicle" style="left:0%"><div class="veh-wrap"><span class="veh-rider" id="v-rider">🧑</span><span class="veh-motor">🛵</span></div></div>
       </div>
 
       <!-- Progress bar -->
@@ -252,8 +268,18 @@ function render(data) {
   const vehicle = document.getElementById('v-vehicle');
   const vehPcts = [5, 33, 66, 90];
   vehicle.style.left = vehPcts[data.step] + '%';
-  document.getElementById('v-rider').textContent = isDelivered ? '' : '🧑';
-  vehicle.querySelector('.veh-motor').textContent = isDelivered ? '📦✅' : '🛵';
+  const rider = document.getElementById('v-rider');
+  const motor = vehicle.querySelector('.veh-motor');
+  if (isDelivered) {
+    rider.style.display = 'none';
+    motor.textContent = '📦✅';
+    motor.style.transform = 'none';
+  } else {
+    rider.style.display = '';
+    rider.textContent = '🧑';
+    motor.textContent = '🛵';
+    motor.style.transform = 'scaleX(-1)';
+  }
   vehicle.className = 'delivery-vehicle' + (isDelivered ? ' delivered' : '');
 
   // Dust particles — aktif kalau belum delivered
