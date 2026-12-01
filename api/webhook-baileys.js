@@ -140,17 +140,17 @@ module.exports = async function handler(req, res) {
             continue;
           }
 
+          // Claim dulu (atomic) — hapus pending_greeting SEBELUM kirim, cegah race condition
+          await updateConvState(pc.id, { pending_greeting: null }).catch(() => {});
+
           // Kirim greeting
           console.log(`[greeting] Kirim ke ${pg.wa_number} (delay ${Math.round(elapsed/1000)}s)`);
-          let greetOk = false;
           try {
             await sendWA(pg.wa_session, pg.wa_number, pg.message, true); // isOutbound = true
             await saveMessage(pc.id, 'ai', pg.message).catch(() => {});
-            greetOk = true;
           } catch(sendErr) {
             await saveMessage(pc.id, 'cs', `⚠️ Gagal kirim greeting ke ${pg.wa_number}: ${sendErr.message}`).catch(() => {});
           }
-          await updateConvState(pc.id, { pending_greeting: null }).catch(() => {});
         }
       } catch(e) {
         console.error('[greeting] Error:', e.message);
