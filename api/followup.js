@@ -447,12 +447,14 @@ module.exports = async function handler(req, res) {
 
       if (pg.wa_session && !activeSessionIds.has(pg.wa_session)) continue;
 
-      console.log(`[greeting] → ${pg.wa_number}`);
-      queueWA(pg.wa_session, pg.wa_number, pg.message, null, null, conv.id);
-      await sbPost('conv_messages', { conversation_id: conv.id, role: 'ai', isi: pg.message });
+      // Claim dulu (atomic) — hapus pending_greeting SEBELUM kirim, cegah race condition
       await sbPatch('conversations', `?id=eq.${conv.id}`, {
         state: { ...conv.state, pending_greeting: null },
       }).catch(() => {});
+
+      console.log(`[greeting] → ${pg.wa_number}`);
+      queueWA(pg.wa_session, pg.wa_number, pg.message, null, null, conv.id);
+      await sbPost('conv_messages', { conversation_id: conv.id, role: 'ai', isi: pg.message });
       totalSent++;
       details.push({ type: 'greeting', conv: conv.id });
     }
