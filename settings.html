@@ -968,6 +968,14 @@ async function loadWAQR() {
 
 function cancelQR() {
   if (waPollInterval) { clearInterval(waPollInterval); waPollInterval = null; }
+  // Stop session di backend biar ga nunggu scan terus
+  if (activeQRSession) {
+    baileysFetch(`/session/stop`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ secret: BAILEYS_SECRET, session_id: activeQRSession }),
+    }).catch(() => {});
+  }
   document.getElementById('wa-qr-area').style.display = 'none';
   activeQRSession = null;
   loadWAStatus();
