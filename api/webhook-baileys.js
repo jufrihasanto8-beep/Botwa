@@ -48,6 +48,7 @@ module.exports = async function handler(req, res) {
     const messageType = body.message_type || 'text';
     const mediaUrl    = body.media_url || null;
     const referral    = body.referral || null; // dari CTWA
+    if (referral) console.log(`[ctwa] referral:`, JSON.stringify(referral));
 
     // ── Idempotency check: skip kalau msg_id sudah pernah diproses ──
     if (msgId) {
