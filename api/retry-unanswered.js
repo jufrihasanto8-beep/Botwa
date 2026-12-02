@@ -66,7 +66,8 @@ module.exports = async function handler(req, res) {
 
     const convState = conv.state || {};
 
-    // Skip: eskalasi, sudah di-retry untuk pesan ini, awaiting confirm
+    // Skip: no product (orphan session), eskalasi, sudah di-retry, awaiting confirm
+    if (!conv.product_id) { skipped++; continue; }
     if (convState.eskalasi) { skipped++; continue; }
     if (convState.awaiting_order_confirm) { skipped++; continue; }
     if (convState.awaiting_qc_tf) { skipped++; continue; }
