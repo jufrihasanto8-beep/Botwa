@@ -227,7 +227,10 @@ module.exports = async function handler(req, res) {
     await sbPatch('orders_new', `?id=eq.${order.id}`, patch);
     console.log(`[mng-webhook] ${cnote_no} → ${eventType} (${status_category})`);
 
-    // 9. Kirim notif WA ke customer (sebelum respond agar tidak di-cut Vercel)
+    // 9. Respond ke Mengantar DULU — baru kirim notif WA (fire-and-forget)
+    res.status(200).json({ ok: true, resi: cnote_no, event: eventType });
+
+    // 10. Kirim notif WA ke customer (fire-and-forget, tidak block response)
     if (['out_for_delivery', 'delivered', 'bermasalah', 'retur'].includes(eventType)) {
       try {
         const custs = await sbGet('customers', `?id=eq.${order.customer_id}&select=id,wa_number,nama,reply_jid&limit=1`);
@@ -266,7 +269,7 @@ module.exports = async function handler(req, res) {
             await kirimNotif(waSession, waTarget, pesan);
             console.log(`[mng-webhook] Notif ${eventType} terkirim ke ${cust.wa_number}`);
 
-            // Simpan pesan ke conv_messages + update conversation untuk semua event notif
+            // Simpan pesan ke conv_messages + update conversation
             const convs = await sbGet('conversations',
               `?customer_id=eq.${order.customer_id}&user_id=eq.${order.user_id}&select=id,state&order=created_at.desc&limit=1`
             ).catch(() => []);
@@ -278,7 +281,6 @@ module.exports = async function handler(req, res) {
                 body: JSON.stringify({ conversation_id: convs[0].id, role: 'ai', isi: pesan }),
               }).catch(() => {});
 
-              // Pakai RPC atomic merge kalau ada, fallback ke direct patch
               let stateFields = null;
               if (eventType === 'delivered') {
                 stateFields = { delivered: true, delivered_at: now, delivered_resi: cnote_no };
@@ -287,14 +289,12 @@ module.exports = async function handler(req, res) {
               }
 
               if (stateFields) {
-                // Try atomic RPC merge first
                 const rpcOk = await fetch(`${SUPABASE_URL}/rest/v1/rpc/merge_conv_state`, {
                   method: 'POST', headers: sbH(),
                   body: JSON.stringify({ p_conv_id: convs[0].id, p_state: stateFields }),
                 }).then(r => r.ok).catch(() => false);
 
                 if (!rpcOk) {
-                  // Fallback: direct patch (bisa race tapi best effort)
                   await sbPatch('conversations', `?id=eq.${convs[0].id}`, {
                     state: { ...convState, ...stateFields }, last_msg_at: now,
                   }).catch(() => {});
@@ -311,8 +311,7 @@ module.exports = async function handler(req, res) {
       }
     }
 
-    // Respond ke Mengantar setelah semua proses selesai
-    return res.status(200).json({ ok: true, resi: cnote_no, event: eventType });
+    return;
 
   } catch (e) {
     console.error('[mng-webhook] Error:', e.message);
