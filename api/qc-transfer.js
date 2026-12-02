@@ -206,25 +206,29 @@ module.exports = async function handler(req, res) {
 
       // ── Route: send-group-notif — kirim pesan ke group JID tertentu ──
       if (action === 'send-group-notif') {
-        const { user_id, group_jid, message } = req.body;
+        const { user_id, group_jid, message, product_id } = req.body;
         if (!group_jid || !message) return res.status(400).json({ error: 'group_jid dan message wajib' });
-        const prodR = await sbGet(`products?user_id=eq.${user_id}&aktif=eq.true&order=created_at.asc&select=wa_session_id&limit=1`).catch(() => []);
-        const waSession = prodR[0]?.wa_session_id || user_id;
+        if (!product_id) return res.status(400).json({ error: 'product_id wajib' });
+        const pRow = await sbGet(`products?id=eq.${product_id}&select=wa_session_id&limit=1`).catch(() => []);
+        const waSession = pRow[0]?.wa_session_id;
+        if (!waSession) return res.status(400).json({ error: 'Produk belum punya wa_session_id' });
         await sendWA(waSession, group_jid, message);
         return res.status(200).json({ ok: true, sent: true });
       }
 
       // ── Route: notify-qc-group — kirim notif bukti TF baru ke grup QC ──
       if (action === 'notify-qc-group') {
-        const { user_id, customer_nama, customer_phone, product_nama, qty, total, metode, bukti_url } = req.body;
+        const { user_id, customer_nama, customer_phone, product_nama, qty, total, metode, bukti_url, product_id } = req.body;
         // Resolve group JID: user.qc_group_jid → user.group_jid → env QC_GROUP_JID → env WA_GROUP_JID
         const userR = await sbGet(`users?id=eq.${user_id}&select=group_jid,qc_group_jid&limit=1`).catch(() => []);
         const groupJid = userR[0]?.qc_group_jid || userR[0]?.group_jid || process.env.QC_GROUP_JID || process.env.WA_GROUP_JID || null;
         if (!groupJid) return res.status(200).json({ ok: true, skipped: 'no_group_jid' });
 
-        // Resolve wa_session_id
-        const prodR = await sbGet(`products?user_id=eq.${user_id}&aktif=eq.true&order=created_at.asc&select=wa_session_id&limit=1`).catch(() => []);
-        const waSession = prodR[0]?.wa_session_id || user_id;
+        // Resolve wa_session_id — HARUS dari product_id terkait
+        if (!product_id) return res.status(400).json({ error: 'product_id wajib' });
+        const pRow = await sbGet(`products?id=eq.${product_id}&select=wa_session_id&limit=1`).catch(() => []);
+        const waSession = pRow[0]?.wa_session_id;
+        if (!waSession) return res.status(200).json({ ok: true, skipped: 'no_wa_session' });
 
         const totalRp = (total || 0).toLocaleString('id-ID');
         const notifMsg = `📎 *Bukti TF Baru*\n\n👤 ${customer_nama || '-'} (${customer_phone || '-'})\n🛒 ${product_nama || '-'} x${qty || 1}\n💰 Rp ${totalRp} (${(metode || 'TRANSFER').toUpperCase()})\n📋 Status: Menunggu QC\n\n${bukti_url || ''}`;
@@ -478,16 +482,19 @@ async function handleReminder(res) {
 
     let sent = 0;
     for (const [userId, items] of Object.entries(byUser)) {
-      const [userRows, prodRows] = await Promise.all([
+      // Ambil session dari product_id QC entry pertama
+      const firstProductId = items[0]?.product_id;
+      if (!firstProductId) continue;
+      const [userRows, specificProd] = await Promise.all([
         sbGet(`users?id=eq.${userId}&select=group_jid,qc_group_jid&limit=1`).catch(() => []),
-        sbGet(`products?user_id=eq.${userId}&aktif=eq.true&order=created_at.asc&select=wa_session_id&limit=1`).catch(() => []),
+        sbGet(`products?id=eq.${firstProductId}&select=wa_session_id&limit=1`).catch(() => []),
       ]);
 
       // Prioritas: user.qc_group_jid → user.group_jid → env QC_GROUP_JID → env WA_GROUP_JID
       const groupJid = userRows[0]?.qc_group_jid || userRows[0]?.group_jid || process.env.QC_GROUP_JID || process.env.WA_GROUP_JID || null;
 
-      // Pakai wa_session_id produk; kalau tidak aktif, fallback ke session aktif pertama
-      let waSession = prodRows[0]?.wa_session_id || null;
+      // Pakai wa_session_id dari produk terkait — HARUS sesuai product
+      let waSession = specificProd[0]?.wa_session_id || null;
       if (waSession && activeSessions.length && !activeSessions.includes(waSession)) {
         console.warn(`[qc-reminder] session ${waSession} tidak aktif, fallback ke ${activeSessions[0]}`);
         waSession = activeSessions[0];
