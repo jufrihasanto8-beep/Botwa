@@ -176,7 +176,7 @@ async function kirimNotif(sessionId, waNumber, pesan) {
     await fetch(`${BAILEYS_URL}/send`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(25000),
       body: JSON.stringify({
         secret: WEBHOOK_SECRET,
         session_id: sessionId,
@@ -779,7 +779,7 @@ async function handleCreateMengantar(req, res) {
             message: pesan,
             is_outbound: true,
           }),
-          signal: AbortSignal.timeout(10000),
+          signal: AbortSignal.timeout(25000),
         });
         if (!waResp.ok) {
           const errText = await waResp.text().catch(() => '');
@@ -844,7 +844,16 @@ module.exports = async function handler(req, res) {
       if (events.bermasalah) history.push({ waktu: events.bermasalah, label: 'Kendala pengiriman' });
       if (events.retur) history.push({ waktu: events.retur, label: 'Paket diretur' });
       history.sort((a, b) => new Date(a.waktu) - new Date(b.waktu));
-      return res.status(200).json({ ok: true, resi: o.no_resi, kurir: o.ekspedisi || '-', step, statusLabel, statusDesc, alert, is_retur, produk: o.product_nama || '-', product_id: o.product_id || null, nama: o.customer_nama || '-', qty: o.qty || 1, metode: o.metode || '-', lokasi: o.tracking_lokasi || null, history });
+      // Fetch foto produk + testimoni dari products table
+      let gambar_url = null, testimoni_urls = [];
+      if (o.product_id) {
+        const prods = await sbGet('products', `?id=eq.${o.product_id}&select=gambar_url,testimoni_urls&limit=1`).catch(() => []);
+        if (prods[0]) {
+          gambar_url = prods[0].gambar_url || null;
+          testimoni_urls = Array.isArray(prods[0].testimoni_urls) ? prods[0].testimoni_urls : [];
+        }
+      }
+      return res.status(200).json({ ok: true, resi: o.no_resi, kurir: o.ekspedisi || '-', step, statusLabel, statusDesc, alert, is_retur, produk: o.product_nama || '-', product_id: o.product_id || null, nama: o.customer_nama || '-', qty: o.qty || 1, metode: o.metode || '-', lokasi: o.tracking_lokasi || null, history, gambar_url, testimoni_urls });
     } catch (e) {
       console.error('[lacak] Error:', e.message);
       return res.status(500).json({ ok: false, error: 'Server error' });
