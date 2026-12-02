@@ -991,10 +991,10 @@ function renderGrid() {
         <button class="btn btn-sm" onclick="toggleAktif('${p.id}',${p.aktif})">${p.aktif ? 'Nonaktifkan' : 'Aktifkan'}</button>
         <button class="btn btn-sm" onclick="openEdit('${p.id}')">✏️ Edit</button>
         ${p.wa_session_id && activeSessions.has(p.wa_session_id)
-          ? `<button class="btn btn-sm" style="color:#22c55e;border-color:rgba(34,197,94,.3)" onclick="location.href='connect-wa'" title="WA Terhubung">📱 WA ✓</button>`
+          ? `<span class="btn btn-sm" style="color:#22c55e;border-color:rgba(34,197,94,.3);cursor:default" title="WA Terhubung">📱 WA ✓</span>`
           : p.wa_session_id
-            ? `<button class="btn btn-sm" style="color:#ef4444;border-color:rgba(239,68,68,.3)" onclick="location.href='connect-wa'" title="WA Terputus">📱 WA ✗</button>`
-            : `<button class="btn btn-sm" style="color:#f59e0b;border-color:rgba(245,158,11,.3)" onclick="location.href='connect-wa'" title="Hubungkan WA">📱 Hubungkan WA</button>`
+            ? `<span class="btn btn-sm" style="color:#ef4444;border-color:rgba(239,68,68,.3);cursor:default" title="WA Terputus">📱 WA ✗</span>`
+            : `<span class="btn btn-sm" style="color:#f59e0b;border-color:rgba(245,158,11,.3);cursor:default" title="Belum ada WA session">📱 —</span>`
         }
         <button class="btn-danger btn-sm" onclick="hapusProduk('${p.id}')">🗑️</button>
       </div>
