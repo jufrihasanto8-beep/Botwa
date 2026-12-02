@@ -91,13 +91,9 @@ module.exports = async function handler(req, res) {
       product = prodBySession[0];
       userId  = product.user_id;
       sumber  = 'inbound';
-      // Deteksi CTWA
+      // Deteksi CTWA — kalau ada referral dari iklan, pasti CTWA
       if (referral?.ad_id || referral?.headline) {
-        const identifier = referral.ad_id || referral.headline;
-        const mapping = await sbGet('ad_mapping',
-          `?user_id=eq.${userId}&identifier=eq.${encodeURIComponent(identifier)}&aktif=eq.true&limit=1`
-        ).catch(() => []);
-        if (mapping.length) sumber = 'ctwa';
+        sumber = 'ctwa';
       }
       console.log(`[multi-wa] produk "${product.nama}" via wa_session_id`);
     } else {
