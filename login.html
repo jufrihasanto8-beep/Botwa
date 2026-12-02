@@ -104,8 +104,7 @@ async function doRegister(){
   btn.textContent='Membuat akun...';btn.disabled=true;
   try{
     await Auth.register(name,email,pass,store);
-    showMsg('reg-success','Akun berhasil dibuat! Silakan login.','success');
-    setTimeout(()=>switchTab('login'),1800);
+    showMsg('reg-success','Akun berhasil dibuat! Menunggu persetujuan admin sebelum bisa login.','success');
   }catch(e){showMsg('reg-error',e.message,'error');}
   finally{btn.textContent='Buat Akun';btn.disabled=false;}
 }
