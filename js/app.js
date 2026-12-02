@@ -140,8 +140,9 @@ const Auth = {
   getUser: () => Session.get(),
 
   login: async (email, password) => {
-    const rows = await SB.get('users', `?email=eq.${encodeURIComponent(email)}&password=eq.${encodeURIComponent(password)}&select=id,name,email,store,role`);
+    const rows = await SB.get('users', `?email=eq.${encodeURIComponent(email)}&password=eq.${encodeURIComponent(password)}&select=id,name,email,store,role,approved`);
     if (!rows.length) throw new Error('Email atau password salah');
+    if (rows[0].approved === false) throw new Error('Akun Anda menunggu persetujuan admin. Hubungi admin untuk aktivasi.');
     Session.set(rows[0]);
     return rows[0];
   },
@@ -149,7 +150,7 @@ const Auth = {
   register: async (name, email, password, store) => {
     const existing = await SB.get('users', `?email=eq.${encodeURIComponent(email)}&select=id`);
     if (existing.length) throw new Error('Email sudah terdaftar');
-    const rows = await SB.post('users', { name, email, password, store: store || 'HerbalCare' });
+    const rows = await SB.post('users', { name, email, password, store: store || 'HerbalCare', approved: false });
     return rows[0];
   },
 
