@@ -2392,6 +2392,10 @@ async function submitClosingManual() {
       alamat:             alamatObj,
       keluhan:            catatan || '',
       status:             'pending',
+      customer_nama:      alamatObj.nama || '',
+      customer_phone:     alamatObj.telp || '',
+      product_nama:       prod.nama || '',
+      berat_gram:         prod.berat_gram || 0,
     };
     const snapshot = { product: prod.nama, qty, harga, total, metode };
     const newState = { ...convState, order_snapshot: snapshot, status: 'selesai' };
@@ -2551,6 +2555,7 @@ async function submitBuktiTF() {
         body: JSON.stringify({
           action: 'notify-qc-group',
           user_id: userId,
+          product_id: activeConv?.product_id || null,
           customer_nama: qcData.customer_nama,
           customer_phone: qcData.customer_phone,
           product_nama: prodName,
