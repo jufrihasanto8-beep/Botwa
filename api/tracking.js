@@ -548,119 +548,100 @@ async function handleCreateMengantar(req, res) {
     const timeId = await getTimeSlot(mngKey, mngOriginId);
     if (!timeId) return res.status(400).json({ error: 'Gagal membuat jadwal pickup di Mengantar. Cek konfigurasi Mengantar.' });
 
-    // 3. Group orders by kurir
-    const grouped = {};
-    for (const o of orders) {
-      const kurir = kurirCreate(o.ekspedisi) || 'JNE';
-      if (!grouped[kurir]) grouped[kurir] = [];
-      grouped[kurir].push(o);
-    }
-
     const results = [];
 
-    // 4. Proses per kurir
-    for (const [kurir, kurirOrders] of Object.entries(grouped)) {
-      const orderItems = [];
+    // 3. Proses tiap order SATU PER SATU ke Mengantar
+    // Tidak batch — cegah resi ketuker karena urutan response Mengantar tidak dijamin
+    for (const o of orders) {
+      const kurir = kurirCreate(o.ekspedisi) || 'JNE';
+      const cu   = custMap[o.customer_id] || {};
+      const prod = prodMap[o.product_id]  || {};
+      const al   = o.alamat || {};
+      const isCOD      = (o.metode || '').toLowerCase() === 'cod';
+      const qty        = o.qty || 1;
+      const hargaTotal  = o.harga || (prod.harga * qty) || 0;
+      const hargaSatuan = qty > 1 ? Math.round(hargaTotal / qty) : hargaTotal;
+      const totalCOD   = o.total || hargaTotal;
+      const totalNilai = hargaTotal;
+      const berat      = (prod.berat_gram > 0 ? prod.berat_gram : 1000) / 1000;
 
-      for (const o of kurirOrders) {
-        const cu   = custMap[o.customer_id] || {};
-        const prod = prodMap[o.product_id]  || {};
-        const al   = o.alamat || {};
-        const isCOD      = (o.metode || '').toLowerCase() === 'cod';
-        const qty        = o.qty || 1;
-        // o.harga = harga bundling total (sudah untuk qty tsb), bukan per unit
-        const hargaTotal  = o.harga || (prod.harga * qty) || 0;
-        const hargaSatuan = qty > 1 ? Math.round(hargaTotal / qty) : hargaTotal;
-        const totalCOD   = o.total || hargaTotal;
-        const totalNilai = hargaTotal;
-        const berat      = (prod.berat_gram > 0 ? prod.berat_gram : 1000) / 1000;
-
-        // Lookup dest ID — prioritas: override dari preview → cached → auto lookup
-        let destId = dest_overrides?.[o.id] || al.mengantar_dest_id || null;
-        if (!destId) {
-          destId = await lookupDestId(al);
-        }
-        // Simpan dest_id ke order supaya tidak perlu lookup lagi
-        if (destId && destId !== al.mengantar_dest_id) {
-          await sbPatch('orders_new', `?id=eq.${o.id}`, {
-            alamat: { ...al, mengantar_dest_id: destId }
-          }).catch(() => {});
-        }
-
-        const alamatStr = destId
-          ? [al.jalan, al.kodepos].filter(Boolean).join(', ')
-          : [al.jalan, al.kelurahan, al.kecamatan, al.kabupaten, al.provinsi, al.kodepos].filter(Boolean).join(', ');
-
-        // Format customerName: Nama|SKU qty+BONUS_SKU qty|TF (kalau transfer)
-        let custNameFormatted = cu.nama || '-';
-        if (prod.sku) {
-          const skuParts = [prod.sku + ' ' + qty];
-          // Cek apakah ada bonus dari bundling yang sesuai qty
-          const bundling = Array.isArray(prod.harga_bundling) ? prod.harga_bundling : [];
-          const matchPaket = bundling.find(b => b.qty === qty);
-          if (matchPaket?.bonus_sku) {
-            skuParts.push(matchPaket.bonus_sku + ' 1');
-          }
-          custNameFormatted = (cu.nama || '-') + '|' + skuParts.join('+');
-        }
-        if (!isCOD) custNameFormatted += '|TF';
-
-        // Data tim untuk label Mengantar
-        const csNama   = prod.persona_cs_nama || '';
-        const advNama  = prod.advertiser      || '';
-        const admNama  = prod.admin_nama      || '';
-
-        const item = {
-          customerName:           custNameFormatted,
-          customerPhone:          (cu.wa_number || '').replace(/^62/, '0'),
-          customerAddress:        alamatStr || '-',
-          parcelContent:          (() => {
-            const parts = ['New', (prod.nama || 'Produk'), qty];
-            // Bonus dari bundling
-            const bundling = Array.isArray(prod.harga_bundling) ? prod.harga_bundling : [];
-            const matchPaket = bundling.find(b => b.qty === qty);
-            if (matchPaket?.bonus) parts.push('Bonus', matchPaket.bonus, '1');
-            if (csNama) parts.push('CS', csNama);
-            return parts.join(' ');
-          })(),
-          weight:                 berat * qty,
-          quantity:               qty,
-          dontIncludeSubdistrict: false,
-          customProducts: [{
-            name:   prod.nama || 'Produk',
-            qty:    qty,
-            price:  hargaSatuan,
-            weight: berat,
-          }],
-        };
-
-        if (destId)   item.customerAddressDataId = destId;
-        if (isCOD)    item.COD        = totalCOD;
-        else          item.goodsValue = totalNilai;
-
-        // Instruksi pengiriman: CS X/ADV Y/Admin|ongkir|potOngkir|admin|potAdmin|hargaProduk
-        const pengirim = ['CS ' + csNama, advNama ? 'ADV ' + advNama : '', admNama].filter(Boolean).join('/');
-        const ongkirAsli   = o.ongkir || 0;
-        const ongkirPromo  = o.ongkir_after_promo ?? ongkirAsli;
-        const potOngkir    = ongkirAsli - ongkirPromo;
-        const feeCod       = o.fee_cod || 0;
-        const potAdmin     = 0;
-        const hargaProdukTotal = hargaTotal;
-        item.deliveryInstruction = `${pengirim}|${ongkirAsli}|${potOngkir}|${feeCod}|${potAdmin}|${hargaProdukTotal}`;
-
-        // Lengkapi orders_new dengan data flat sebelum kirim
+      // Lookup dest ID — prioritas: override dari preview → cached → auto lookup
+      let destId = dest_overrides?.[o.id] || al.mengantar_dest_id || null;
+      if (!destId) {
+        destId = await lookupDestId(al);
+      }
+      if (destId && destId !== al.mengantar_dest_id) {
         await sbPatch('orders_new', `?id=eq.${o.id}`, {
-          customer_nama:    cu.nama || '-',
-          customer_phone:   (cu.wa_number || '').replace(/^62/, '0'),
-          product_nama:     prod.nama || '-',
-          berat_gram:       prod.berat_gram || 0,
-          mengantar_status: 'pending',
+          alamat: { ...al, mengantar_dest_id: destId }
         }).catch(() => {});
-
-        orderItems.push({ orderId: o.id, item });
       }
 
-      // 5. POST ke Mengantar (JSON body)
+      const alamatStr = destId
+        ? [al.jalan, al.kodepos].filter(Boolean).join(', ')
+        : [al.jalan, al.kelurahan, al.kecamatan, al.kabupaten, al.provinsi, al.kodepos].filter(Boolean).join(', ');
+
+      let custNameFormatted = cu.nama || '-';
+      if (prod.sku) {
+        const skuParts = [prod.sku + ' ' + qty];
+        const bundling = Array.isArray(prod.harga_bundling) ? prod.harga_bundling : [];
+        const matchPaket = bundling.find(b => b.qty === qty);
+        if (matchPaket?.bonus_sku) {
+          skuParts.push(matchPaket.bonus_sku + ' 1');
+        }
+        custNameFormatted = (cu.nama || '-') + '|' + skuParts.join('+');
+      }
+      if (!isCOD) custNameFormatted += '|TF';
+
+      const csNama   = prod.persona_cs_nama || '';
+      const advNama  = prod.advertiser      || '';
+      const admNama  = prod.admin_nama      || '';
+
+      const item = {
+        customerName:           custNameFormatted,
+        customerPhone:          (cu.wa_number || '').replace(/^62/, '0'),
+        customerAddress:        alamatStr || '-',
+        parcelContent:          (() => {
+          const parts = ['New', (prod.nama || 'Produk'), qty];
+          const bundling = Array.isArray(prod.harga_bundling) ? prod.harga_bundling : [];
+          const matchPaket = bundling.find(b => b.qty === qty);
+          if (matchPaket?.bonus) parts.push('Bonus', matchPaket.bonus, '1');
+          if (csNama) parts.push('CS', csNama);
+          return parts.join(' ');
+        })(),
+        weight:                 berat * qty,
+        quantity:               qty,
+        dontIncludeSubdistrict: false,
+        customProducts: [{
+          name:   prod.nama || 'Produk',
+          qty:    qty,
+          price:  hargaSatuan,
+          weight: berat,
+        }],
+      };
+
+      if (destId)   item.customerAddressDataId = destId;
+      if (isCOD)    item.COD        = totalCOD;
+      else          item.goodsValue = totalNilai;
+
+      const pengirim = ['CS ' + csNama, advNama ? 'ADV ' + advNama : '', admNama].filter(Boolean).join('/');
+      const ongkirAsli   = o.ongkir || 0;
+      const ongkirPromo  = o.ongkir_after_promo ?? ongkirAsli;
+      const potOngkir    = ongkirAsli - ongkirPromo;
+      const feeCod       = o.fee_cod || 0;
+      const potAdmin     = 0;
+      const hargaProdukTotal = hargaTotal;
+      item.deliveryInstruction = `${pengirim}|${ongkirAsli}|${potOngkir}|${feeCod}|${potAdmin}|${hargaProdukTotal}`;
+
+      // Lengkapi orders_new dengan data flat sebelum kirim
+      await sbPatch('orders_new', `?id=eq.${o.id}`, {
+        customer_nama:    cu.nama || '-',
+        customer_phone:   (cu.wa_number || '').replace(/^62/, '0'),
+        product_nama:     prod.nama || '-',
+        berat_gram:       prod.berat_gram || 0,
+        mengantar_status: 'pending',
+      }).catch(() => {});
+
+      // 4. POST 1 order ke Mengantar
       try {
         const pickupPayload = {
           address_id: mngOriginId,
@@ -668,60 +649,50 @@ async function handleCreateMengantar(req, res) {
           volume: 'volumeMobil',
           time_id: timeId,
         };
-        const ordersPayload = orderItems.map(x => x.item);
-        console.log('[createMengantar] payload kurir', kurir, JSON.stringify({ courier: kurir, pickup: pickupPayload, orders: ordersPayload }));
+        console.log(`[createMengantar] ${cu.nama || o.id} kurir=${kurir}`);
 
         const mResp = await fetch(`https://app.mengantar.com/api/public/${mngKey}/order`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ courier: kurir, pickup: pickupPayload, orders: ordersPayload }),
+          body: JSON.stringify({ courier: kurir, pickup: pickupPayload, orders: [item] }),
         });
         const mText = await mResp.text();
-        console.log('[createMengantar] HTTP', mResp.status, 'kurir', kurir, mText.slice(0, 800));
+        console.log(`[createMengantar] HTTP ${mResp.status} ${cu.nama || o.id}:`, mText.slice(0, 400));
         let mJson;
         try { mJson = JSON.parse(mText); } catch { mJson = { success: false, message: `Non-JSON (${mResp.status}): ${mText.slice(0, 200)}` }; }
 
-        if (mJson.success && Array.isArray(mJson.data)) {
-          for (let i = 0; i < mJson.data.length; i++) {
-            const mOrder  = mJson.data[i];
-            const orderId = orderItems[i]?.orderId;
-            const cnote   = mOrder.cnote_no || '';
-            if (orderId) {
-              await sbPatch('orders_new', `?id=eq.${orderId}`, {
-                no_resi:          cnote,
-                ekspedisi:        kurir,
-                status:           'dikirim',
-                status_tracking:  'menunggu_pickup',
-                mengantar_status: 'sent',
-                mengantar_sent_at: new Date().toISOString(),
-                mengantar_error:  null,
-              }).catch(() => {});
-            }
-            results.push({ orderId, kurir, success: true, cnote_no: cnote, unpaid: mOrder.unpaid || false });
-          }
+        if (mJson.success && Array.isArray(mJson.data) && mJson.data.length) {
+          const cnote = mJson.data[0].cnote_no || '';
+          await sbPatch('orders_new', `?id=eq.${o.id}`, {
+            no_resi:          cnote,
+            ekspedisi:        kurir,
+            status:           'dikirim',
+            status_tracking:  'menunggu_pickup',
+            mengantar_status: 'sent',
+            mengantar_sent_at: new Date().toISOString(),
+            mengantar_error:  null,
+          }).catch(() => {});
+          results.push({ orderId: o.id, kurir, success: true, cnote_no: cnote, unpaid: mJson.data[0].unpaid || false });
+
           if (mJson.errors?.length) {
-            mJson.errors.forEach(err => results.push({ kurir, success: false, error: String(err?.message || err) }));
+            mJson.errors.forEach(err => results.push({ orderId: o.id, kurir, success: false, error: String(err?.message || err) }));
           }
         } else {
           const errDetail = mJson.errors?.length ? ` | ${JSON.stringify(mJson.errors).slice(0, 300)}` : '';
           const errMsg = (mJson.message || mJson.error || mJson.msg || JSON.stringify(mJson).slice(0, 200)) + errDetail;
-          for (const x of orderItems) {
-            await sbPatch('orders_new', `?id=eq.${x.orderId}`, {
-              mengantar_status: 'failed',
-              mengantar_error:  String(errMsg).slice(0, 500),
-            }).catch(() => {});
-            results.push({ orderId: x.orderId, kurir, success: false, error: String(errMsg) });
-          }
-        }
-      } catch(e) {
-        const errMsg = e?.message || e?.toString() || 'Unknown error';
-        for (const x of orderItems) {
-          await sbPatch('orders_new', `?id=eq.${x.orderId}`, {
+          await sbPatch('orders_new', `?id=eq.${o.id}`, {
             mengantar_status: 'failed',
             mengantar_error:  String(errMsg).slice(0, 500),
           }).catch(() => {});
-          results.push({ orderId: x.orderId, kurir, success: false, error: errMsg });
+          results.push({ orderId: o.id, kurir, success: false, error: String(errMsg) });
         }
+      } catch(e) {
+        const errMsg = e?.message || e?.toString() || 'Unknown error';
+        await sbPatch('orders_new', `?id=eq.${o.id}`, {
+          mengantar_status: 'failed',
+          mengantar_error:  String(errMsg).slice(0, 500),
+        }).catch(() => {});
+        results.push({ orderId: o.id, kurir, success: false, error: errMsg });
       }
     }
 
