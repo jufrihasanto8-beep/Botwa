@@ -404,23 +404,42 @@ async function processLead(userId, { nama, hp, alamat, produk, keluhan }, overri
     console.log('[gmail] AI greeting gagal, pakai fallback template/default');
   }
 
-  // Simpan pending_greeting ke conversation state — cron akan kirim setelah 3 menit
-  if (convId) {
-    await sbPatch('conversations', `?id=eq.${convId}`, {
-      state: {
-        ...convState,
-        pending_greeting: {
-          message: pesan,
-          wa_session: waSession,
+  // POST ke VPS /schedule-greeting — timer 3 menit di VPS memory (Opsi D)
+  // Kalau customer chat duluan, VPS cancel timer otomatis
+  if (convId && BAILEYS_URL) {
+    try {
+      const greetRes = await fetch(`${BAILEYS_URL}/schedule-greeting`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          secret: WEBHOOK_SECRET,
+          session_id: waSession,
           wa_number: waNumber,
-          created_at: new Date().toISOString(),
+          message: pesan,
+          conv_id: convId,
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      const greetData = await greetRes.json().catch(() => ({}));
+      console.log(`[gmail] Greeting scheduled via VPS for ${waNumber} — ${JSON.stringify(greetData)}`);
+    } catch (e) {
+      console.error(`[gmail] VPS schedule-greeting gagal: ${e.message} — fallback simpan ke Supabase`);
+      // Fallback: simpan ke Supabase state agar cron followup bisa kirim
+      await sbPatch('conversations', `?id=eq.${convId}`, {
+        state: {
+          ...convState,
+          pending_greeting: {
+            message: pesan,
+            wa_session: waSession,
+            wa_number: waNumber,
+            created_at: new Date().toISOString(),
+          },
         },
-      },
-    }).catch(e => console.error('[gmail] Gagal simpan pending_greeting:', e.message));
-    console.log(`[gmail] Pending greeting saved for ${waNumber} via session ${waSession} — akan dikirim setelah 3 menit jika customer tidak chat duluan`);
+      }).catch(e2 => console.error('[gmail] Fallback pending_greeting juga gagal:', e2.message));
+    }
   }
 
-  return { waNumber, convId, ok: true, pending: true, reason: 'greeting dijeda 3 menit, kirim otomatis jika customer tidak redirect' };
+  return { waNumber, convId, ok: true, pending: true, reason: 'greeting dijeda 3 menit via VPS timer' };
 }
 
 // ═══════════════════════════════════════════════════════════
