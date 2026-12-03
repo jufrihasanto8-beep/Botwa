@@ -937,7 +937,7 @@ function pollWAQR() {
         <div style="font-size:48px;margin-bottom:8px">✅</div>
         <div style="font-size:15px;font-weight:600;color:#86efac">+${s.waNumber}</div>
         <div style="font-size:13px;color:#64748b;margin-top:4px">WhatsApp berhasil terhubung!</div>
-        <button class="btn-primary" style="margin-top:16px" onclick="cancelQR()">Selesai</button>`;
+        <button class="btn-primary" style="margin-top:16px" onclick="closeQR()">Selesai</button>`;
       loadWAStatus();
     } else {
       await loadWAQR();
@@ -966,9 +966,17 @@ async function loadWAQR() {
   }
 }
 
+// Tutup UI QR tanpa stop session (dipanggil setelah connected, tombol "Selesai")
+function closeQR() {
+  if (waPollInterval) { clearInterval(waPollInterval); waPollInterval = null; }
+  document.getElementById('wa-qr-area').style.display = 'none';
+  activeQRSession = null;
+  loadWAStatus();
+}
+
+// Batal scan QR — stop session di backend (dipanggil sebelum connected, tombol "Batal")
 function cancelQR() {
   if (waPollInterval) { clearInterval(waPollInterval); waPollInterval = null; }
-  // Stop session di backend biar ga nunggu scan terus
   if (activeQRSession) {
     baileysFetch(`/session/stop`, {
       method: 'POST',
