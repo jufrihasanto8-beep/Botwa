@@ -598,7 +598,7 @@ function render() {
   filtered.forEach(o => {
     const m = (o.metode||'').toLowerCase();
     if (m === 'cod') cod++; else tf++;
-    totalNilai += (o.total||0);
+    totalNilai += (o.harga||0);
     totalQty += (o.qty||0);
   });
   document.getElementById('sum-total').textContent = filtered.length;
