@@ -1775,6 +1775,28 @@ async function searchOngkir() {
     const prodNama = prods[0]?.nama || 'Produk';
     _ongkirData = { ...data, prodNama };
 
+    // Save ongkir base data ke conversation state — biar worker bisa pakai saat bikin order
+    // Simpan semua qty rates + kurir, nanti process-markers tinggal pick sesuai qty confirmed
+    if (activeConvId) {
+      const baseRate = data.results[0]; // qty=1 sebagai base
+      const ongkirState = {
+        ekspedisi: data.kurir,
+        ongkirAsli: baseRate.ongkirAsli,
+        ongkirPromo: baseRate.ongkirPromo,
+        feeCOD: baseRate.feeCOD,
+        harga: baseRate.harga,
+        _ongkirQty: baseRate.qty,
+        _allQtyRates: data.results, // semua qty buat recalc
+      };
+      const freshState = activeConv?.state || {};
+      sbPatch('conversations', `?id=eq.${activeConvId}`, {
+        state: { ...freshState, ongkir: ongkirState }
+      }).then(() => {
+        console.log('[cek-ongkir] Saved ongkir to conv state:', data.kurir);
+        if (activeConv) activeConv.state = { ...freshState, ongkir: ongkirState };
+      }).catch(e => console.error('[cek-ongkir] Gagal save state:', e));
+    }
+
     const fmt = n => 'Rp ' + (n||0).toLocaleString('id-ID');
 
     let html = `<div style="margin-bottom:8px;font-size:11px;color:#94a3b8">
@@ -1828,6 +1850,22 @@ function selectOngkirRow(idx) {
   document.getElementById('msg-input').value = teks;
   document.getElementById('msg-input').style.height = 'auto';
   document.getElementById('msg-input').style.height = document.getElementById('msg-input').scrollHeight + 'px';
+
+  // Update state.ongkir dengan qty yang dipilih CS
+  if (activeConvId && activeConv?.state?.ongkir) {
+    const ongkirUpdate = {
+      ...activeConv.state.ongkir,
+      ongkirAsli: r.ongkirAsli,
+      ongkirPromo: r.ongkirPromo,
+      feeCOD: r.feeCOD,
+      harga: r.harga,
+      _ongkirQty: r.qty,
+    };
+    activeConv.state.ongkir = ongkirUpdate;
+    sbPatch('conversations', `?id=eq.${activeConvId}`, {
+      state: { ...activeConv.state, ongkir: ongkirUpdate }
+    }).catch(e => console.error('[selectOngkir] Gagal update state:', e));
+  }
 
   // Highlight row yang dipilih
   document.querySelectorAll('.ongkir-row.selectable').forEach(el => el.classList.remove('selected'));
