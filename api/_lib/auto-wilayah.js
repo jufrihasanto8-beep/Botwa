@@ -69,11 +69,14 @@ async function resolveWilayahPreClaude({
               await sbPatch('customers', `?id=eq.${customer.id}`, { alamat: alamatArea }).catch(() => {});
               customer.alamat = alamatArea;
             }
-            await updateConvState(conversation.id, { wilayah: wilayahStr, wilayah_data: wd, pending_kecamatan: null, proposed_wilayah: null, waiting_for_location: false });
+            await updateConvState(conversation.id, { wilayah: wilayahStr, wilayah_data: wd, pending_kecamatan: null, proposed_wilayah: null, waiting_for_location: false, wilayah_missing: null, wilayah_candidates: null, wilayah_data_partial: null });
             convState.wilayah = wilayahStr;
             convState.wilayah_data = wd;
             convState.pending_kecamatan = null;
             convState.waiting_for_location = false;
+            convState.wilayah_missing = null;
+            convState.wilayah_candidates = null;
+            convState.wilayah_data_partial = null;
 
             const ho = await hitungOngkir(wd, product, defaultQty, userMngAreaId).catch(() => null);
             if (ho) {
@@ -197,9 +200,12 @@ async function resolveWilayahPreClaude({
             customer.alamat = alamatArea;
           }
 
-          await updateConvState(conversation.id, { wilayah: wilayahKonfirm, pending_kecamatan: null, proposed_wilayah: null });
+          await updateConvState(conversation.id, { wilayah: wilayahKonfirm, pending_kecamatan: null, proposed_wilayah: null, wilayah_missing: null, wilayah_candidates: null, wilayah_data_partial: null });
           convState.wilayah = wilayahKonfirm;
           convState.pending_kecamatan = null;
+          convState.wilayah_missing = null;
+          convState.wilayah_candidates = null;
+          convState.wilayah_data_partial = null;
 
           const hasilOngkir = await hitungOngkir(wilayahKonfirm, product, defaultQty, userMngAreaId).catch(() => null);
           if (hasilOngkir) {
@@ -240,9 +246,12 @@ async function resolveWilayahPreClaude({
               await sbPatch('customers',`?id=eq.${customer.id}`,{alamat:alamatArea}).catch(()=>{});
               customer.alamat = alamatArea;
             }
-            await updateConvState(conversation.id, { wilayah: wKonfirm, pending_kecamatan: null, proposed_wilayah: null });
+            await updateConvState(conversation.id, { wilayah: wKonfirm, pending_kecamatan: null, proposed_wilayah: null, wilayah_missing: null, wilayah_candidates: null, wilayah_data_partial: null });
             convState.wilayah = wKonfirm;
             convState.pending_kecamatan = null;
+            convState.wilayah_missing = null;
+            convState.wilayah_candidates = null;
+            convState.wilayah_data_partial = null;
             const ho = await hitungOngkir(wKonfirm, product, defaultQty, userMngAreaId).catch(()=>null);
             if (ho) {
               await updateConvState(conversation.id, { ongkir: ho });
@@ -275,9 +284,12 @@ async function resolveWilayahPreClaude({
                 await sbPatch('customers',`?id=eq.${customer.id}`,{alamat:alamatArea}).catch(()=>{});
                 customer.alamat = alamatArea;
               }
-              await updateConvState(conversation.id, { wilayah: wKonfirm, pending_kecamatan: null, proposed_wilayah: null });
+              await updateConvState(conversation.id, { wilayah: wKonfirm, pending_kecamatan: null, proposed_wilayah: null, wilayah_missing: null, wilayah_candidates: null, wilayah_data_partial: null });
               convState.wilayah = wKonfirm;
               convState.pending_kecamatan = null;
+              convState.wilayah_missing = null;
+              convState.wilayah_candidates = null;
+              convState.wilayah_data_partial = null;
               history.push({ role: 'user', content:
                 `[SISTEM] Sistem mendeteksi otomatis: Kelurahan ${autoMatchKel}, Kec. ${first.kecamatan}, ${first.kabupaten}, ${first.provinsi}. Konfirmasi ke customer dengan natural dan tulis [WILAYAH_OK:${wKonfirm}] di akhir pesan. Jangan tanya kelurahan lagi.`
               });
