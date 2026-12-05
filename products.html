@@ -267,29 +267,37 @@ body.light .spin-example div{color:#64748b!important}
 .spin-summary-card .lbl{font-size:10px;color:#64748b;margin-top:2px;text-transform:uppercase;letter-spacing:.3px}
 .spin-tbl{width:100%;border-collapse:collapse;font-size:12px}
 .spin-tbl th{text-align:left;font-size:10px;font-weight:600;color:#64748b;text-transform:uppercase;letter-spacing:.3px;padding:6px 8px;border-bottom:1px solid rgba(255,255,255,.06)}
-.spin-tbl td{padding:8px;border-bottom:1px solid rgba(255,255,255,.04);vertical-align:middle}
+.spin-tbl td{padding:8px;border-bottom:1px solid rgba(255,255,255,.04);vertical-align:middle;color:#e2e8f0}
 .spin-tbl tr:hover td{background:rgba(255,255,255,.02)}
 .spin-tbl .emoji-col{width:36px;text-align:center;font-size:16px}
 .spin-tbl select,.spin-tbl input[type="number"],.spin-tbl input[type="text"]{font-size:12px;padding:4px 8px;background:#0d1117;border:1px solid rgba(255,255,255,.1);border-radius:6px;color:#e2e8f0;width:100%}
 .spin-tbl input[type="color"]{width:30px;height:26px;padding:1px;cursor:pointer;border:1px solid rgba(255,255,255,.1);border-radius:4px;background:transparent}
-.spin-tbl .tipe-badge{font-size:10px;padding:2px 8px;border-radius:4px;font-weight:600;cursor:pointer;border:none}
-.tipe-biasa{background:rgba(148,163,184,.1);color:#94a3b8}
-.tipe-utama{background:rgba(250,204,21,.15);color:#facc15}
 .spin-tbl .btn-hapus{padding:3px 8px;border:1px solid rgba(248,113,113,.2);background:none;color:#f87171;border-radius:4px;font-size:11px;cursor:pointer}
 .spin-tbl .btn-hapus:hover{background:rgba(248,113,113,.1)}
-body.light .spin-modal-box{background:#fff;border-color:#e2e8f0}
-body.light .spin-modal-head{border-bottom-color:#f1f5f9}
+/* Light theme — spin modal */
+body.light .spin-modal-box{background:#fff;border-color:#e2e8f0;box-shadow:0 20px 60px rgba(0,0,0,.15)}
+body.light .spin-modal-head{border-bottom-color:#e2e8f0}
 body.light .spin-modal-head h3{color:#0f172a}
-body.light .spin-modal-foot{border-top-color:#f1f5f9}
+body.light .spin-modal-foot{border-top-color:#e2e8f0}
+body.light .spin-modal-foot div{color:#64748b}
 body.light .spin-summary-card{background:#f8fafc;border-color:#e2e8f0}
 body.light .spin-summary-card .num{color:#0f172a}
-body.light .spin-tbl th{color:#94a3b8;border-bottom-color:#f1f5f9}
-body.light .spin-tbl td{border-bottom-color:#f8fafc}
+body.light .spin-summary-card .lbl{color:#64748b}
+body.light .spin-tbl th{color:#94a3b8;border-bottom-color:#e2e8f0}
+body.light .spin-tbl td{border-bottom-color:#f1f5f9;color:#0f172a}
 body.light .spin-tbl tr:hover td{background:rgba(0,0,0,.02)}
-body.light .spin-tbl select,body.light .spin-tbl input[type="number"],body.light .spin-tbl input[type="text"]{background:#f8fafc;border-color:#e2e8f0;color:#0f172a}
-body.light .spin-tbl input[type="color"]{border-color:#e2e8f0}
+body.light .spin-tbl select,body.light .spin-tbl input[type="number"],body.light .spin-tbl input[type="text"]{background:#fff;border-color:#d1d5db;color:#0f172a}
+body.light .spin-tbl input[type="color"]{border-color:#d1d5db}
+body.light .spin-tbl .btn-hapus{border-color:rgba(239,68,68,.3);color:#ef4444}
+body.light .spin-tbl .btn-hapus:hover{background:rgba(239,68,68,.06)}
 body.light .spin-modal-overlay{background:rgba(0,0,0,.4)}
+body.light .spin-modal-body .spin-desc{color:#64748b}
+body.light .spin-modal-body .spin-desc b{color:#334155}
 body.light #spin-preview-chips span{color:#0f172a!important}
+body.light #spin-config-area .spin-label{color:#334155!important}
+body.light #f-spin-cycle{background:#fff!important;border-color:#d1d5db!important;color:#0f172a!important}
+body.light .spin-modal-head button{color:#64748b!important}
+body.light .spin-tbl .tipe-select{background:#f8fafc!important;border-color:#d1d5db!important;color:#334155!important}
 </style>
 </head>
 <body>
@@ -1662,7 +1670,10 @@ function renderSpinPrizes() {
       <td><select onchange="spinPrizes[${i}].jenis_id=this.value;updateSpinName(${i})">${jenisOpts}</select></td>
       <td>${nilaiHtml}</td>
       <td><input type="color" value="${p.color}" onchange="spinPrizes[${i}].color=this.value"></td>
-      <td><button type="button" class="tipe-badge ${isUtama ? 'tipe-utama' : 'tipe-biasa'}" onclick="spinPrizes[${i}].tipe=spinPrizes[${i}].tipe==='utama'?'biasa':'utama';if(spinPrizes[${i}].tipe==='utama'&&!spinPrizes[${i}].max_per_cycle)spinPrizes[${i}].max_per_cycle=1;renderSpinPrizes()">${isUtama ? '★ Utama' : 'Biasa'}</button></td>
+      <td><select class="tipe-select" onchange="spinPrizes[${i}].tipe=this.value;if(this.value==='utama'&&!spinPrizes[${i}].max_per_cycle)spinPrizes[${i}].max_per_cycle=1;renderSpinPrizes()" style="font-size:11px;padding:3px 6px;border-radius:4px;border:1px solid ${isUtama ? 'rgba(250,204,21,.3)' : 'rgba(148,163,184,.2)'};background:${isUtama ? 'rgba(250,204,21,.1)' : 'rgba(148,163,184,.06)'};color:${isUtama ? '#facc15' : '#94a3b8'};font-weight:600;cursor:pointer">
+        <option value="biasa" ${!isUtama ? 'selected' : ''}>Biasa</option>
+        <option value="utama" ${isUtama ? 'selected' : ''}>★ Utama</option>
+      </select></td>
       <td style="text-align:center">${maxHtml}</td>
       <td><button type="button" class="btn-hapus" onclick="hapusSpinPrize(${i})">✕</button></td>
     </tr>`;
