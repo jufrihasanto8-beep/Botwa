@@ -831,7 +831,7 @@ function renderTable(rows) {
         </div>`
         : '';
     return `<tr style="${r.sudahDikirim ? 'opacity:.65' : ''}">
-    <td class="td-cb"><input type="checkbox" class="row-cb" value="${escH(r.id)}" onchange="updateSelectAll()"></td>
+    <td class="td-cb"><input type="checkbox" class="row-cb" value="${escH(r.id)}" ${r.sudahDikirim ? 'disabled' : ''} onchange="updateSelectAll()"></td>
     <td style="text-align:center"><button onclick="openEdit('${escH(r.id)}')" style="background:none;border:none;cursor:pointer;padding:4px 6px;border-radius:6px;color:#64748b;font-size:14px" title="Edit order">✏️</button></td>
     <td class="td-no">${fmtDt(r.tanggal)}</td>
     <td><div class="td-wrap-sm td-bold" title="${escH(r.produkNama)}">${escH(r.produkNama)||'—'}</div></td>
@@ -863,12 +863,12 @@ function renderTable(rows) {
 }
 
 function toggleAll(cb) {
-  document.querySelectorAll('.row-cb').forEach(el => el.checked = cb.checked);
+  document.querySelectorAll('.row-cb:not(:disabled)').forEach(el => el.checked = cb.checked);
   updateSelectAll();
 }
 function updateSelectAll() {
-  const all   = document.querySelectorAll('.row-cb');
-  const chk   = document.querySelectorAll('.row-cb:checked');
+  const all   = document.querySelectorAll('.row-cb:not(:disabled)');
+  const chk   = document.querySelectorAll('.row-cb:not(:disabled):checked');
   const cbAll = document.getElementById('cb-all');
   cbAll.checked       = chk.length === all.length && all.length > 0;
   cbAll.indeterminate = chk.length > 0 && chk.length < all.length;
@@ -1580,7 +1580,7 @@ async function saveEdit() {
     // Update local data
     const orderIdx = allOrders.findIndex(o => o.id === editRowId);
     if (orderIdx !== -1) {
-      allOrders[orderIdx] = { ...allOrders[orderIdx], qty, metode, ekspedisi, total, alamat: alamatBaru, keluhan };
+      allOrders[orderIdx] = { ...allOrders[orderIdx], qty, metode, ekspedisi, harga, ongkir_after_promo: ongkir, fee_cod, total, alamat: alamatBaru, keluhan };
     }
     const custIdx = Object.values(custMap).findIndex(c => c.id === rawOrder.customer_id);
     if (rawOrder.customer_id && custMap[rawOrder.customer_id]) {
