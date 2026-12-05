@@ -480,6 +480,41 @@ Isi field yang berubah saja, sisanya null.` }],
             if (koreksi.kodePos)   area.kodePos         = koreksi.kodePos;
             if (koreksi.nama)      customer.nama        = koreksi.nama;
             snap.area = area;
+
+            // ── Re-calculate ongkir kalau wilayah berubah ──
+            const wilayahChanged = koreksi.kelurahan || koreksi.kecamatan || koreksi.kota || koreksi.provinsi;
+            if (wilayahChanged && product) {
+              try {
+                const wilayahBaru = area; // sudah di-update di atas
+                const qtyKoreksi = parseInt(snap.qty || convState.qty) || 1;
+                const ongkirBaru = await hitungOngkir(wilayahBaru, product, qtyKoreksi, userMngAreaId);
+                if (ongkirBaru) {
+                  // Update snapshot ongkir
+                  snap.ongkirAsli  = ongkirBaru.ongkirAsli;
+                  snap.ongkirPromo = ongkirBaru.ongkirPromo;
+                  snap.feeCOD      = ongkirBaru.feeCOD || 0;
+                  snap.ekspedisi   = ongkirBaru.ekspedisi;
+                  snap.harga       = ongkirBaru.harga || snap.harga || product?.harga || 0;
+                  // Update convState ongkir + wilayah
+                  const wilayahStr = [area.kelurahan, area.kecamatan, area.kota, area.provinsi].filter(Boolean).join(', ');
+                  await updateConvState(conversation.id, {
+                    ongkir: ongkirBaru,
+                    wilayah: wilayahStr,
+                    wilayah_data: { kelurahan: area.kelurahan, kecamatan: area.kecamatan, kabupaten: area.kota, provinsi: area.provinsi },
+                  });
+                  convState.ongkir = ongkirBaru;
+                  convState.wilayah = wilayahStr;
+                  console.log(`[koreksi] Ongkir re-calculated: ${wilayahStr} → asli ${ongkirBaru.ongkirAsli} promo ${ongkirBaru.ongkirPromo}`);
+                }
+              } catch(ongkirErr) {
+                console.error('[koreksi] Re-calculate ongkir gagal:', ongkirErr.message);
+              }
+            }
+
+            // Re-calculate qty jika berubah (harga bundling bisa beda)
+            if (koreksi.qty && product) {
+              snap.harga = resolveHargaBundling(product, parseInt(koreksi.qty)) || product?.harga || 0;
+            }
           }
         } catch(e) {
           console.error('Koreksi extract error:', e.message);
@@ -563,7 +598,7 @@ Isi field yang berubah saja, sisanya null.` }],
           // ✅ COD → langsung Closing!
           const closingResult = await handleCODClosing({ conversation, convState, customer, product, userId, waSession, reply_jid, wa_number, userGroupJid, aiKey, aiBase, aiFallback, req, res });
           console.log(`[isConfirm] COD closing: ${closingResult.action}`);
-          return res.status(200).json({ ok: true, action: closingResult.action });
+          return res.status(200).json({ ok: true, action: closingResult.action, orderId: closingResult.orderId });
 
         } else if (isDeny) {
           // Bedakan cancel (tidak jadi, batal) vs koreksi (salah, ganti, ubah)
@@ -637,7 +672,7 @@ Jawab SATU KATA saja.` }],
               // COD → langsung closing via helper
               const closingResult = await handleCODClosing({ conversation, convState, customer, product, userId, waSession, reply_jid, wa_number, userGroupJid, aiKey, aiBase, aiFallback, req, res });
               console.log(`[confirm-classify] Sonnet KONFIRMASI COD closing: ${closingResult.action}`);
-              return res.status(200).json({ ok: true, action: `sonnet_${closingResult.action}` });
+              return res.status(200).json({ ok: true, action: `sonnet_${closingResult.action}`, orderId: closingResult.orderId });
             } else if (cls.includes('KOREKSI')) {
               await updateConvState(conversation.id, {
                 awaiting_order_confirm: false,
@@ -1099,18 +1134,29 @@ Data sudah tersimpan. Konfirmasi ke customer bahwa data sudah tercatat, lanjutka
 
       } else if (!imageAnalysis.is_bukti_tf) {
         notif = `[SISTEM] Customer kirim gambar tapi BUKAN bukti transfer. Keterangan: ${imageAnalysis.keterangan}. Minta dengan sopan kirim bukti transfer yang benar.`;
-      } else if (imageAnalysis.rekening_cocok === false) {
-        notif = `[SISTEM] Customer kirim bukti transfer TAPI nomor rekening tujuan TIDAK COCOK dengan rekening toko.
+      } else {
+        // Semua bukti TF (rekening cocok, tidak cocok, atau tidak terbaca) → masuk QC
+        const rekStatus = imageAnalysis.rekening_cocok === true ? 'COCOK ✅'
+          : imageAnalysis.rekening_cocok === false ? 'TIDAK COCOK ⚠️'
+          : 'tidak terbaca ❓';
+
+        if (imageAnalysis.rekening_cocok === false) {
+          notif = `[SISTEM] Customer kirim bukti transfer — rekening tujuan ${rekStatus}.
 Rekening di struk: ${imageAnalysis.no_rekening_tujuan || '?'}
 Rekening toko: ${userRekening || '?'}
 Nominal: ${imageAnalysis.nominal || '?'} | Bank: ${imageAnalysis.bank || '?'}
-Beritahu customer dengan sopan bahwa transfer sepertinya salah rekening, minta konfirmasi ulang atau kirim ulang ke rekening yang benar.`;
-      } else if (imageAnalysis.rekening_cocok === true) {
-        notif = `[SISTEM] Bukti transfer VALID dan rekening COCOK ✅
+Bukti sudah masuk antrian QC. Beritahu customer bahwa bukti TF sudah diterima dan sedang dicek oleh tim finance.`;
+        } else if (imageAnalysis.rekening_cocok === true) {
+          notif = `[SISTEM] Bukti transfer VALID dan rekening ${rekStatus}
 Bank: ${imageAnalysis.bank || '?'} | Nominal: ${imageAnalysis.nominal || '?'} | Tanggal: ${imageAnalysis.tanggal || '?'}
 Konfirmasi ke customer bahwa bukti TF sudah diterima dan sedang dicek oleh tim finance. Pesanan akan segera diproses setelah transfer dikonfirmasi.`;
+        } else {
+          notif = `[SISTEM] Customer kirim bukti transfer — rekening tujuan ${rekStatus}.
+Bank: ${imageAnalysis.bank || '?'} | Nominal: ${imageAnalysis.nominal || '?'}
+Bukti sudah masuk antrian QC. Beritahu customer bahwa bukti TF sudah diterima dan sedang dicek oleh tim finance.`;
+        }
 
-        // ── QC Transfer: bukti TF valid → masuk antrian QC, JANGAN langsung closing ──
+        // ── QC Transfer: SEMUA bukti TF masuk antrian QC ──
         if (convState.awaiting_bukti_tf || convState.order_snapshot) {
           try {
             // Upload bukti TF ke Supabase Storage
@@ -1157,6 +1203,7 @@ Konfirmasi ke customer bahwa bukti TF sudah diterima dan sedang dicek oleh tim f
               bank:             imageAnalysis.bank || null,
               tanggal_tf:       imageAnalysis.tanggal || null,
               rekening_tujuan:  imageAnalysis.no_rekening_tujuan || null,
+              rekening_cocok:   imageAnalysis.rekening_cocok,
               order_snapshot: {
                 ...snap,
                 ongkir:    ongkirSnap,
@@ -1196,7 +1243,7 @@ Konfirmasi ke customer bahwa bukti TF sudah diterima dan sedang dicek oleh tim f
 
             // Kirim notif ke grup WA QC — HANYA kalau QC baru (bukan update ulang)
             if (QC_GROUP_JID && isNewQC) {
-              const qcNotif = `📋 *Bukti TF Baru*\nNama: ${customer?.nama || '-'}\nProduk: ${product?.nama || '-'} x${qtySnap}\nNominal: ${imageAnalysis.nominal || '?'}\nBank: ${imageAnalysis.bank || '?'}\n\nCek & ACC di:\nhttps://csadsy.vercel.app/qc-transfer`;
+              const qcNotif = `📋 *Bukti TF Baru*${rekStatus !== 'COCOK ✅' ? ` (rek ${rekStatus})` : ''}\nNama: ${customer?.nama || '-'}\nProduk: ${product?.nama || '-'} x${qtySnap}\nNominal: ${imageAnalysis.nominal || '?'}\nBank: ${imageAnalysis.bank || '?'}\n\nCek & ACC di:\nhttps://csadsy.vercel.app/qc-transfer`;
               await sendWA(waSession, QC_GROUP_JID, qcNotif, true).catch(() => {});
               console.log(`[qc-tf] Notif QC terkirim ke grup QC`);
             } else if (existingQC.length) {
@@ -1206,11 +1253,6 @@ Konfirmasi ke customer bahwa bukti TF sudah diterima dan sedang dicek oleh tim f
             console.error('[qc-tf] Error:', e.message);
           }
         }
-      } else {
-        // rekening_cocok === null artinya tidak bisa dibaca — jangan anggap valid
-        notif = `[SISTEM] Customer kirim gambar yang terlihat seperti bukti transfer tapi rekening tujuan tidak bisa terbaca dengan jelas.
-Bank: ${imageAnalysis.bank || '?'} | Nominal: ${imageAnalysis.nominal || '?'}
-Minta customer konfirmasi apakah sudah transfer ke rekening yang benar: ${userRekening || '(belum diisi)'}.`;
       }
       history.push({ role: 'user', content: notif });
     }
