@@ -1532,7 +1532,7 @@ function appendBubble(type, text, scroll=true, ts=null, role=null, msgId=null, w
   const t    = ts ? new Date(ts).toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Jakarta'}) : '';
   const nama = document.getElementById('ch-name').textContent;
   const label = role === 'cs' ? '👤 CS' : '🤖 AI Agent';
-  const imgHtml = media ? `<img src="${media}" style="max-width:240px;max-height:300px;border-radius:8px;cursor:pointer;display:block" onclick="window.open(this.src,'_blank')" onerror="this.style.display='none';this.nextElementSibling.style.display='none'"><a href="${media}" download style="display:inline-block;margin:4px 0 ${text && !text.startsWith('[') ? '6px' : '0'};font-size:11px;color:var(--accent);text-decoration:none" title="Download gambar">⬇ Download</a>` : '';
+  const imgHtml = media ? `<img src="${media}" style="max-width:240px;max-height:300px;border-radius:8px;cursor:pointer;display:block;margin-bottom:${text && !text.startsWith('[') ? '6px' : '0'}" onclick="openImageModal(this.src)" onerror="this.style.display='none'">` : '';
   // Sembunyikan teks deskripsi gambar kalau ada image asli
   const showText = media && /^\[(Gambar|KTP|Foto|image)/.test(text||'') ? '' : safe;
   if (type === 'customer') {
@@ -2795,5 +2795,23 @@ async function submitBuktiTF() {
   </div>
 </div>
 
+<!-- Image Preview Modal -->
+<div id="img-modal" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.85);align-items:center;justify-content:center;flex-direction:column;gap:12px" onclick="if(event.target===this)closeImageModal()">
+  <img id="img-modal-img" style="max-width:90vw;max-height:80vh;border-radius:10px;object-fit:contain;box-shadow:0 8px 40px rgba(0,0,0,.6)">
+  <div style="display:flex;gap:10px">
+    <a id="img-modal-dl" download style="padding:8px 20px;background:var(--accent,#5b6eea);color:#fff;border-radius:8px;text-decoration:none;font-size:13px;font-weight:600;cursor:pointer">⬇ Download</a>
+    <button onclick="closeImageModal()" style="padding:8px 20px;background:rgba(255,255,255,.15);color:#fff;border:none;border-radius:8px;font-size:13px;cursor:pointer">✕ Tutup</button>
+  </div>
+</div>
+<script>
+function openImageModal(src){
+  const m=document.getElementById('img-modal');
+  document.getElementById('img-modal-img').src=src;
+  document.getElementById('img-modal-dl').href=src;
+  m.style.display='flex';
+}
+function closeImageModal(){document.getElementById('img-modal').style.display='none'}
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeImageModal()});
+</script>
 </body>
 </html>
