@@ -530,7 +530,7 @@ async function handleCreateMengantar(req, res) {
 
     const [customers, products, userRows] = await Promise.all([
       sbGet('customers', `?id=in.(${custIds.join(',')})&select=id,nama,wa_number,reply_jid`),
-      prodIds.length ? sbGet('products', `?id=in.(${prodIds.join(',')})&select=id,nama,sku,harga,berat_gram,wa_session_id,harga_bundling,persona_cs_nama,advertiser,admin_nama`) : Promise.resolve([]),
+      prodIds.length ? sbGet('products', `?id=in.(${prodIds.join(',')})&select=id,nama,sku,harga,berat_gram,wa_session_id,harga_bundling,persona_cs_nama,advertiser,admin_nama,spin_aktif,spin_prizes`) : Promise.resolve([]),
       sbGet('users', `?id=eq.${user_id}&select=id,mengantar_key,mengantar_origin_id,template_resi_dikirim&limit=1`),
     ]);
 
@@ -746,6 +746,13 @@ async function handleCreateMengantar(req, res) {
         }
       } else {
         pesan = `Halo Kak ${namaKak} 👋\n\nPesanan *${prodNama}* kakak sudah kami proses dan dikirim ya kak!\n\n🚚 Ekspedisi: *${r.kurir || '-'}*\n📦 No. Resi: *${r.cnote_no}*\n\nKakak bisa lacak pengiriman di sini:\n${linkLacak}\n\nTerima kasih sudah order, semoga paketnya cepat sampai 🙏`;
+      }
+
+      // Tambahin info spin wheel kalau produk punya spin aktif
+      if (prod?.spin_aktif) {
+        const prizes = (prod.spin_prizes || []).map(p => p.name || p.label).filter(Boolean);
+        const hadiahList = prizes.length ? prizes.join(', ') : 'hadiah menarik';
+        pesan += `\n\n🎁 *GRATIS HADIAH SPESIAL!*\nKakak dapat hadiah GRATIS tanpa diundi seperti *${hadiahList}*!\n\nCaranya gampang, buka link lacak di atas setelah paket diterima ya kak 😊`;
       }
 
       try {
