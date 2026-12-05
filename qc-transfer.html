@@ -12,7 +12,7 @@
 body{font-family:-apple-system,BlinkMacSystemFont,'Inter','Segoe UI',sans-serif;background:var(--bg);color:var(--text);font-size:13px}
 body.light{--bg:#f1f5f9;--white:#ffffff;--border:rgba(0,0,0,.07);--text:#0f172a;--text-2:#475569;--text-3:#94a3b8}
 
-.page-wrap{display:flex;flex-direction:column;height:100vh;overflow:hidden;background:var(--bg)}
+.page-wrap{display:flex;flex-direction:column;min-height:100vh;overflow:auto;background:var(--bg)}
 
 /* Top bar */
 .top-bar{background:var(--white);border-bottom:1px solid var(--border);padding:12px 24px;display:flex;align-items:center;gap:10px;flex-shrink:0;flex-wrap:wrap}
@@ -75,10 +75,11 @@ body.light .qc-badge-rejected{color:#dc2626;border-color:rgba(220,38,38,.3);back
 
 /* Card actions */
 .qc-actions{padding:12px 16px;border-top:1px solid var(--border);display:flex;gap:8px;flex-shrink:0}
-.btn-acc,.btn-rej{flex:1;padding:9px 0;border-radius:8px;border:none;font-size:12px;font-weight:700;cursor:pointer;transition:all .12s;letter-spacing:.3px}
+.btn-acc,.btn-rej,.btn-del{flex:1;padding:9px 0;border-radius:8px;border:none;font-size:12px;font-weight:700;cursor:pointer;transition:all .12s;letter-spacing:.3px}
 .btn-acc{background:#22c55e;color:#fff}.btn-acc:hover{background:#16a34a}
 .btn-rej{background:rgba(239,68,68,.12);color:#ef4444;border:1px solid rgba(239,68,68,.2)}.btn-rej:hover{background:rgba(239,68,68,.2)}
-.btn-acc:disabled,.btn-rej:disabled{opacity:.4;cursor:not-allowed}
+.btn-del{background:rgba(120,120,120,.12);color:#999;border:1px solid rgba(120,120,120,.2);flex:0 0 auto;padding:9px 14px}.btn-del:hover{background:rgba(120,120,120,.25);color:#ef4444}
+.btn-acc:disabled,.btn-rej:disabled,.btn-del:disabled{opacity:.4;cursor:not-allowed}
 
 /* Done stamp */
 .qc-done{padding:12px 16px;border-top:1px solid var(--border);font-size:12px;color:var(--text-2)}
@@ -474,6 +475,7 @@ function renderCards() {
       <div class="qc-actions">
         <button class="btn-acc" onclick="doApprove('${d.id}',this)">ACC</button>
         <button class="btn-rej" onclick="openRejectModal('${d.id}')">Tolak</button>
+        <button class="btn-del" onclick="doDelete('${d.id}',this)" title="Hapus entry QC">🗑</button>
       </div>` : `
       <div class="qc-done" style="display:flex;align-items:center;justify-content:space-between">
         <div><b>${isApproved ? 'Di-ACC' : 'Ditolak'}</b> ${qcTime}${d.qc_note ? ` — ${esc(d.qc_note)}` : ''}</div>
@@ -545,6 +547,35 @@ async function confirmReject() {
   }
   btn.disabled = false;
   btn.textContent = 'Tolak';
+}
+
+// ── Delete ──
+async function doDelete(qcId, btn) {
+  if (!confirm('Hapus entry QC ini? Data akan dihapus permanen.')) return;
+  btn.disabled = true;
+  btn.textContent = '...';
+  try {
+    const qcItem = allData.find(d => d.id === qcId);
+    const r = await fetch(`${SB_URL}/rest/v1/transfer_qc?id=eq.${qcId}`, { method: 'DELETE', headers: sbH });
+    if (r.ok) {
+      // Reset awaiting_qc_tf di conversation supaya bisa terima bukti TF baru
+      if (qcItem?.conversation_id) {
+        await fetch(`${SB_URL}/rest/v1/rpc/merge_conv_state`, {
+          method: 'POST', headers: sbH,
+          body: JSON.stringify({ p_conv_id: qcItem.conversation_id, p_state: { awaiting_qc_tf: null, awaiting_bukti_tf: true } }),
+        }).catch(() => {});
+      }
+      loadData();
+    } else {
+      alert('Gagal hapus');
+      btn.disabled = false;
+      btn.textContent = '🗑';
+    }
+  } catch(e) {
+    alert('Error: ' + e.message);
+    btn.disabled = false;
+    btn.textContent = '🗑';
+  }
 }
 
 // ── Lightbox ──
