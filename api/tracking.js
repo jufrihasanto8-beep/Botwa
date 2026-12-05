@@ -856,7 +856,7 @@ module.exports = async function handler(req, res) {
       if (!rows.length || !rows[0].spin_aktif) return res.json({ ok: true, aktif: false, prizes: [] });
       const prizes = rows[0].spin_prizes || [];
       // Strip min_spins from client response (server decides eligibility)
-      return res.json({ ok: true, aktif: true, prizes: prizes.map(p => ({ label: p.label || p.name, emoji: p.emoji, color: p.color, name: p.name })) });
+      return res.json({ ok: true, aktif: true, prizes: prizes.map(p => ({ label: p.label || p.name, emoji: p.emoji, color: p.color, name: p.name, tipe: p.tipe || 'biasa' })) });
     } catch (e) {
       console.error('[spin-config] Error:', e.message);
       return res.status(500).json({ ok: false, error: 'Server error' });
@@ -882,26 +882,49 @@ module.exports = async function handler(req, res) {
       if (!o.sampai && !events.delivered) return res.status(400).json({ ok: false, error: 'Paket belum sampai' });
 
       // Load product spin config
-      const prods = await sbGet('products', `?id=eq.${productId}&select=spin_aktif,spin_prizes&limit=1`);
+      const prods = await sbGet('products', `?id=eq.${productId}&select=spin_aktif,spin_prizes,spin_cycle&limit=1`);
       if (!prods.length || !prods[0].spin_aktif) return res.json({ ok: false, error: 'Spin tidak aktif' });
       const allPrizes = prods[0].spin_prizes || [];
       if (!allPrizes.length) return res.json({ ok: false, error: 'Belum ada hadiah' });
 
-      // Hitung total spin untuk produk ini
-      const countRes = await sbGet('spin_results', `?product_id=eq.${productId}&select=id&limit=10000`);
-      const totalSpins = countRes.length;
+      const CYCLE = prods[0].spin_cycle || 2000;
+      const biasa = allPrizes.filter(p => p.tipe !== 'utama');
+      const utama = allPrizes.filter(p => p.tipe === 'utama');
 
-      // Filter prizes yang eligible (total spins >= min_spins)
-      const eligible = allPrizes.filter(p => totalSpins >= (p.min_spins || 0));
-      if (!eligible.length) return res.json({ ok: false, error: 'Belum ada hadiah yang tersedia' });
+      // Ambil semua spin results untuk produk ini (urut created_at)
+      const allResults = await sbGet('spin_results', `?product_id=eq.${productId}&select=prize_name,prize_tipe&order=created_at.asc&limit=100000`);
+      const totalSpins = allResults.length;
 
-      // Weighted random pick
-      const totalWeight = eligible.reduce((s, p) => s + (p.probability || 1), 0);
-      let rand = Math.random() * totalWeight;
-      let winner = eligible[0];
-      for (const p of eligible) {
-        rand -= (p.probability || 1);
-        if (rand <= 0) { winner = p; break; }
+      // Posisi dalam siklus saat ini
+      const cycleStart = Math.floor(totalSpins / CYCLE) * CYCLE;
+      const cycleResults = allResults.slice(cycleStart);
+      const cycleIndex = cycleResults.length; // sudah berapa spin di siklus ini
+      const sisaSpin = CYCLE - cycleIndex;     // sisa spin di siklus ini
+
+      // Hitung hadiah utama yang sudah keluar di siklus ini (per nama)
+      const utamaCountMap = {};
+      for (const r of cycleResults) {
+        if (r.prize_tipe === 'utama') utamaCountMap[r.prize_name] = (utamaCountMap[r.prize_name] || 0) + 1;
+      }
+
+      // Hadiah utama yang masih ada kuota
+      const utamaAvail = utama.filter(p => (utamaCountMap[p.name] || 0) < (p.max_per_cycle || 1));
+      const utamaSisa = utamaAvail.reduce((s, p) => s + ((p.max_per_cycle || 1) - (utamaCountMap[p.name] || 0)), 0);
+
+      let winner;
+      if (utamaAvail.length && utamaSisa > 0 && sisaSpin > 0) {
+        // Peluang hadiah utama = sisa kuota utama / sisa spin dalam siklus
+        // Ini menjamin hadiah utama tersebar merata & habis tepat di akhir siklus
+        const chanceUtama = utamaSisa / sisaSpin;
+        if (Math.random() < chanceUtama) {
+          winner = utamaAvail[Math.floor(Math.random() * utamaAvail.length)];
+        }
+      }
+
+      // Kalau bukan hadiah utama, pilih random dari hadiah biasa
+      if (!winner) {
+        if (!biasa.length) return res.json({ ok: false, error: 'Belum ada hadiah biasa' });
+        winner = biasa[Math.floor(Math.random() * biasa.length)];
       }
 
       // Generate code
@@ -918,12 +941,14 @@ module.exports = async function handler(req, res) {
         prize_name: winner.name,
         prize_emoji: winner.emoji || '🎁',
         prize_code: code,
+        prize_tipe: winner.tipe || 'biasa',
         customer_phone: o.customer_phone || null,
         expires_at: expiresAt.toISOString(),
       });
 
-      console.log(`[spin] resi=${resi} product=${productId} totalSpins=${totalSpins} → "${winner.name}" (code=${code})`);
-      return res.json({ ok: true, already: false, prize: winner.name, emoji: winner.emoji || '🎁', code });
+      const isUtama = winner.tipe === 'utama';
+      console.log(`[spin] resi=${resi} product=${productId} spin=${totalSpins+1}/${CYCLE} ${isUtama?'★UTAMA':'biasa'} → "${winner.name}" (code=${code})`);
+      return res.json({ ok: true, already: false, prize: winner.name, emoji: winner.emoji || '🎁', code, tipe: winner.tipe || 'biasa' });
     } catch (e) {
       console.error('[spin] Error:', e.message);
       return res.status(500).json({ ok: false, error: 'Server error' });
