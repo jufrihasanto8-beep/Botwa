@@ -794,7 +794,7 @@ ${ongkirInfo}`;
     const isCOD       = metode.toLowerCase() !== 'transfer';
 
     // Resolve harga bundling sesuai qty yang confirmed (lebih akurat dari ongkirData.harga yg dihitung saat WILAYAH_OK)
-    const harga       = resolveHargaBundling(product, qty) || ongkirData?.harga || custAlamat?.harga || product?.harga || 0;
+    let harga         = resolveHargaBundling(product, qty) || ongkirData?.harga || custAlamat?.harga || product?.harga || 0;
 
     // ── Recalculate ongkir jika qty berubah (diskon ongkir per qty bisa beda) ──
     // Ongkir di state dihitung saat wilayah dikonfirmasi — qty saat itu mungkin berbeda
