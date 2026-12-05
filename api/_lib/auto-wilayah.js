@@ -502,7 +502,7 @@ async function resolveWilayahPreClaude({
     const pilihCOD = /\bcod\b/i.test(message);
     const pilihTF  = /\btransfer\b|\btf\b|\bbank\b/i.test(message);
     if (pilihCOD || pilihTF) {
-      const fmt = n => `Rp ${n.toLocaleString('id-ID')}`;
+      const fmt = n => `Rp ${Number(n||0).toLocaleString('id-ID')}`;
       const d = convState.ongkir;
       const ongkirDisplay = d.ongkirAsli !== d.ongkirPromo
         ? `~${fmt(d.ongkirAsli)}~ ${fmt(d.ongkirPromo)}`
