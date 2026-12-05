@@ -169,8 +169,11 @@ async function processMarkers({
         }
         // 3. Dari state (kalau sudah di-set sebelumnya)
         let qtyState = qtyFromReply || parseInt(convState.qty) || 0;
-        // 4. Fallback ke 1 (jangan auto-assume bundling — biar customer yang pilih)
-        if (!qtyState) qtyState = 1;
+        // 4. Fallback ke paketPrioritas, lalu 1
+        if (!qtyState) {
+          const _paketPrio = (product?.harga_bundling || []).find(p => p.prioritas);
+          qtyState = _paketPrio?.qty || 1;
+        }
         if (qtyFromReply && qtyFromReply !== parseInt(convState.qty)) {
           await updateConvState(conversation.id, { qty: qtyFromReply });
           convState.qty = qtyFromReply;
@@ -776,9 +779,11 @@ ${ongkirInfo}`;
     if (!area.kecamatan) console.warn(`[ORDER_CONFIRMED] ⚠️ Area masih kosong setelah semua fallback — konfirmasi tanpa area detail`);
 
     const metode      = orderDataParsed.metode  || latestState.metode_bayar || 'COD';
-    // qty: prioritas ORDER_DATA > state.qty > convState.qty > fallback 1
+    // qty: prioritas ORDER_DATA > state.qty > convState.qty > paketPrioritas > fallback 1
     // orderDataParsed.qty bisa null kalau AI ga nulis qty di marker
-    const qty         = parseInt(orderDataParsed.qty || latestState.qty || convState.qty || 1) || 1;
+    const paketPrio   = (product?.harga_bundling || []).find(p => p.prioritas);
+    const qty         = parseInt(orderDataParsed.qty || latestState.qty || convState.qty || paketPrio?.qty || 1) || 1;
+    if (paketPrio && qty !== 1) console.log(`[ORDER_CONFIRMED] qty=${qty} (paketPrio=${paketPrio.qty})`);
     const alamat      = orderDataParsed.alamat  || latestState.alamat       || '-';
     const isCOD       = metode.toLowerCase() !== 'transfer';
 
