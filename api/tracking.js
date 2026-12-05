@@ -907,9 +907,10 @@ module.exports = async function handler(req, res) {
         if (r.prize_tipe === 'utama') utamaCountMap[r.prize_name] = (utamaCountMap[r.prize_name] || 0) + 1;
       }
 
-      // Hadiah utama yang masih ada kuota
-      const utamaAvail = utama.filter(p => (utamaCountMap[p.name] || 0) < (p.max_per_cycle || 1));
-      const utamaSisa = utamaAvail.reduce((s, p) => s + ((p.max_per_cycle || 1) - (utamaCountMap[p.name] || 0)), 0);
+      // Hadiah utama yang masih ada kuota (max_per_cycle=0 → pajangan, ga akan kepilih)
+      const getMax = (p) => p.max_per_cycle != null ? p.max_per_cycle : 1;
+      const utamaAvail = utama.filter(p => getMax(p) > 0 && (utamaCountMap[p.name] || 0) < getMax(p));
+      const utamaSisa = utamaAvail.reduce((s, p) => s + (getMax(p) - (utamaCountMap[p.name] || 0)), 0);
 
       let winner;
       if (utamaAvail.length && utamaSisa > 0 && sisaSpin > 0) {
