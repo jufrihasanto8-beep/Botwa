@@ -553,6 +553,11 @@ async function handleCreateMengantar(req, res) {
     // 3. Proses tiap order SATU PER SATU ke Mengantar
     // Tidak batch — cegah resi ketuker karena urutan response Mengantar tidak dijamin
     for (const o of orders) {
+      // Guard: skip order yang sudah punya resi (cegah double resi)
+      if (o.mengantar_status === 'sent' && o.no_resi) {
+        results.push({ orderId: o.id, kurir: o.ekspedisi || '-', success: false, error: `Sudah terkirim (resi: ${o.no_resi})`, skipped: true });
+        continue;
+      }
       const kurir = kurirCreate(o.ekspedisi) || 'JNE';
       const cu   = custMap[o.customer_id] || {};
       const prod = prodMap[o.product_id]  || {};
@@ -735,8 +740,12 @@ async function handleCreateMengantar(req, res) {
           .replace(/\{resi\}/gi, r.cnote_no)
           .replace(/\{kurir\}/gi, r.kurir || '')
           .replace(/\{link\}/gi, linkLacak);
+        // Kalau template tidak pakai {link}, tambahin link lacak otomatis di akhir
+        if (!tmplResi.includes('{link}') && !tmplResi.includes('{Link}')) {
+          pesan += `\n\nLacak pengiriman:\n${linkLacak}`;
+        }
       } else {
-        pesan = `Halo kak *${namaKak}* 👋\n\nPesanan *${prodNama}* kakak sudah dikirim! 🚚\n\nNo. Resi: *${r.cnote_no}*\nKurir: *${r.kurir || '-'}*\nLacak: ${linkLacak}\n\nKakak bisa cek status pengiriman pakai nomor resi di atas ya. Terima kasih sudah order! 🙏`;
+        pesan = `Halo Kak ${namaKak} 👋\n\nPesanan *${prodNama}* kakak sudah kami proses dan dikirim ya kak!\n\n🚚 Ekspedisi: *${r.kurir || '-'}*\n📦 No. Resi: *${r.cnote_no}*\n\nKakak bisa lacak pengiriman di sini:\n${linkLacak}\n\nTerima kasih sudah order, semoga paketnya cepat sampai 🙏`;
       }
 
       try {
