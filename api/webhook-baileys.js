@@ -345,6 +345,27 @@ rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null j
       console.warn(`[webhook] Image tanpa mediaUrl/analysis — download gagal di worker`);
     }
 
+    // ── Upload gambar ke Storage (kalau ada) ──
+    let chatImageUrl = null;
+    if (messageType === 'image' && mediaUrl && mediaUrl.startsWith('data:image')) {
+      try {
+        const imgMatch = mediaUrl.match(/^data:image\/([a-z0-9]+);base64,/i);
+        const ext = imgMatch?.[1] || 'jpeg';
+        const imgBuffer = Buffer.from(mediaUrl.replace(/^data:image\/[a-z0-9]+;base64,/i, ''), 'base64');
+        const filename = `${conversation.id}_${Date.now()}.${ext}`;
+        const uploadRes = await fetch(`${SUPABASE_URL}/storage/v1/object/chat-images/${filename}`, {
+          method: 'POST',
+          headers: { 'Authorization': `Bearer ${SUPABASE_SERVICE_KEY}`, 'Content-Type': `image/${ext}`, 'x-upsert': 'true' },
+          body: imgBuffer,
+        });
+        if (uploadRes.ok) {
+          chatImageUrl = `${SUPABASE_URL}/storage/v1/object/public/chat-images/${filename}`;
+        } else {
+          console.error(`[chat-img] Upload gagal: ${uploadRes.status}`);
+        }
+      } catch(e) { console.error('[chat-img] Upload error:', e.message); }
+    }
+
     // ── Simpan pesan masuk ─────────────────────────────────────
     const msgText = message || (imageAnalysis
       ? imageAnalysis.tipe === 'ktp'
@@ -353,7 +374,7 @@ rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null j
         ? `[Foto alamat terkirim — ${imageAnalysis.alamat_img?.nama || ''} ${imageAnalysis.alamat_img?.kota || ''}]`.trim()
         : `[Gambar terkirim — ${imageAnalysis.is_bukti_tf ? `Bukti TF ${imageAnalysis.bank || ''} ${imageAnalysis.nominal || ''}`.trim() : 'Bukan bukti transfer'}]`
       : `[${messageType}]`);
-    const savedMsg = await saveMessage(conversation.id, 'customer', msgText, msgId);
+    const savedMsg = await saveMessage(conversation.id, 'customer', msgText, msgId, chatImageUrl);
     // Kalau duplicate wamid (race condition) → pesan sudah diproses webhook lain, stop
     if (msgId && (!savedMsg || !savedMsg.length)) {
       console.log(`[webhook] Duplicate wamid ${msgId} — pesan sudah diproses, skip`);
