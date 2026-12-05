@@ -731,7 +731,6 @@ body.light #cm-overlay .btn-cancel-cm{background:#f8fafc;border-color:#e2e8f0;co
         </div>
         <div id="ch-status-area"></div>
         <div class="ch-acts">
-          <button class="act-btn" title="Kirim Greeting" onclick="sendGreeting()" id="btn-greeting">👋</button>
           <button class="act-btn" title="Ambil alih dari AI" onclick="manualEscalate()" id="btn-ambil">🙋</button>
           <button class="act-btn" title="Upload Bukti Transfer" onclick="openUploadBuktiTF()" id="btn-upload-tf">📎</button>
           <button class="act-btn" title="Closing Manual" onclick="openClosingManual()" id="btn-closing-manual">✍️</button>
@@ -774,6 +773,7 @@ body.light #cm-overlay .btn-cancel-cm{background:#f8fafc;border-color:#e2e8f0;co
           <button class="tool-pill on" id="wa-pill" onclick="toggleWA()">📱 Kirim WA: <span id="wa-lbl">ON</span></button>
           <button class="tool-pill suggest-btn" onclick="getAISuggest()">✨ Saran AI</button>
           <button class="tool-pill ongkir-btn" onclick="showOngkirBox()">📦 Cek Ongkir</button>
+          <button class="tool-pill" onclick="generateGreeting()">👋 Greeting</button>
           <a href="settings.html" class="tool-pill" style="margin-left:auto">⚙️ Pengaturan</a>
         </div>
         <div class="input-row">
@@ -1643,47 +1643,33 @@ async function sendMsg() {
   finally { _sending = false; }
 }
 
-/* ── SEND GREETING ── */
-async function sendGreeting() {
+/* ── GENERATE GREETING → isi ke textarea ── */
+async function generateGreeting() {
   if (!activeConvId || !activeCustomer) return showToast('Pilih percakapan dulu');
 
-  // Cek apakah sudah ada pesan di conversation ini
-  const msgs = await sbGet('conv_messages', `?conversation_id=eq.${activeConvId}&limit=1`);
   const nama = activeCustomer?.nama || 'Kak';
   const prodNama = activeConv?.product_id
     ? ((await sbGet('products', `?id=eq.${activeConv.product_id}&select=nama&limit=1`).catch(()=>[]))[0]?.nama || '')
     : '';
 
+  // Cek apakah sudah ada pesan di conversation ini
+  const msgs = await sbGet('conv_messages', `?conversation_id=eq.${activeConvId}&limit=1`);
+
   let greetText;
   if (msgs.length === 0) {
-    // Belum ada pesan — kirim greeting awal
     greetText = prodNama
       ? `Halo kak ${nama} 👋 Terima kasih sudah tertarik dengan ${prodNama} ya kak! Ada yang bisa kami bantu? 😊`
       : `Halo kak ${nama} 👋 Ada yang bisa kami bantu? 😊`;
   } else {
-    // Sudah ada pesan — kirim follow up
     greetText = `Halo kak ${nama} 👋 Maaf sebelumnya, ada kendala teknis di sistem kami. Ada yang bisa kami bantu kak? 😊`;
   }
 
-  const input = prompt('Edit greeting sebelum kirim:', greetText);
-  if (!input) return; // user cancel
-
-  try {
-    // Simpan ke conv_messages
-    const saved = await sbPost('conv_messages', { conversation_id: activeConvId, role: 'cs', isi: input });
-    const sentAt = saved?.[0]?.created_at || new Date().toISOString();
-    if (sentAt > (lastMsgTimestamp || '')) lastMsgTimestamp = sentAt;
-    appendBubble('bot', input, true, sentAt, 'cs');
-
-    // Kirim ke WA via VPS
-    await fetch(`${PROXY}?path=${encodeURIComponent('/send')}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ session_id: activeSessionId, wa_number: activeCustomer.reply_jid || activeCustomer.wa_number, message: input, is_outbound: true }),
-    });
-    showToast('Greeting terkirim! 👋');
-  } catch(e) {
-    showToast('Gagal kirim greeting: ' + e.message);
-  }
+  // Isi ke textarea, CS bisa edit lalu kirim manual
+  const input = document.getElementById('msg-input');
+  input.value = greetText;
+  autoResize(input);
+  input.focus();
+  showToast('Greeting siap — edit lalu kirim 👋');
 }
 
 /* ── AI SUGGESTED REPLY ── */
