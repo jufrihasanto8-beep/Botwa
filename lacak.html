@@ -713,13 +713,7 @@ async function spinWheel() {
   btn.disabled = true;
   btn.textContent = 'Memutar...';
 
-  // Animate wheel spinning (random visual spin — server decides actual prize)
-  const spins = 5 + Math.floor(Math.random() * 3);
-  const randomStop = Math.random() * 360;
-  _wheelAngle += 360 * spins + randomStop;
-  document.getElementById('wheel-canvas').style.transform = `rotate(${_wheelAngle}deg)`;
-
-  // Call server to determine prize
+  // Call server DULU untuk tentuin hadiah
   let result;
   try {
     const r = await fetch(API_BASE + '/api/tracking', {
@@ -735,15 +729,35 @@ async function spinWheel() {
     return;
   }
 
+  if (!result.ok) {
+    _spinning = false;
+    btn.disabled = false;
+    btn.textContent = 'PUTAR SEKARANG!';
+    return;
+  }
+
+  // Hitung angle yang tepat supaya panah berhenti di slice hadiah
+  // Wheel digambar searah jarum jam mulai dari atas (slice 0 = atas)
+  // CSS rotate searah jarum jam → kita perlu rotate supaya slice target ada di atas (posisi panah)
+  const seg = _prizes.length;
+  const arc = 360 / seg;
+  const prizeIdx = _prizes.findIndex(p => (p.name || p.label) === result.prize);
+  const idx = prizeIdx >= 0 ? prizeIdx : 0;
+
+  // Target: tengah slice idx harus di atas (0°)
+  // Slice idx dimulai di (idx * arc)° dari atas, tengahnya di (idx * arc + arc/2)°
+  // Kita perlu rotate wheel sebesar -(idx * arc + arc/2) supaya tengah slice itu di atas
+  // Tapi CSS rotate searah jarum jam, jadi: 360 - (idx * arc + arc/2)
+  const targetAngle = 360 - (idx * arc + arc / 2);
+  // Tambah sedikit random offset biar ga selalu pas di tengah (lebih natural)
+  const jitter = (Math.random() - 0.5) * (arc * 0.5);
+  const spins = 5 + Math.floor(Math.random() * 3);
+  _wheelAngle = 360 * spins + targetAngle + jitter;
+  document.getElementById('wheel-canvas').style.transform = `rotate(${_wheelAngle}deg)`;
+
   // Wait for animation to finish
   setTimeout(() => {
     _spinning = false;
-
-    if (!result.ok) {
-      btn.disabled = false;
-      btn.textContent = 'PUTAR SEKARANG!';
-      return;
-    }
 
     const isLose = /belum beruntung|coba lagi/i.test(result.prize);
     const codeWrap = document.getElementById('prize-code').parentElement.parentElement; // div wrapping code+copy
