@@ -652,13 +652,19 @@ body.light .fu-msg-lbl{color:#94a3b8}
             <button type="button" onclick="tambahSpinPrize()" style="font-size:11px;padding:4px 10px;border:1px solid rgba(52,211,153,.4);background:rgba(52,211,153,.08);color:#6ee7b7;border-radius:6px;cursor:pointer">+ Tambah Hadiah</button>
           </div>
           <div style="font-size:11px;color:#64748b;margin-bottom:10px">
-            <b>Probabilitas</b>: berat relatif (makin besar makin sering kena). <b>Min Spin</b>: total spin semua customer sebelum hadiah ini bisa muncul (0 = langsung bisa).
+            <b>Hadiah Biasa</b>: selalu keluar, diacak random. <b>Hadiah Utama</b>: terbatas per siklus, tersebar random.
+          </div>
+          <div style="margin-bottom:10px;padding:10px 12px;background:rgba(59,130,246,.06);border:1px solid rgba(59,130,246,.15);border-radius:8px">
+            <div style="display:flex;align-items:center;gap:8px">
+              <span style="font-size:11px;color:#93c5fd;font-weight:600">Siklus (per berapa spin reset):</span>
+              <input type="number" id="f-spin-cycle" value="2000" min="100" style="width:100px;font-size:12px;padding:4px 8px;background:#0d1117;border:1px solid rgba(255,255,255,.1);border-radius:6px;color:#e2e8f0" placeholder="2000">
+            </div>
           </div>
           <div id="spin-prize-rows" style="display:flex;flex-direction:column;gap:8px"></div>
           <div style="margin-top:12px;padding:10px 12px;background:rgba(255,255,255,.03);border-radius:8px;border:1px solid var(--border)">
             <div style="font-size:11px;color:#64748b">
-              💡 <b>Contoh setup</b>: "Belum Beruntung" prob=50 minSpin=0 · "Potongan 5rb" prob=25 minSpin=0 · "Gratis Ongkir" prob=3 minSpin=100<br>
-              Artinya: Gratis Ongkir baru bisa keluar setelah total 100 orang spin di produk ini.
+              💡 <b>Contoh</b>: Siklus 2000. Hadiah biasa: "Potongan Ongkir 10%", "Potongan Ongkir 20%". Hadiah utama: "Token Listrik 50rb" max 2x, "Voucher 100rb" max 1x.<br>
+              Artinya: Dalam 2000 spin, Token keluar 2x dan Voucher 1x random. Sisanya 1997 spin dapat hadiah biasa. Setelah 2000, siklus reset.
             </div>
           </div>
         </div>
@@ -1161,6 +1167,7 @@ function openAdd() {
   document.getElementById('f-laporan-channel').value = 'CTWA';
   // Reset spin wheel
   document.getElementById('f-spin-aktif').checked = false;
+  document.getElementById('f-spin-cycle').value = 2000;
   loadSpinPrizes([]);
   switchTab('info', document.querySelector('.tab-btn'));
   document.getElementById('prod-modal').classList.add('open');
@@ -1223,6 +1230,7 @@ async function openEdit(id) {
   });
   // Load spin wheel config
   document.getElementById('f-spin-aktif').checked = !!p.spin_aktif;
+  document.getElementById('f-spin-cycle').value = p.spin_cycle || 2000;
   loadSpinPrizes(p.spin_prizes || []);
   switchTab('info', document.querySelector('.tab-btn'));
   document.getElementById('prod-modal').classList.add('open');
@@ -1376,6 +1384,7 @@ async function saveProduk() {
     harga_bundling: getBundlingData(),
     spin_aktif: document.getElementById('f-spin-aktif').checked || false,
     spin_prizes: getSpinPrizesData(),
+    spin_cycle: parseInt(document.getElementById('f-spin-cycle').value) || 2000,
   };
 
   try {
@@ -1427,7 +1436,7 @@ const SPIN_EMOJIS = ['💰','😊','🚀','🎫','🎁','🏷️','✨','🎉'];
 
 function tambahSpinPrize(data) {
   const idx = spinPrizes.length;
-  spinPrizes.push(data || { label: '', emoji: '🎁', color: SPIN_COLORS[idx % SPIN_COLORS.length], name: '', probability: 10, min_spins: 0 });
+  spinPrizes.push(data || { label: '', emoji: '🎁', color: SPIN_COLORS[idx % SPIN_COLORS.length], name: '', tipe: 'biasa', max_per_cycle: 1 });
   renderSpinPrizes();
 }
 
@@ -1438,17 +1447,23 @@ function hapusSpinPrize(idx) {
 
 function renderSpinPrizes() {
   const wrap = document.getElementById('spin-prize-rows');
-  wrap.innerHTML = spinPrizes.map((p, i) => `
-    <div style="padding:10px 12px;background:rgba(255,255,255,.03);border-radius:8px;border:1px solid var(--border)">
+  wrap.innerHTML = spinPrizes.map((p, i) => {
+    const isUtama = p.tipe === 'utama';
+    const borderColor = isUtama ? 'rgba(250,204,21,.3)' : 'var(--border)';
+    const bgColor = isUtama ? 'rgba(250,204,21,.04)' : 'rgba(255,255,255,.03)';
+    const badge = isUtama ? '<span style="font-size:10px;padding:1px 6px;background:rgba(250,204,21,.15);color:#facc15;border-radius:4px;font-weight:600">★ UTAMA</span>' : '<span style="font-size:10px;padding:1px 6px;background:rgba(148,163,184,.1);color:#94a3b8;border-radius:4px">Biasa</span>';
+    return `
+    <div style="padding:10px 12px;background:${bgColor};border-radius:8px;border:1px solid ${borderColor}">
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
         <div style="width:28px;height:28px;border-radius:50%;background:${p.color};display:flex;align-items:center;justify-content:center;font-size:14px;flex-shrink:0">${p.emoji}</div>
         <div style="flex:1;font-size:13px;font-weight:600;color:#e2e8f0">${p.name || 'Hadiah ' + (i + 1)}</div>
+        ${badge}
         <button type="button" onclick="hapusSpinPrize(${i})" style="padding:2px 8px;border:1px solid rgba(248,113,113,.2);background:none;color:#f87171;border-radius:4px;font-size:11px;cursor:pointer">Hapus</button>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:6px">
         <div class="form-group" style="margin:0">
           <label style="font-size:11px">Nama Hadiah *</label>
-          <input type="text" value="${p.name || ''}" placeholder="cth: Potongan Ongkir 5rb" onchange="spinPrizes[${i}].name=this.value;spinPrizes[${i}].label=this.value" style="font-size:12px">
+          <input type="text" value="${p.name || ''}" placeholder="cth: Potongan Ongkir 10%" onchange="spinPrizes[${i}].name=this.value;spinPrizes[${i}].label=this.value" style="font-size:12px">
         </div>
         <div class="form-group" style="margin:0">
           <label style="font-size:11px">Emoji</label>
@@ -1457,22 +1472,25 @@ function renderSpinPrizes() {
           </select>
         </div>
       </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
+      <div style="display:grid;grid-template-columns:1fr 1fr ${isUtama ? '1fr' : ''};gap:8px">
         <div class="form-group" style="margin:0">
           <label style="font-size:11px">Warna</label>
           <input type="color" value="${p.color}" onchange="spinPrizes[${i}].color=this.value" style="height:30px;padding:2px;cursor:pointer">
         </div>
         <div class="form-group" style="margin:0">
-          <label style="font-size:11px">Probabilitas</label>
-          <input type="number" value="${p.probability}" min="0" max="100" onchange="spinPrizes[${i}].probability=parseInt(this.value)||0" style="font-size:12px" placeholder="10">
+          <label style="font-size:11px">Tipe</label>
+          <select onchange="spinPrizes[${i}].tipe=this.value;renderSpinPrizes()" style="font-size:12px">
+            <option value="biasa" ${!isUtama ? 'selected' : ''}>Biasa</option>
+            <option value="utama" ${isUtama ? 'selected' : ''}>★ Utama</option>
+          </select>
         </div>
-        <div class="form-group" style="margin:0">
-          <label style="font-size:11px">Min Spin</label>
-          <input type="number" value="${p.min_spins}" min="0" onchange="spinPrizes[${i}].min_spins=parseInt(this.value)||0" style="font-size:12px" placeholder="0">
-        </div>
+        ${isUtama ? `<div class="form-group" style="margin:0">
+          <label style="font-size:11px">Max / Siklus</label>
+          <input type="number" value="${p.max_per_cycle || 1}" min="1" onchange="spinPrizes[${i}].max_per_cycle=parseInt(this.value)||1" style="font-size:12px" placeholder="1">
+        </div>` : ''}
       </div>
-    </div>
-  `).join('');
+    </div>`;
+  }).join('');
 }
 
 function loadSpinPrizes(data) {
@@ -1486,8 +1504,8 @@ function getSpinPrizesData() {
     emoji: p.emoji || '🎁',
     color: p.color || '#E53935',
     name: p.name,
-    probability: p.probability || 10,
-    min_spins: p.min_spins || 0,
+    tipe: p.tipe || 'biasa',
+    max_per_cycle: p.tipe === 'utama' ? (p.max_per_cycle || 1) : undefined,
   }));
 }
 
