@@ -210,9 +210,10 @@ async function getContextMessages(conversationId, afterTimestamp = null, limit =
   return result;
 }
 
-async function saveMessage(conversationId, role, isi, wamid = null) {
+async function saveMessage(conversationId, role, isi, wamid = null, media = null) {
   const payload = { conversation_id: conversationId, role, isi };
   if (wamid) payload.wamid = wamid;
+  if (media) payload.media = media;
   try {
     return await sbPost('conv_messages', payload);
   } catch (e) {
