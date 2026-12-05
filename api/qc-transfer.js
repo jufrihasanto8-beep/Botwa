@@ -429,7 +429,30 @@ module.exports = async function handler(req, res) {
         return res.status(200).json({ ok: true, action: 'rejected' });
       }
 
-      return res.status(400).json({ error: 'action harus approve atau reject' });
+      // ── DELETE ──
+      if (action === 'delete') {
+        // 1. Reset conversation state
+        if (qc.conversation_id) {
+          const convRows = await sbGet(`conversations?id=eq.${qc.conversation_id}&select=id,state&limit=1`).catch(() => []);
+          const conv = convRows[0] || {};
+          const updState = {
+            ...(conv.state || {}),
+            awaiting_qc_tf: null,
+            awaiting_bukti_tf: true,
+          };
+          await sbPatch('conversations', `?id=eq.${qc.conversation_id}`, { state: updState });
+        }
+
+        // 2. Delete QC entry
+        await fetch(`${SUPABASE_URL}/rest/v1/transfer_qc?id=eq.${qc_id}`, {
+          method: 'DELETE',
+          headers: sbH,
+        });
+
+        return res.status(200).json({ ok: true, action: 'deleted' });
+      }
+
+      return res.status(400).json({ error: 'action harus approve, reject, atau delete' });
     }
 
     return res.status(405).end();
