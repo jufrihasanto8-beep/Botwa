@@ -74,7 +74,8 @@ async function processMarkers({
       const keluhanM = s.match(/keluhan="([^"]+)"/);
       const metodeM  = s.match(/metode="([^"]+)"/);
       const qtyM     = s.match(/qty=(\d+)/);
-      const parsedQty = parseInt(qtyM?.[1] || '1');
+      // Jangan default ke 1 kalau AI ga nulis qty — biar fallback ke state.qty yang lebih akurat
+      const parsedQty = qtyM ? parseInt(qtyM[1]) : null;
       orderDataParsed = {
         alamat:  alamatM?.[1]  || '',
         keluhan: keluhanM?.[1] || '',
@@ -83,7 +84,7 @@ async function processMarkers({
       };
       console.log('ORDER_DATA parsed:', JSON.stringify(orderDataParsed));
       // Simpan qty ke state supaya WILAYAH_OK & fallback bisa pakai nilai yang benar
-      if (parsedQty > 1 || !convState.qty) {
+      if (parsedQty && (parsedQty > 1 || !convState.qty)) {
         await updateConvState(conversation.id, { qty: parsedQty });
         convState.qty = parsedQty;
       }
@@ -168,12 +169,7 @@ async function processMarkers({
         }
         // 3. Dari state (kalau sudah di-set sebelumnya)
         let qtyState = qtyFromReply || parseInt(convState.qty) || 0;
-        // 4. Fallback ke bundling prioritas (kalau qty belum diketahui sama sekali)
-        if (!qtyState && Array.isArray(product?.harga_bundling) && product.harga_bundling.length) {
-          const prio = product.harga_bundling.find(p => p.prioritas);
-          qtyState = prio?.qty || product.harga_bundling[0].qty || 1;
-          console.log(`[WILAYAH_OK] qty fallback dari bundling prioritas: ${qtyState}`);
-        }
+        // 4. Fallback ke 1 (jangan auto-assume bundling — biar customer yang pilih)
         if (!qtyState) qtyState = 1;
         if (qtyFromReply && qtyFromReply !== parseInt(convState.qty)) {
           await updateConvState(conversation.id, { qty: qtyFromReply });
@@ -780,7 +776,9 @@ ${ongkirInfo}`;
     if (!area.kecamatan) console.warn(`[ORDER_CONFIRMED] ⚠️ Area masih kosong setelah semua fallback — konfirmasi tanpa area detail`);
 
     const metode      = orderDataParsed.metode  || latestState.metode_bayar || 'COD';
-    const qty         = orderDataParsed.qty     || latestState.qty          || 1;
+    // qty: prioritas ORDER_DATA > state.qty > convState.qty > fallback 1
+    // orderDataParsed.qty bisa null kalau AI ga nulis qty di marker
+    const qty         = parseInt(orderDataParsed.qty || latestState.qty || convState.qty || 1) || 1;
     const alamat      = orderDataParsed.alamat  || latestState.alamat       || '-';
     const isCOD       = metode.toLowerCase() !== 'transfer';
 
