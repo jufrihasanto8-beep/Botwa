@@ -259,8 +259,8 @@ async function generateAIGreeting({ nama, produk, alamat, hp, csNama, keluhan })
   if (keluhan) dataInfo += `\n- Keluhan/catatan dari form: ${keluhan}`;
 
   const tujuan = hasAlamat
-    ? `Customer sudah kasih data lengkap. Kamu perlu: konfirmasi datanya benar atau tidak, dan tanya mau order berapa qty.`
-    : `Customer belum kasih alamat. Kamu perlu: tanya alamat lengkap pengiriman dan mau order berapa qty.`;
+    ? `Customer sudah kasih data lengkap. Kamu perlu: konfirmasi datanya benar atau tidak, dan tanya mau pesan berapa banyak.`
+    : `Customer belum kasih alamat. Kamu perlu: tanya alamat lengkap pengiriman dan mau pesan berapa banyak.`;
 
   const prompt = `Kamu ${csNama || 'Sari'}, CS WhatsApp. Customer baru order ${produk || 'produk'} lewat form online.
 
@@ -269,7 +269,7 @@ ${keluhan ? `\nCustomer juga bilang: "${keluhan}"` : ''}
 
 ${tujuan}
 
-Tulis 1 pesan WA. Bebas gayanya — yang penting natural kayak orang beneran chat, bukan robot. Jangan sebut harga/total. Max 1 emoji. Langsung tulis pesannya.`;
+Tulis 1 pesan WA. Bebas gayanya — yang penting natural kayak orang beneran chat, bukan robot. Jangan sebut harga/total. Max 1 emoji. WAJIB pakai bahasa sederhana yang dipahami semua orang termasuk orang tua — DILARANG pakai istilah gaul/slang Inggris (btw, qty, fyi, dll). Langsung tulis pesannya.`;
 
   try {
     const res = await fetch('https://api.anthropic.com/v1/messages', {
