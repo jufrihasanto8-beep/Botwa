@@ -1446,11 +1446,69 @@ async function hapusProduk(id) {
 /* ── Spin Wheel Config ── */
 let spinPrizes = [];
 const SPIN_COLORS = ['#E53935','#FFB300','#43A047','#1E88E5','#8E24AA','#FF7043','#00897B','#5C6BC0','#F06292','#26A69A'];
-const SPIN_EMOJIS = ['💰','😊','🚀','🎫','🎁','🏷️','✨','🎉'];
+
+// Jenis hadiah — dropdown standardized
+const SPIN_JENIS = [
+  { id: 'potongan_ongkir_persen', label: 'Potongan Ongkir (%)', needsValue: true, unit: '%', emoji: '🏷️', genName: v => `Potongan Ongkir ${v}%` },
+  { id: 'gratis_ongkir',          label: 'Gratis Ongkir',        needsValue: false, emoji: '✨', genName: () => 'Gratis Ongkir' },
+  { id: 'diskon_produk_persen',    label: 'Diskon Produk (%)',    needsValue: true, unit: '%', emoji: '💰', genName: v => `Diskon Produk ${v}%` },
+  { id: 'voucher_listrik',        label: 'Voucher Listrik (Rp)', needsValue: true, unit: 'Rp', emoji: '⚡', genName: v => `Voucher Listrik ${Number(v).toLocaleString('id-ID')}` },
+  { id: 'token_pln',              label: 'Token PLN (Rp)',       needsValue: true, unit: 'Rp', emoji: '🔌', genName: v => `Token PLN ${Number(v).toLocaleString('id-ID')}` },
+  { id: 'pulsa',                   label: 'Pulsa (Rp)',           needsValue: true, unit: 'Rp', emoji: '📱', genName: v => `Pulsa ${Number(v).toLocaleString('id-ID')}` },
+  { id: 'saldo_ewallet',          label: 'Saldo E-Wallet (Rp)',  needsValue: true, unit: 'Rp', emoji: '💳', genName: v => `Saldo E-Wallet ${Number(v).toLocaleString('id-ID')}` },
+  { id: 'voucher_belanja',        label: 'Voucher Belanja (Rp)', needsValue: true, unit: 'Rp', emoji: '🎫', genName: v => `Voucher Belanja ${Number(v).toLocaleString('id-ID')}` },
+  { id: 'hadiah_produk',          label: 'Hadiah Produk (custom)', needsValue: false, needsCustom: true, emoji: '🎁', genName: (v, c) => c || 'Hadiah Produk' },
+];
+const SPIN_EMOJIS = SPIN_JENIS.map(j => j.emoji);
+
+function spinJenisFromName(name) {
+  if (!name) return SPIN_JENIS[0];
+  const n = name.toLowerCase();
+  if (/gratis\s*ongkir/i.test(n)) return SPIN_JENIS.find(j => j.id === 'gratis_ongkir');
+  if (/potongan\s*ongkir/i.test(n)) return SPIN_JENIS.find(j => j.id === 'potongan_ongkir_persen');
+  if (/diskon\s*produk/i.test(n)) return SPIN_JENIS.find(j => j.id === 'diskon_produk_persen');
+  if (/voucher\s*listrik/i.test(n)) return SPIN_JENIS.find(j => j.id === 'voucher_listrik');
+  if (/token\s*pln/i.test(n)) return SPIN_JENIS.find(j => j.id === 'token_pln');
+  if (/pulsa/i.test(n)) return SPIN_JENIS.find(j => j.id === 'pulsa');
+  if (/saldo|e-?wallet|gopay|ovo|dana|shopeepay/i.test(n)) return SPIN_JENIS.find(j => j.id === 'saldo_ewallet');
+  if (/voucher\s*belanja/i.test(n)) return SPIN_JENIS.find(j => j.id === 'voucher_belanja');
+  if (/hadiah|bonus/i.test(n)) return SPIN_JENIS.find(j => j.id === 'hadiah_produk');
+  return SPIN_JENIS[0];
+}
+
+function spinValueFromName(name) {
+  if (!name) return '';
+  const m = name.match(/(\d[\d.,]*)/);
+  return m ? m[1].replace(/\./g, '') : '';
+}
+
+function updateSpinName(idx) {
+  const p = spinPrizes[idx];
+  const jenis = SPIN_JENIS.find(j => j.id === p.jenis_id) || SPIN_JENIS[0];
+  p.emoji = jenis.emoji;
+  p.name = jenis.genName(p.nilai || '', p.custom_name || '');
+  p.label = p.name;
+  renderSpinPrizes();
+}
 
 function tambahSpinPrize(data) {
   const idx = spinPrizes.length;
-  spinPrizes.push(data || { label: '', emoji: '🎁', color: SPIN_COLORS[idx % SPIN_COLORS.length], name: '', tipe: 'biasa', max_per_cycle: 1 });
+  if (data) {
+    // Load existing — detect jenis from name
+    const jenis = spinJenisFromName(data.name);
+    data.jenis_id = data.jenis_id || jenis.id;
+    data.nilai = data.nilai || spinValueFromName(data.name);
+    data.custom_name = data.custom_name || (jenis.needsCustom ? data.name : '');
+    if (!data.color) data.color = SPIN_COLORS[idx % SPIN_COLORS.length];
+    spinPrizes.push(data);
+  } else {
+    spinPrizes.push({
+      jenis_id: 'potongan_ongkir_persen', nilai: '10', custom_name: '',
+      emoji: '🏷️', color: SPIN_COLORS[idx % SPIN_COLORS.length],
+      name: 'Potongan Ongkir 10%', label: 'Potongan Ongkir 10%',
+      tipe: 'biasa', max_per_cycle: 1,
+    });
+  }
   renderSpinPrizes();
 }
 
@@ -1466,6 +1524,27 @@ function renderSpinPrizes() {
     const borderColor = isUtama ? 'rgba(250,204,21,.3)' : 'var(--border)';
     const bgColor = isUtama ? 'rgba(250,204,21,.04)' : 'rgba(255,255,255,.03)';
     const badge = isUtama ? '<span style="font-size:10px;padding:1px 6px;background:rgba(250,204,21,.15);color:#facc15;border-radius:4px;font-weight:600">★ UTAMA</span>' : '<span style="font-size:10px;padding:1px 6px;background:rgba(148,163,184,.1);color:#94a3b8;border-radius:4px">Biasa</span>';
+    const jenis = SPIN_JENIS.find(j => j.id === p.jenis_id) || SPIN_JENIS[0];
+
+    // Jenis dropdown options
+    const jenisOpts = SPIN_JENIS.map(j => `<option value="${j.id}" ${p.jenis_id === j.id ? 'selected' : ''}>${j.label}</option>`).join('');
+
+    // Nilai input (hanya kalau jenis butuh value)
+    let nilaiHtml = '';
+    if (jenis.needsValue) {
+      const placeholder = jenis.unit === '%' ? 'cth: 10, 20' : 'cth: 20000, 50000';
+      const lbl = jenis.unit === '%' ? 'Nilai (%)' : 'Nilai (Rp)';
+      nilaiHtml = `<div class="form-group" style="margin:0">
+        <label style="font-size:11px">${lbl}</label>
+        <input type="number" value="${p.nilai || ''}" placeholder="${placeholder}" onchange="spinPrizes[${i}].nilai=this.value;updateSpinName(${i})" style="font-size:12px">
+      </div>`;
+    } else if (jenis.needsCustom) {
+      nilaiHtml = `<div class="form-group" style="margin:0">
+        <label style="font-size:11px">Nama Hadiah</label>
+        <input type="text" value="${p.custom_name || ''}" placeholder="cth: Bonus Serum Gratis" onchange="spinPrizes[${i}].custom_name=this.value;updateSpinName(${i})" style="font-size:12px">
+      </div>`;
+    }
+
     return `
     <div class="spin-prize-card ${isUtama ? 'utama' : ''}" style="padding:10px 12px;background:${bgColor};border-radius:8px;border:1px solid ${borderColor}">
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
@@ -1474,17 +1553,14 @@ function renderSpinPrizes() {
         ${badge}
         <button type="button" onclick="hapusSpinPrize(${i})" style="padding:2px 8px;border:1px solid rgba(248,113,113,.2);background:none;color:#f87171;border-radius:4px;font-size:11px;cursor:pointer">Hapus</button>
       </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:6px">
+      <div style="display:grid;grid-template-columns:1fr ${jenis.needsValue || jenis.needsCustom ? '1fr' : ''};gap:8px;margin-bottom:6px">
         <div class="form-group" style="margin:0">
-          <label style="font-size:11px">Nama Hadiah *</label>
-          <input type="text" value="${p.name || ''}" placeholder="cth: Potongan Ongkir 10%" onchange="spinPrizes[${i}].name=this.value;spinPrizes[${i}].label=this.value" style="font-size:12px">
-        </div>
-        <div class="form-group" style="margin:0">
-          <label style="font-size:11px">Emoji</label>
-          <select onchange="spinPrizes[${i}].emoji=this.value;renderSpinPrizes()" style="font-size:12px">
-            ${SPIN_EMOJIS.map(e => `<option value="${e}" ${p.emoji === e ? 'selected' : ''}>${e}</option>`).join('')}
+          <label style="font-size:11px">Jenis Hadiah</label>
+          <select onchange="spinPrizes[${i}].jenis_id=this.value;updateSpinName(${i})" style="font-size:12px">
+            ${jenisOpts}
           </select>
         </div>
+        ${nilaiHtml}
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr ${isUtama ? '1fr' : ''};gap:8px">
         <div class="form-group" style="margin:0">
@@ -1508,7 +1584,10 @@ function renderSpinPrizes() {
 }
 
 function loadSpinPrizes(data) {
-  spinPrizes = Array.isArray(data) ? data.map(d => ({ ...d })) : [];
+  spinPrizes = Array.isArray(data) ? data.map(d => {
+    const jenis = spinJenisFromName(d.name);
+    return { ...d, jenis_id: d.jenis_id || jenis.id, nilai: d.nilai || spinValueFromName(d.name), custom_name: d.custom_name || (jenis.needsCustom ? d.name : '') };
+  }) : [];
   renderSpinPrizes();
 }
 
@@ -1518,6 +1597,9 @@ function getSpinPrizesData() {
     emoji: p.emoji || '🎁',
     color: p.color || '#E53935',
     name: p.name,
+    jenis_id: p.jenis_id,
+    nilai: p.nilai,
+    custom_name: p.custom_name,
     tipe: p.tipe || 'biasa',
     max_per_cycle: p.tipe === 'utama' ? (p.max_per_cycle || 1) : undefined,
   }));
