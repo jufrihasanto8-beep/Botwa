@@ -46,33 +46,55 @@ async function validateVoucher(code, customerPhone) {
   return { valid: true, voucher: v };
 }
 
+/* ── Helper: parse angka dari nama (5rb → 5000, 10.000 → 10000, 50000 → 50000) ── */
+function parseNominal(str) {
+  if (!str) return 0;
+  const rbMatch = str.match(/(\d+)\s*r(?:ibu|b)/i);
+  if (rbMatch) return parseInt(rbMatch[1]) * 1000;
+  const jtMatch = str.match(/(\d+)\s*j(?:uta|t)/i);
+  if (jtMatch) return parseInt(jtMatch[1]) * 1000000;
+  const numMatch = str.match(/(\d[\d.]*)/);
+  if (numMatch) return parseInt(numMatch[1].replace(/\./g, '')) || 0;
+  return 0;
+}
+
 /* ── Parse discount from prize name ── */
 function parseVoucherDiscount(prizeName) {
   if (!prizeName) return { type: 'none', value: 0 };
   const name = prizeName.toLowerCase();
 
-  // Gratis ongkir → 100% off
+  // Belum beruntung / coba lagi
+  if (/belum beruntung|coba lagi/i.test(name)) return { type: 'none', value: 0 };
+
+  // === ONGKIR ===
+  // Gratis ongkir → 100% off ongkir
   if (/gratis\s*ongkir/i.test(name)) return { type: 'gratis_ongkir', value: 0 };
 
-  // Potongan ongkir Rp X
-  const potMatch = name.match(/potongan\s*ongkir.*?(\d[\d.]*)/);
-  if (potMatch) {
-    const val = parseInt(potMatch[1].replace(/\./g, '')) || 0;
-    // "5rb" → 5000, "10rb" → 10000
-    const rbMatch = name.match(/(\d+)\s*r(?:ibu|b)/i);
-    if (rbMatch) return { type: 'potongan_ongkir', value: parseInt(rbMatch[1]) * 1000 };
-    return { type: 'potongan_ongkir', value: val };
-  }
+  // Potongan ongkir X% (misal "Potongan Ongkir 20%")
+  const potPctMatch = name.match(/potongan\s*ongkir.*?(\d+)\s*%/);
+  if (potPctMatch) return { type: 'potongan_ongkir_persen', value: parseInt(potPctMatch[1]) };
 
-  // Diskon X%
+  // Potongan ongkir Rp X (misal "Potongan Ongkir 5rb")
+  const potRpMatch = name.match(/potongan\s*ongkir/);
+  if (potRpMatch) return { type: 'potongan_ongkir', value: parseNominal(name) };
+
+  // === DISKON PRODUK ===
+  // Diskon produk X% (misal "Diskon Produk 10%")
+  const discProdMatch = name.match(/diskon\s*produk.*?(\d+)\s*%/);
+  if (discProdMatch) return { type: 'diskon_produk_persen', value: parseInt(discProdMatch[1]) };
+
+  // Diskon X% (generic — apply ke ongkir untuk backward compat)
   const pctMatch = name.match(/diskon\s*(\d+)\s*%/i);
   if (pctMatch) return { type: 'diskon_persen', value: parseInt(pctMatch[1]) };
 
-  // Hadiah produk → manual handling by admin
-  if (/hadiah\s*produk/i.test(name)) return { type: 'hadiah_produk', value: 0 };
+  // === HADIAH / VOUCHER MANUAL ===
+  // Voucher listrik / token PLN / pulsa → admin kasih manual
+  if (/voucher|token|pulsa|listrik|pln|gopay|ovo|dana|e-?money/i.test(name)) {
+    return { type: 'voucher_manual', value: parseNominal(name), label: prizeName };
+  }
 
-  // Belum beruntung / coba lagi
-  if (/belum beruntung|coba lagi/i.test(name)) return { type: 'none', value: 0 };
+  // Hadiah produk → admin kirim manual (bonus produk gratis)
+  if (/hadiah|bonus|gratis\s*(produk|barang|item)/i.test(name)) return { type: 'hadiah_produk', value: 0, label: prizeName };
 
   return { type: 'unknown', value: 0 };
 }
@@ -85,11 +107,28 @@ function applyVoucherToOngkir(ongkirPromo, prizeName) {
       return 0;
     case 'potongan_ongkir':
       return Math.max(0, ongkirPromo - disc.value);
+    case 'potongan_ongkir_persen':
+      return Math.max(0, Math.round(ongkirPromo * (1 - disc.value / 100)));
     case 'diskon_persen':
       return Math.max(0, Math.round(ongkirPromo * (1 - disc.value / 100)));
     default:
       return ongkirPromo; // no discount
   }
+}
+
+/* ── Apply voucher discount to harga produk ── */
+function applyVoucherToHarga(hargaProduk, prizeName) {
+  const disc = parseVoucherDiscount(prizeName);
+  if (disc.type === 'diskon_produk_persen') {
+    return Math.max(0, Math.round(hargaProduk * (1 - disc.value / 100)));
+  }
+  return hargaProduk; // no discount on product price
+}
+
+/* ── Cek apakah voucher butuh handling manual oleh admin ── */
+function isManualVoucher(prizeName) {
+  const disc = parseVoucherDiscount(prizeName);
+  return disc.type === 'voucher_manual' || disc.type === 'hadiah_produk';
 }
 
 /* ── Redeem voucher — mark as used ── */
@@ -135,6 +174,8 @@ module.exports = {
   validateVoucher,
   parseVoucherDiscount,
   applyVoucherToOngkir,
+  applyVoucherToHarga,
+  isManualVoucher,
   redeemVoucher,
   getActiveVoucher,
 };
