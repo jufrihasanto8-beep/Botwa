@@ -411,7 +411,6 @@ module.exports = async function handler(req, res) {
       `?wa_status=eq.connected&wa_session_id=not.is.null&aktif=eq.true&select=id,wa_session_id`
     ).catch(() => []);
     const activeProductIds = activeProducts.map(p => p.id);
-    const activeSessionIds = new Set(activeProducts.map(p => p.wa_session_id));
 
     if (!activeProductIds.length) {
       return res.status(200).json({ ok: true, sent: 0, reason: 'no_active_sessions' });
@@ -420,169 +419,12 @@ module.exports = async function handler(req, res) {
     console.log(`[followup] ${activeProductIds.length} produk aktif`);
 
     // ═══════════════════════════════════════════════════
-    //  BAGIAN 1: Greeting real-time (pending 3 menit)
+    //  BAGIAN 1 (Greeting): Dipindah ke VPS worker memory (timer 3 menit)
+    //  BAGIAN 2 (Order Confirm FU): Dipindah ke VPS processor/followup-confirm.js
     // ═══════════════════════════════════════════════════
-    const GREETING_DELAY_MS = 3 * 60 * 1000;
-    const greetingCutoff = new Date(now.getTime() - 15 * 60 * 1000).toISOString();
-    const pendingConvs = await sbGet('conversations',
-      `?status=in.(baru,diproses)&created_at=gte.${greetingCutoff}${activeProductFilter}&select=id,user_id,state&limit=50`
-    ).catch(() => []);
-    const pendingGreetings = pendingConvs.filter(c => c.state?.pending_greeting?.created_at);
-
-    for (const conv of pendingGreetings) {
-      if (isTimeUp()) break;
-      const pg = conv.state.pending_greeting;
-      const elapsed = now.getTime() - new Date(pg.created_at).getTime();
-      if (elapsed < GREETING_DELAY_MS) continue;
-
-      const custMsgs = await sbGet('conv_messages',
-        `?conversation_id=eq.${conv.id}&role=eq.customer&limit=1`
-      ).catch(() => []);
-      if (custMsgs.length) {
-        await sbPatch('conversations', `?id=eq.${conv.id}`, {
-          state: { ...conv.state, pending_greeting: null },
-        }).catch(() => {});
-        continue;
-      }
-
-      if (pg.wa_session && !activeSessionIds.has(pg.wa_session)) continue;
-
-      // Claim dulu (atomic) — hapus pending_greeting SEBELUM kirim, cegah race condition
-      await sbPatch('conversations', `?id=eq.${conv.id}`, {
-        state: { ...conv.state, pending_greeting: null },
-      }).catch(() => {});
-
-      console.log(`[greeting] → ${pg.wa_number}`);
-      queueWA(pg.wa_session, pg.wa_number, pg.message, null, null, conv.id);
-      await sbPost('conv_messages', { conversation_id: conv.id, role: 'ai', isi: pg.message });
-      totalSent++;
-      details.push({ type: 'greeting', conv: conv.id });
-    }
-
-    // ═══════════════════════════════════════════════════
-    //  BAGIAN 2: Order Confirm Follow-up — bertahap
-    //
-    //  Stage 1: 30 menit  → soft reminder
-    //  Stage 2: 2 jam     → push lebih tegas
-    //  Stage 3: 6 jam     → last call hari ini
-    //  Stage 4: hari ke-2 → reminder besok
-    //  Stage 5: hari ke-3 → final, pintu terbuka
-    // ═══════════════════════════════════════════════════
-    const CONFIRM_FU_STAGES = [
-      { stage: 1, delayMs: 30 * 60 * 1000 },      // 30 menit
-      { stage: 2, delayMs: 2 * 60 * 60 * 1000 },   // 2 jam
-      { stage: 3, delayMs: 6 * 60 * 60 * 1000 },   // 6 jam
-      { stage: 4, delayMs: 24 * 60 * 60 * 1000 },  // 1 hari
-      { stage: 5, delayMs: 48 * 60 * 60 * 1000 },  // 2 hari (final)
-    ];
 
     const cutoff3d = new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000).toISOString();
     const cutoff30m = new Date(now.getTime() - 30 * 60 * 1000).toISOString();
-
-    const awaitingConvs = await sbGet('conversations',
-      `?status=in.(baru,diproses)&created_at=gte.${cutoff3d}&last_msg_at=lte.${cutoff30m}${activeProductFilter}` +
-      `&state->>awaiting_order_confirm=eq.true&state->>order_placed=neq.true` +
-      `&select=id,user_id,customer_id,product_id,state,last_msg_at&order=last_msg_at.asc&limit=200`
-    ).catch(() => []);
-
-    const eligibleAwaiting = awaitingConvs.filter(c => {
-      const state = c.state || {};
-      return state.awaiting_order_confirm && !state.order_placed && !state.is_cancelled;
-    });
-
-    if (eligibleAwaiting.length) {
-      const awCustMap = await batchFetchCustomers(eligibleAwaiting.map(c => c.customer_id));
-      const awProdMap = await batchFetchProducts(eligibleAwaiting.map(c => c.product_id).filter(Boolean));
-
-      for (const conv of eligibleAwaiting) {
-        if (isTimeUp()) break;
-
-        const state = conv.state || {};
-        const customer = awCustMap.get(conv.customer_id);
-        if (!customer) continue;
-        const jid = customer.reply_jid || customer.wa_number;
-        if (!jid) continue;
-
-        // Cek pesan terakhir harus dari bot (customer belum bales)
-        const lastMsgs = await sbGet('conv_messages',
-          `?conversation_id=eq.${conv.id}&order=created_at.desc&limit=1`
-        ).catch(() => []);
-        if (!lastMsgs.length || lastMsgs[0].role !== 'ai') continue;
-
-        // Hitung stage berikutnya berdasarkan order_confirmed_at
-        const confirmedAt = state.order_confirmed_at
-          ? new Date(state.order_confirmed_at).getTime()
-          : new Date(conv.last_msg_at).getTime(); // fallback: last_msg_at
-        const currentStage = state.confirm_fu_stage || 0;
-        const elapsed = now.getTime() - confirmedAt;
-
-        // Cari stage berikutnya yang eligible
-        const nextStageInfo = CONFIRM_FU_STAGES.find(s => s.stage > currentStage && elapsed >= s.delayMs);
-        if (!nextStageInfo) continue;
-
-        let productNama = '', csNama = 'Sari';
-        if (conv.product_id) {
-          const prod = awProdMap.get(conv.product_id);
-          productNama = prod?.nama || '';
-          csNama      = prod?.persona_cs_nama || 'Sari';
-        }
-
-        const snap      = state.order_snapshot || {};
-        const area      = snap.area || {};
-        const isTransfer = (snap.metode || 'COD').toLowerCase() === 'transfer';
-        const ekspLabel = (snap.ekspedisi || 'KURIR').toUpperCase();
-        const total     = isTransfer
-          ? (snap.harga || 0) + (snap.ongkirPromo || 0)
-          : (snap.harga || 0) + (snap.ongkirPromo || 0) + (snap.feeCOD || 0);
-        const fmt       = n => `Rp ${Number(n||0).toLocaleString('id-ID')}`;
-        const namaKak   = customer.nama && customer.nama !== customer.wa_number
-          ? customer.nama.split(' ')[0] : '';
-        const panggilan = namaKak ? `Kak ${namaKak}` : 'Kak';
-
-        // ── Generate pesan berbeda per stage ──
-        let reminderMsg = '';
-        const stg = nextStageInfo.stage;
-
-        if (isTransfer) {
-          // ── TRANSFER: minta bukti TF ──
-          if (stg === 1) {
-            reminderMsg = `${panggilan}, pesanannya sudah sesuai kak? 😊 Kalau sudah oke, langsung transfer aja ya ke rekening yang tadi. Ditunggu bukti TF-nya 🙏`;
-          } else if (stg === 2) {
-            reminderMsg = `${panggilan}, mau konfirmasi lagi kak soal pesanannya 😊 Totalnya ${fmt(total)} via ${ekspLabel}. Kalau sudah transfer, kirim bukti TF-nya ya biar bisa segera kami proses 🙏`;
-          } else if (stg === 3) {
-            reminderMsg = `${panggilan}, pesanannya masih kami hold ya kak. Kami siap proses kirim hari ini kalau bukti TF-nya masuk sebelum jam 3 sore 😊 Ditunggu ya kak 🙏`;
-          } else if (stg === 4) {
-            reminderMsg = `Halo ${panggilan}! Mau follow up soal pesanan kemarin ya kak 😊 Masih jadi order? Totalnya ${fmt(total)} via Transfer ${ekspLabel}. Kalau sudah transfer, langsung kirim bukti TF-nya ya kak 🙏`;
-          } else {
-            reminderMsg = `${panggilan}, ini terakhir kami follow up ya kak soal pesanannya 🙏 Kalau masih berminat, tinggal transfer ${fmt(total)} dan kirim bukti TF-nya. Kalau ada kendala, kabari aja kak, kami siap bantu 😊`;
-          }
-        } else {
-          // ── COD: minta konfirmasi order ──
-          if (stg === 1) {
-            reminderMsg = `${panggilan}, pesanannya sudah sesuai kak? 😊 Kalau sudah oke, tinggal konfirmasi biar bisa langsung kami proses kirim hari ini ya kak 🙏`;
-          } else if (stg === 2) {
-            reminderMsg = `${panggilan}, mau konfirmasi lagi ya kak 😊\n\n*${productNama || 'Pesanan'}* — ${snap.qty || 1} pcs\n*Total COD:* ${fmt(total)} via ${ekspLabel}\n\nSudah bener kak? Biar bisa langsung kami kirim 🙏`;
-          } else if (stg === 3) {
-            reminderMsg = `${panggilan}, pesanannya masih kami hold ya kak. Kalau mau dikirim hari ini, tinggal konfirmasi aja kak 😊 Kami siap proses 🙏`;
-          } else if (stg === 4) {
-            reminderMsg = `Halo ${panggilan}! Mau follow up soal pesanan kemarin ya kak 😊\n\n*${productNama || 'Produk'}* — ${snap.qty || 1} pcs\n*Total COD:* ${fmt(total)} via ${ekspLabel}\n\nMasih jadi dikirim kak? Tinggal konfirmasi aja ya 🙏`;
-          } else {
-            reminderMsg = `${panggilan}, ini terakhir kami follow up soal pesanannya ya kak 🙏 Kalau masih berminat, tinggal bilang "iya" aja dan langsung kami proses. Kalau ada yang mau diubah, kabari aja kak 😊`;
-          }
-        }
-
-        const waSession = await getWaSession(conv.user_id, conv.product_id);
-        queueWA(waSession, jid, reminderMsg, null, null, conv.id);
-        await sbPost('conv_messages', { conversation_id: conv.id, role: 'ai', isi: `[Konfirmasi FU Stage ${stg}${isTransfer ? ' - Transfer' : ' - COD'}] ${reminderMsg}` });
-        await sbPatch('conversations', `?id=eq.${conv.id}`, {
-          last_msg_at: now.toISOString(),
-          state: { ...state, confirm_fu_stage: stg, confirm_fu_at: now.toISOString() },
-        });
-        totalSent++;
-        details.push({ type: 'confirm_fu', stage: stg, conv: conv.id, customer: customer.nama, metode: isTransfer ? 'transfer' : 'cod' });
-        console.log(`[confirm-fu] Stage ${stg} → ${customer.nama || customer.wa_number} (${isTransfer ? 'TF' : 'COD'})`);
-      }
-    }
 
     // ═══════════════════════════════════════════════════
     //  BAGIAN 3: Stage-based Follow-up (queue system)
