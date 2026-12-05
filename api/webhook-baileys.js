@@ -282,11 +282,21 @@ module.exports = async function handler(req, res) {
                 },
                 {
                   type: 'text',
-                  text: `Analisa gambar ini. Kemungkinan tipenya:
-1. Bukti transfer/pembayaran bank
-2. KTP (Kartu Tanda Penduduk) Indonesia
-3. Screenshot/foto alamat pengiriman (dari app, chat, kertas, dll)
-4. Lainnya
+                  text: `Analisa gambar ini. Tentukan tipenya:
+
+1. "bukti_tf" — Bukti transfer/pembayaran bank. HARUS ada ciri-ciri JELAS seperti:
+   - Struk/receipt transfer bank (BCA, BRI, Mandiri, BNI, dll)
+   - Screenshot m-banking/e-banking yang menunjukkan transaksi berhasil
+   - Ada info: nominal transfer, nama bank, nomor rekening tujuan, status "berhasil/sukses"
+   - BUKAN: screenshot dashboard, laporan, tabel data, chat, website umum, atau gambar random yang kebetulan ada angka
+
+2. "ktp" — KTP (Kartu Tanda Penduduk) Indonesia
+
+3. "alamat" — Screenshot/foto yang mengandung alamat pengiriman (dari app e-commerce, chat, kertas, dll)
+
+4. "lainnya" — Gambar lain yang BUKAN bukti transfer, bukan KTP, bukan alamat. Contoh: screenshot dashboard, laporan, produk, chat biasa, meme, dll.
+
+PENTING: Kalau ragu apakah bukti transfer atau bukan → pilih "lainnya". Hanya pilih "bukti_tf" kalau JELAS terlihat struk/receipt transaksi bank.
 
 Rekening tujuan yang valid di sistem: ${userRekening || '(tidak ada)'}
 
@@ -294,7 +304,7 @@ Jawab dalam format JSON:
 {
   "tipe": "bukti_tf" atau "ktp" atau "alamat" atau "lainnya",
   "is_bukti_tf": true/false,
-  "keterangan": "penjelasan singkat",
+  "keterangan": "penjelasan singkat isi gambar",
   "bank": "nama bank pengirim jika ada",
   "nominal": "nominal transfer jika terbaca",
   "tanggal": "tanggal jika ada",
@@ -321,7 +331,7 @@ Jawab dalam format JSON:
 }
 
 Field "ktp" hanya diisi jika tipe = "ktp", selainnya null.
-Field "alamat_img" hanya diisi jika tipe = "alamat" (screenshot/foto yang mengandung alamat pengiriman), selainnya null.
+Field "alamat_img" hanya diisi jika tipe = "alamat", selainnya null.
 rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null jika tidak terbaca.`,
                 },
               ],
