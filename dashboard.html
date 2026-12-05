@@ -1443,7 +1443,7 @@ async function renderChat() {
   document.getElementById('ae-num').textContent  = formatPhone(activeCustomer?.wa_number);
 
   const msgs = await sbGet('conv_messages',
-    `?conversation_id=eq.${activeConvId}&order=created_at.asc&limit=200&select=id,role,isi,wamid,created_at`);
+    `?conversation_id=eq.${activeConvId}&order=created_at.asc&limit=200&select=id,role,isi,wamid,created_at,media`);
   lastMsgCount = msgs.length;
   lastMsgTimestamp = msgs.length ? msgs[msgs.length - 1].created_at : null;
 
@@ -1464,7 +1464,7 @@ async function renderChat() {
       area.insertAdjacentHTML('beforeend', `<div class="day-divider">${label}</div>`);
     }
     if (m.role === 'system') appendSystemNote(m.isi, m.created_at);
-    else appendBubble(m.role === 'customer' ? 'customer' : 'bot', m.isi, false, m.created_at, m.role, m.id, m.wamid);
+    else appendBubble(m.role === 'customer' ? 'customer' : 'bot', m.isi, false, m.created_at, m.role, m.id, m.wamid, m.media);
   });
   area.scrollTop = area.scrollHeight;
 
@@ -1523,7 +1523,7 @@ function appendSystemNote(text, ts=null) {
   area.scrollTop = area.scrollHeight;
 }
 
-function appendBubble(type, text, scroll=true, ts=null, role=null, msgId=null, wamid=null) {
+function appendBubble(type, text, scroll=true, ts=null, role=null, msgId=null, wamid=null, media=null) {
   const area = document.getElementById('messages-area');
   area.querySelector('.no-chat')?.remove();
   const div  = document.createElement('div');
@@ -1532,9 +1532,12 @@ function appendBubble(type, text, scroll=true, ts=null, role=null, msgId=null, w
   const t    = ts ? new Date(ts).toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Jakarta'}) : '';
   const nama = document.getElementById('ch-name').textContent;
   const label = role === 'cs' ? '👤 CS' : '🤖 AI Agent';
+  const imgHtml = media ? `<img src="${media}" style="max-width:240px;max-height:300px;border-radius:8px;cursor:pointer;display:block" onclick="window.open(this.src,'_blank')" onerror="this.style.display='none';this.nextElementSibling.style.display='none'"><a href="${media}" download style="display:inline-block;margin:4px 0 ${text && !text.startsWith('[') ? '6px' : '0'};font-size:11px;color:var(--accent);text-decoration:none" title="Download gambar">⬇ Download</a>` : '';
+  // Sembunyikan teks deskripsi gambar kalau ada image asli
+  const showText = media && /^\[(Gambar|KTP|Foto|image)/.test(text||'') ? '' : safe;
   if (type === 'customer') {
     div.innerHTML = `<div class="msg-av-s" style="background:${avatarColor(nama)}">${initials(nama)}</div>
-      <div class="msg-wrap"><div class="bubble">${safe}</div><div class="msg-meta">${t}</div></div>`;
+      <div class="msg-wrap"><div class="bubble">${imgHtml}${showText}</div><div class="msg-meta">${t}</div></div>`;
   } else {
     const canAct = wamid ? `
       <div class="msg-actions">
@@ -2117,7 +2120,7 @@ async function poll() {
         // Append hanya pesan baru
         msgs.forEach(m => {
           if (m.role === 'system') appendSystemNote(m.isi, m.created_at);
-          else appendBubble(m.role === 'customer' ? 'customer' : 'bot', m.isi, true, m.created_at, m.role);
+          else appendBubble(m.role === 'customer' ? 'customer' : 'bot', m.isi, true, m.created_at, m.role, m.id, m.wamid, m.media);
           lastMsgTimestamp = m.created_at;
           lastMsgCount++;
         });
