@@ -967,7 +967,7 @@ Jawab SATU KATA saja.` }],
           formCtx += `\n  → Wilayah SUDAH VALID: ${convState.wilayah_data.kelurahan}, ${convState.wilayah_data.kecamatan}, ${convState.wilayah_data.kabupaten}`;
           formCtx += `\n  → JANGAN tanya kelurahan/kecamatan/kabupaten lagi. Konfirmasi alamat lalu lanjut ke ongkir/metode bayar.`;
           formCtx += `\n  → Contoh: "Siap kak! Alamat pengiriman ke 📍 ${convState.form_alamat} ya — sudah benar kak? 🙏"`;
-        } else if (convState.wilayah_missing?.length) {
+        } else if (convState.wilayah_missing?.length && !convState.wilayah_data) {
           const missing = convState.wilayah_missing;
           formCtx += `\n  → Alamat dari form KURANG: ${missing.join(', ')} belum valid.`;
           formCtx += `\n  → Tampilkan alamat form, lalu tanya HANYA field yang kurang: "${missing.join(' & ')}"`;
