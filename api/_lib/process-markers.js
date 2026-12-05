@@ -782,8 +782,14 @@ ${ongkirInfo}`;
     // qty: prioritas ORDER_DATA > state.qty > convState.qty > paketPrioritas > fallback 1
     // orderDataParsed.qty bisa null kalau AI ga nulis qty di marker
     const paketPrio   = (product?.harga_bundling || []).find(p => p.prioritas);
-    const qty         = parseInt(orderDataParsed.qty || latestState.qty || convState.qty || paketPrio?.qty || 1) || 1;
-    if (paketPrio && qty !== 1) console.log(`[ORDER_CONFIRMED] qty=${qty} (paketPrio=${paketPrio.qty})`);
+    // Safeguard: kalau AI nulis qty=1 tapi produk punya paketPrio (misal 3 box) dan customer ga pernah bilang qty eksplisit → pakai paketPrio
+    let _orderQty = orderDataParsed.qty;
+    if (_orderQty === 1 && paketPrio?.qty > 1 && !latestState.qty && !convState.qty) {
+      console.log(`[ORDER_CONFIRMED] ⚠️ AI wrote qty=1 tapi paketPrio=${paketPrio.qty} & customer ga pilih qty eksplisit → override ke paketPrio`);
+      _orderQty = null; // biarkan fallback ke paketPrio
+    }
+    const qty         = parseInt(_orderQty || latestState.qty || convState.qty || paketPrio?.qty || 1) || 1;
+    if (paketPrio) console.log(`[ORDER_CONFIRMED] qty=${qty} (paketPrio=${paketPrio.qty}, orderData=${orderDataParsed.qty}, state=${latestState.qty || convState.qty})`);
     const alamat      = orderDataParsed.alamat  || latestState.alamat       || '-';
     const isCOD       = metode.toLowerCase() !== 'transfer';
 

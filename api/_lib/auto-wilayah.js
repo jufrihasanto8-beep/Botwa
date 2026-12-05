@@ -30,6 +30,10 @@ async function resolveWilayahPreClaude({
   let autoOngkirResult = null;
   let proposedWilayah = convState.proposed_wilayah;
 
+  // Default qty: state > paketPrioritas > 1 — dipakai di semua hitungOngkir calls
+  const _defaultPaketPrio = (product?.harga_bundling || []).find(p => p.prioritas);
+  const defaultQty = parseInt(convState.qty) || _defaultPaketPrio?.qty || 1;
+
   // ── WEBHOOK-LEVEL: Auto-search wilayah via tabel lokal wilayah_id ──
   const kelurahanBelumTerisi = !convState.ongkir?.area?.kelurahan || convState.pending_kecamatan;
   // Sinyal jelas: pesan customer mengandung kata geo eksplisit (kec, kab, desa, jalan, dll)
@@ -43,13 +47,67 @@ async function resolveWilayahPreClaude({
     hasGeoKeyword                           // customer langsung kirim alamat dgn kata geo
   );
 
-  if (perluSearchWilayah && message.length >= 3 && message.length <= 80 && !isConfirmation(message)) {
+  if (perluSearchWilayah && message.length >= 3 && message.length <= 300 && !isConfirmation(message)) {
     try {
       const pendingKec = convState.pending_kecamatan;
       let hasil;
 
-      if (pendingKec?.kecamatan) {
-        const kwClean = cleanKelInput(message);
+      // Pesan panjang (>80 char): pakai Haiku extract dulu, baru search dengan term terstruktur
+      let haikuExtracted = null;
+      if (message.length > 80 && hasGeoKeyword) {
+        haikuExtracted = await extractLokasiHaiku(message, aiKey, aiBase).catch(() => null);
+        console.log(`[wilayah] Long msg Haiku extract:`, haikuExtracted);
+        // Jika Haiku berhasil extract kelurahan+kecamatan, coba validate langsung
+        if (haikuExtracted?.kecamatan) {
+          const validasi = await validateWilayahDB(haikuExtracted);
+          if (validasi.valid) {
+            // Langsung resolve — semua data ada
+            const wd = validasi.row;
+            const wilayahStr = `${wd.kelurahan}, ${wd.kecamatan}, ${wd.kabupaten}, ${wd.provinsi}`;
+            if (customer?.id) {
+              const alamatArea = { ...(customer.alamat || {}), kelurahan: wd.kelurahan, kecamatan: wd.kecamatan, kabupaten: wd.kabupaten, provinsi: wd.provinsi };
+              await sbPatch('customers', `?id=eq.${customer.id}`, { alamat: alamatArea }).catch(() => {});
+              customer.alamat = alamatArea;
+            }
+            await updateConvState(conversation.id, { wilayah: wilayahStr, wilayah_data: wd, pending_kecamatan: null, proposed_wilayah: null, waiting_for_location: false });
+            convState.wilayah = wilayahStr;
+            convState.wilayah_data = wd;
+            convState.pending_kecamatan = null;
+            convState.waiting_for_location = false;
+
+            const ho = await hitungOngkir(wd, product, defaultQty, userMngAreaId).catch(() => null);
+            if (ho) {
+              await updateConvState(conversation.id, { ongkir: ho });
+              convState.ongkir = ho;
+              if (customer?.id) {
+                const al = { ...(customer.alamat || {}), kodepos: ho.area?.kodePos || '', ekspedisi: ho.ekspedisi, ongkirAsli: ho.ongkirAsli, ongkirPromo: ho.ongkirPromo, feeCOD: ho.feeCOD, harga: ho.harga };
+                await sbPatch('customers', `?id=eq.${customer.id}`, { alamat: al }).catch(() => {});
+                customer.alamat = al;
+              }
+              precomputedOngkir = ho;
+              precomputedFirst = wd;
+            } else {
+              pendingKecResolvedWilayah = wilayahStr;
+              history.push({ role: 'user', content: `[SISTEM] Wilayah: ${wilayahStr}. Konfirmasi ke customer dan tulis [WILAYAH_OK:${wilayahStr}] di akhir pesan.` });
+            }
+            console.log(`[wilayah] Long msg → langsung resolve: ${wilayahStr}`);
+            // Skip sisa blok cariWilayah
+            haikuExtracted = '__resolved__';
+          }
+        }
+      }
+
+      if (haikuExtracted === '__resolved__') {
+        // Already resolved above, skip
+      } else if (pendingKec?.kecamatan) {
+        // Untuk pending_kecamatan + pesan panjang: extract kelurahan dari Haiku result
+        let kwClean;
+        if (haikuExtracted?.kelurahan) {
+          kwClean = haikuExtracted.kelurahan.toLowerCase();
+          console.log(`[pendingKec] Long msg: Haiku extracted kelurahan "${kwClean}"`);
+        } else {
+          kwClean = cleanKelInput(message);
+        }
 
         const searchDiKec = async (kw) => {
           if (!kw || kw.length < 2) return [];
@@ -111,7 +169,14 @@ async function resolveWilayahPreClaude({
           hasil = await cariWilayah(kwClean || message, 5);
         }
       } else {
-        const kwGlobal = cleanKelInput(message);
+        // Untuk pesan panjang, pakai Haiku-extracted terms agar search lebih akurat
+        let kwGlobal;
+        if (haikuExtracted?.kecamatan) {
+          kwGlobal = [haikuExtracted.kelurahan, haikuExtracted.kecamatan, haikuExtracted.kabupaten].filter(Boolean).join(' ');
+          console.log(`[wilayah] Long msg: search with Haiku terms "${kwGlobal}"`);
+        } else {
+          kwGlobal = cleanKelInput(message);
+        }
         hasil = await cariWilayah(kwGlobal || message, 5);
       }
 
@@ -136,7 +201,7 @@ async function resolveWilayahPreClaude({
           convState.wilayah = wilayahKonfirm;
           convState.pending_kecamatan = null;
 
-          const hasilOngkir = await hitungOngkir(wilayahKonfirm, product, parseInt(convState.qty) || 1, userMngAreaId).catch(() => null);
+          const hasilOngkir = await hitungOngkir(wilayahKonfirm, product, defaultQty, userMngAreaId).catch(() => null);
           if (hasilOngkir) {
             await updateConvState(conversation.id, { ongkir: hasilOngkir, waiting_for_location: false });
             convState.ongkir = hasilOngkir;
@@ -178,7 +243,7 @@ async function resolveWilayahPreClaude({
             await updateConvState(conversation.id, { wilayah: wKonfirm, pending_kecamatan: null, proposed_wilayah: null });
             convState.wilayah = wKonfirm;
             convState.pending_kecamatan = null;
-            const ho = await hitungOngkir(wKonfirm, product, parseInt(convState.qty) || 1, userMngAreaId).catch(()=>null);
+            const ho = await hitungOngkir(wKonfirm, product, defaultQty, userMngAreaId).catch(()=>null);
             if (ho) {
               await updateConvState(conversation.id, { ongkir: ho });
               convState.ongkir = ho;
@@ -194,7 +259,8 @@ async function resolveWilayahPreClaude({
               history.push({ role:'user', content: `[SISTEM] Wilayah: ${wKonfirm}. Konfirmasi ke customer dan tulis [WILAYAH_OK:${wKonfirm}] di akhir pesan.` });
             }
           } else {
-            const kwCleanGlobal = cleanKelInput(message);
+            // Untuk pesan panjang, cleanKelInput menghasilkan noise. Pakai Haiku-extracted kelurahan jika ada
+            const kwCleanGlobal = (haikuExtracted?.kelurahan) ? haikuExtracted.kelurahan.toLowerCase() : cleanKelInput(message);
             const autoMatchKel = kelurahanList.find(kel => {
               const kelN = kel.toLowerCase().replace(/[^a-z0-9]/g, '');
               const kwN  = kwCleanGlobal.replace(/[^a-z0-9]/g, '');
@@ -215,7 +281,7 @@ async function resolveWilayahPreClaude({
               history.push({ role: 'user', content:
                 `[SISTEM] Sistem mendeteksi otomatis: Kelurahan ${autoMatchKel}, Kec. ${first.kecamatan}, ${first.kabupaten}, ${first.provinsi}. Konfirmasi ke customer dengan natural dan tulis [WILAYAH_OK:${wKonfirm}] di akhir pesan. Jangan tanya kelurahan lagi.`
               });
-              const ho = await hitungOngkir(wKonfirm, product, parseInt(convState.qty) || 1, userMngAreaId).catch(()=>null);
+              const ho = await hitungOngkir(wKonfirm, product, defaultQty, userMngAreaId).catch(()=>null);
               if (ho) {
                 await updateConvState(conversation.id, { ongkir: ho });
                 convState.ongkir = ho;
@@ -264,8 +330,9 @@ async function resolveWilayahPreClaude({
   }
 
   // ── WEBHOOK-LEVEL: Auto-trigger ongkir jika customer konfirmasi wilayah ──
-  // Deteksi lokasi dari pesan customer (hanya aktif kalau flag waiting_for_location nyala)
-  if (convState.waiting_for_location && !convState.ongkir && !convState.wilayah_data && !isConfirmation(message) && !(proposedWilayah && containsConfirmation(message))) {
+  // Deteksi lokasi dari pesan customer — aktif kalau waiting_for_location ATAU pesan panjang geo tanpa wilayah
+  const longGeoNeedResolve = hasGeoKeyword && message.length > 80 && !convState.wilayah && kelurahanBelumTerisi;
+  if ((convState.waiting_for_location || longGeoNeedResolve) && !convState.ongkir && !convState.wilayah_data && !isConfirmation(message) && !(proposedWilayah && containsConfirmation(message))) {
     console.log(`[location] waiting_for_location aktif, extract dari: "${message.slice(0,80)}"`);
     const lokasi = await extractLokasiHaiku(message, aiKey, aiBase);
     console.log(`[location] Haiku extract:`, lokasi);
@@ -284,7 +351,7 @@ async function resolveWilayahPreClaude({
       if (validasi.valid) {
         const wd = validasi.row;
         const wilayahStr = `${wd.kelurahan}, ${wd.kecamatan}, ${wd.kabupaten}, ${wd.provinsi}`;
-        const hasilOngkir = await hitungOngkir(wd, product, parseInt(convState.qty) || 1, userMngAreaId).catch(() => null);
+        const hasilOngkir = await hitungOngkir(wd, product, defaultQty, userMngAreaId).catch(() => null);
 
         const stateUpdate = {
           wilayah_data: wd, wilayah: wilayahStr,
@@ -330,7 +397,7 @@ async function resolveWilayahPreClaude({
   if (convState.wilayah_data && !convState.ongkir && containsConfirmation(message)) {
     console.log(`[autoOngkir] wilayah_data ada, trigger ongkir dari object bersih`);
     const wd = convState.wilayah_data;
-    const hasil = await hitungOngkir(wd, product, parseInt(convState.qty) || 1, userMngAreaId);
+    const hasil = await hitungOngkir(wd, product, defaultQty, userMngAreaId);
     if (hasil) {
       await updateConvState(conversation.id, { ongkir: hasil, proposed_wilayah: null, pending_kecamatan: null, waiting_for_location: false });
       convState.ongkir = hasil;
@@ -353,7 +420,7 @@ async function resolveWilayahPreClaude({
     const validasi = lokasiParsed ? await validateWilayahDB(lokasiParsed) : { valid: false };
 
     const ongkirInput = validasi.valid ? validasi.row : proposedWilayah;
-    const hasil = await hitungOngkir(ongkirInput, product, parseInt(convState.qty) || 1, userMngAreaId);
+    const hasil = await hitungOngkir(ongkirInput, product, defaultQty, userMngAreaId);
     if (hasil) {
       const wilayahStr = validasi.valid ? `${validasi.row.kelurahan}, ${validasi.row.kecamatan}, ${validasi.row.kabupaten}, ${validasi.row.provinsi}` : proposedWilayah;
       const stateUpdate = { wilayah: wilayahStr, proposed_wilayah: null, pending_kecamatan: null, ongkir: hasil, waiting_for_location: false };
@@ -437,7 +504,7 @@ async function resolveWilayahPreClaude({
       const alamatFinal = convState.alamat || convState.form_alamat || '';
       const namaFinal   = customer?.nama || '';
       const keluhanFinal = convState.keluhan || '-';
-      const qtyFinal    = parseInt(convState.qty) || 1;
+      const qtyFinal    = defaultQty;
       const metode      = pilihCOD ? 'COD' : 'Transfer';
 
       let hint;
