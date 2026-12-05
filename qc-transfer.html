@@ -490,6 +490,12 @@ async function doApprove(qcId, btn) {
   if (!confirm('ACC bukti transfer ini?')) return;
   btn.disabled = true;
   btn.textContent = 'Memproses...';
+  // Optimistic update — langsung ubah status di UI
+  const item = allData.find(d => d.id === qcId);
+  if (item) { item.qc_status = 'approved'; item.qc_at = new Date().toISOString(); }
+  document.getElementById('filter-status').value = 'all';
+  renderCards();
+  // Fire API di background
   try {
     const r = await fetch(API, {
       method: 'POST',
@@ -497,18 +503,9 @@ async function doApprove(qcId, btn) {
       body: JSON.stringify({ action: 'approve', qc_id: qcId }),
     });
     const j = await r.json();
-    if (j.ok) {
-      document.getElementById('filter-status').value = 'all';
-      loadData();
-    } else {
-      alert('Error: ' + (j.error || 'Gagal approve'));
-      btn.disabled = false;
-      btn.textContent = 'ACC';
-    }
+    if (!j.ok) alert('Error: ' + (j.error || 'Gagal approve'));
   } catch(e) {
     alert('Error: ' + e.message);
-    btn.disabled = false;
-    btn.textContent = 'ACC';
   }
 }
 
@@ -554,25 +551,15 @@ async function doDelete(qcId, btn) {
   if (!confirm('Hapus entry QC ini? Data akan dihapus permanen.')) return;
   btn.disabled = true;
   btn.textContent = '...';
-  try {
-    const r = await fetch(API, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'delete', qc_id: qcId }),
-    });
-    const j = await r.json();
-    if (j.ok) {
-      loadData();
-    } else {
-      alert('Error: ' + (j.error || 'Gagal hapus'));
-      btn.disabled = false;
-      btn.textContent = '🗑';
-    }
-  } catch(e) {
-    alert('Error: ' + e.message);
-    btn.disabled = false;
-    btn.textContent = '🗑';
-  }
+  // Hapus dari UI langsung (optimistic)
+  allData = allData.filter(d => d.id !== qcId);
+  renderCards();
+  // Fire API di background
+  fetch(API, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'delete', qc_id: qcId }),
+  }).catch(() => {});
 }
 
 // ── Lightbox ──
