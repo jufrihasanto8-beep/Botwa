@@ -555,19 +555,16 @@ async function doDelete(qcId, btn) {
   btn.disabled = true;
   btn.textContent = '...';
   try {
-    const qcItem = allData.find(d => d.id === qcId);
-    const r = await fetch(`${SB_URL}/rest/v1/transfer_qc?id=eq.${qcId}`, { method: 'DELETE', headers: sbH });
-    if (r.ok) {
-      // Reset awaiting_qc_tf di conversation supaya bisa terima bukti TF baru
-      if (qcItem?.conversation_id) {
-        await fetch(`${SB_URL}/rest/v1/rpc/merge_conv_state`, {
-          method: 'POST', headers: sbH,
-          body: JSON.stringify({ p_conv_id: qcItem.conversation_id, p_state: { awaiting_qc_tf: null, awaiting_bukti_tf: true } }),
-        }).catch(() => {});
-      }
+    const r = await fetch(API, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'delete', qc_id: qcId }),
+    });
+    const j = await r.json();
+    if (j.ok) {
       loadData();
     } else {
-      alert('Gagal hapus');
+      alert('Error: ' + (j.error || 'Gagal hapus'));
       btn.disabled = false;
       btn.textContent = '🗑';
     }
