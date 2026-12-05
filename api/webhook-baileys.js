@@ -1229,8 +1229,8 @@ Bank: ${imageAnalysis.bank || '?'} | Nominal: ${imageAnalysis.nominal || '?'}
 Bukti sudah masuk antrian QC. Beritahu customer bahwa bukti TF sudah diterima dan sedang dicek oleh tim finance.`;
         }
 
-        // ── QC Transfer: SEMUA bukti TF masuk antrian QC ──
-        if (convState.awaiting_bukti_tf || convState.order_snapshot) {
+        // ── QC Transfer: SEMUA bukti TF masuk antrian QC — tanpa syarat state ──
+        {
           try {
             // Upload bukti TF ke Supabase Storage
             let buktiUrl = null;
