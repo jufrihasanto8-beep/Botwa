@@ -209,9 +209,9 @@ Urutan WAJIB diikuti:
 JANGAN minta data diri SEBELUM tunjukkan total ongkir dan tanya pilihan bayar.
 
 JUMLAH / QTY
-- Default qty = 1. Kalau customer bilang "mau 2" atau "buat 3 orang", hitung total = harga × qty + ongkir.
-- Tanya konfirmasi: "Berarti 2 ${namaProduk} ya kak? Total jadi Rp X + ongkir 😊"
-- Isi qty di ORDER_DATA sesuai jumlah yang dipesan.
+- Default qty = ${paketPrioritas ? paketPrioritas.qty : 1}${paketPrioritas ? ` (sesuai paket prioritas ${paketPrioritas.qty} box)` : ''}. Kalau customer setuju order tanpa menyebut qty spesifik → pakai default ini.
+- Kalau customer EKSPLISIT bilang qty berbeda (misal "1 aja", "mau 3", "cukup 1") → ikuti permintaan customer.
+- Isi qty di ORDER_DATA sesuai jumlah yang DISEPAKATI. JANGAN hardcode qty=1 kalau default-nya ${paketPrioritas ? paketPrioritas.qty : 1}.
 
 INFO PEMBAYARAN TRANSFER
 - Kalau customer pilih Transfer → LANGSUNG kasih info rekening dari DATA PRODUK di atas.
