@@ -135,10 +135,10 @@ Isi field yang ada saja, kosongkan yang tidak disebutkan. Jangan mengarang.`;
     const res = await fetchWithTimeout(`${base}/v1/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({ model: 'claude-haiku-5-5', max_tokens: 80, messages: [{ role: 'user', content: prompt }] }),
+      body: JSON.stringify({ model: 'claude-haiku-5-5', max_tokens: 1024, messages: [{ role: 'user', content: prompt }] }),
     }, 10000);
     const data = await res.json();
-    const raw = data.content?.[0]?.text?.trim() || '';
+    const raw = (data.content?.find(b => b.type === 'text')?.text || '').trim();
     if (!raw || raw === 'null') return null;
     const parsed = JSON.parse(raw);
     if (!parsed.kecamatan && !parsed.kabupaten && !parsed.kelurahan) return null;
@@ -161,10 +161,10 @@ Jawab HANYA dengan nama kelurahan persis dari daftar di atas, atau "null" jika b
     const res = await fetchWithTimeout(`${base}/v1/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({ model: 'claude-haiku-5-5', max_tokens: 50, messages: [{ role: 'user', content: prompt }] }),
+      body: JSON.stringify({ model: 'claude-haiku-5-5', max_tokens: 1024, messages: [{ role: 'user', content: prompt }] }),
     }, 10000);
     const data = await res.json();
-    const raw = (data.content?.[0]?.text || '').trim().replace(/^["']|["']$/g, '');
+    const raw = (data.content?.find(b => b.type === 'text')?.text || '').trim().replace(/^["']|["']$/g, '');
     if (!raw || raw === 'null') return null;
     // Pastikan jawaban AI memang ada di candidates
     const matched = candidates.find(c => c.toLowerCase() === raw.toLowerCase());
