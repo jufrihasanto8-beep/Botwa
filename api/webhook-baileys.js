@@ -285,13 +285,14 @@ module.exports = async function handler(req, res) {
                   text: `Analisa gambar ini. Kemungkinan tipenya:
 1. Bukti transfer/pembayaran bank
 2. KTP (Kartu Tanda Penduduk) Indonesia
-3. Lainnya
+3. Screenshot/foto alamat pengiriman (dari app, chat, kertas, dll)
+4. Lainnya
 
 Rekening tujuan yang valid di sistem: ${userRekening || '(tidak ada)'}
 
 Jawab dalam format JSON:
 {
-  "tipe": "bukti_tf" atau "ktp" atau "lainnya",
+  "tipe": "bukti_tf" atau "ktp" atau "alamat" atau "lainnya",
   "is_bukti_tf": true/false,
   "keterangan": "penjelasan singkat",
   "bank": "nama bank pengirim jika ada",
@@ -306,10 +307,21 @@ Jawab dalam format JSON:
     "kecamatan": "nama kecamatan",
     "kota": "nama kota atau kabupaten",
     "provinsi": "nama provinsi"
+  },
+  "alamat_img": {
+    "nama": "nama penerima jika ada",
+    "hp": "nomor HP jika ada",
+    "alamat": "alamat lengkap (jalan, nomor, RT/RW, detail)",
+    "kelurahan": "kelurahan/desa jika ada",
+    "kecamatan": "kecamatan jika ada",
+    "kota": "kota/kabupaten jika ada",
+    "provinsi": "provinsi jika ada",
+    "kodepos": "kode pos jika ada"
   }
 }
 
 Field "ktp" hanya diisi jika tipe = "ktp", selainnya null.
+Field "alamat_img" hanya diisi jika tipe = "alamat" (screenshot/foto yang mengandung alamat pengiriman), selainnya null.
 rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null jika tidak terbaca.`,
                 },
               ],
@@ -330,6 +342,8 @@ rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null j
     const msgText = message || (imageAnalysis
       ? imageAnalysis.tipe === 'ktp'
         ? `[KTP terkirim — ${imageAnalysis.ktp?.nama || 'nama tidak terbaca'}]`
+        : imageAnalysis.tipe === 'alamat'
+        ? `[Foto alamat terkirim — ${imageAnalysis.alamat_img?.nama || ''} ${imageAnalysis.alamat_img?.kota || ''}]`.trim()
         : `[Gambar terkirim — ${imageAnalysis.is_bukti_tf ? `Bukti TF ${imageAnalysis.bank || ''} ${imageAnalysis.nominal || ''}`.trim() : 'Bukan bukti transfer'}]`
       : `[${messageType}]`);
     const savedMsg = await saveMessage(conversation.id, 'customer', msgText, msgId);
@@ -1131,6 +1145,65 @@ Provinsi : ${ktp.provinsi || '?'}
 ${ongkirInfo}
 
 Data sudah tersimpan. Konfirmasi ke customer bahwa data sudah tercatat, lanjutkan proses order (tanya metode bayar COD/Transfer jika belum).`;
+
+      } else if (imageAnalysis.tipe === 'alamat' && imageAnalysis.alamat_img) {
+        const aImg = imageAnalysis.alamat_img;
+        const wilayahImg = [aImg.kecamatan, aImg.kota, aImg.provinsi].filter(Boolean).join(', ');
+
+        // Update nama customer jika ada dan belum diset
+        if (aImg.nama && (!customer.nama || customer.nama === customer.wa_number)) {
+          await sbPatch('customers', `?id=eq.${customer.id}`, { nama: aImg.nama });
+        }
+
+        // Simpan alamat ke state
+        const alamatLengkap = [aImg.alamat, aImg.kelurahan, aImg.kecamatan, aImg.kota, aImg.provinsi].filter(Boolean).join(', ');
+        const stateAlamat = {};
+        if (alamatLengkap) stateAlamat.alamat = alamatLengkap;
+        if (aImg.alamat) stateAlamat.form_alamat = aImg.alamat;
+
+        // Hitung ongkir otomatis dari wilayah di gambar
+        let hasilAlamat = null;
+        if (wilayahImg && !convState.ongkir) {
+          hasilAlamat = await hitungOngkir(wilayahImg, product, parseInt(convState.qty) || 1, userMngAreaId).catch(() => null);
+          if (hasilAlamat) {
+            stateAlamat.wilayah = wilayahImg;
+            stateAlamat.ongkir  = hasilAlamat;
+            convState.ongkir  = hasilAlamat;
+            convState.wilayah = wilayahImg;
+            if (customer?.id && hasilAlamat.area?.kecamatan) {
+              const alamatBaru = {
+                ...(customer.alamat || {}),
+                jalan: aImg.alamat || '', kelurahan: hasilAlamat.area.kelurahan || aImg.kelurahan,
+                kecamatan: hasilAlamat.area.kecamatan, kabupaten: hasilAlamat.area.kota,
+                provinsi: hasilAlamat.area.provinsi, kodepos: hasilAlamat.area.kodePos || aImg.kodepos,
+                ekspedisi: hasilAlamat.ekspedisi, ongkirAsli: hasilAlamat.ongkirAsli,
+                ongkirPromo: hasilAlamat.ongkirPromo, feeCOD: hasilAlamat.feeCOD, harga: hasilAlamat.harga,
+              };
+              await sbPatch('customers', `?id=eq.${customer.id}`, { alamat: alamatBaru })
+                .catch(e => console.error('[ALAMAT_IMG] Gagal save customer.alamat:', e.message));
+              customer.alamat = alamatBaru;
+            }
+          }
+        }
+        if (Object.keys(stateAlamat).length) await updateConvState(conversation.id, stateAlamat);
+
+        const ongkirInfo = hasilAlamat
+          ? buildOngkirInjeksi(hasilAlamat, product, 'Ongkir sudah dihitung dari alamat di gambar. ')
+          : 'Wilayah tidak ditemukan di sistem ongkir — minta customer konfirmasi kota/kabupatennya.';
+
+        notif = `[SISTEM] Customer kirim foto/screenshot ALAMAT pengiriman ✅
+Nama     : ${aImg.nama || '?'}
+HP       : ${aImg.hp || '?'}
+Alamat   : ${aImg.alamat || '?'}
+Kel/Desa : ${aImg.kelurahan || '?'}
+Kecamatan: ${aImg.kecamatan || '?'}
+Kota/Kab : ${aImg.kota || '?'}
+Provinsi : ${aImg.provinsi || '?'}
+Kode Pos : ${aImg.kodepos || '?'}
+
+${ongkirInfo}
+
+Data sudah tersimpan. Konfirmasi ke customer bahwa alamat sudah tercatat, lanjutkan proses order (tanya metode bayar COD/Transfer jika belum).`;
 
       } else if (!imageAnalysis.is_bukti_tf) {
         notif = `[SISTEM] Customer kirim gambar tapi BUKAN bukti transfer. Keterangan: ${imageAnalysis.keterangan}. Minta dengan sopan kirim bukti transfer yang benar.`;
