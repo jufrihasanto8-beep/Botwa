@@ -11,7 +11,7 @@ const { sendWA } = require('./send');
 const { buildOngkirInjeksi } = require('./prompt-builder');
 const { buildCustomerConfirmMsg } = require('./order');
 const { extractProposedWilayah } = require('./media');
-const { applyVoucherToOngkir } = require('./voucher');
+const { applyVoucherToOngkir, applyVoucherToHarga } = require('./voucher');
 
 /**
  * Process all AI markers in rawReply and handle order confirmation flow.
@@ -862,9 +862,18 @@ ${ongkirInfo}`;
     // ── Apply voucher discount (kalau customer punya active_voucher) ──
     const activeVoucher = latestState.active_voucher;
     let ongkirBeforeVoucher = ongkirPromo;
-    if (activeVoucher?.disc && activeVoucher.disc.type !== 'none' && activeVoucher.disc.type !== 'hadiah_produk') {
+    let hargaBeforeVoucher = harga;
+    if (activeVoucher?.disc && activeVoucher.disc.type !== 'none' && activeVoucher.disc.type !== 'hadiah_produk' && activeVoucher.disc.type !== 'voucher_manual') {
+      // Apply diskon ongkir
       ongkirPromo = applyVoucherToOngkir(ongkirPromo, activeVoucher.prize_name);
-      console.log(`[ORDER_CONFIRMED] Voucher ${activeVoucher.code} applied: ongkir ${ongkirBeforeVoucher} → ${ongkirPromo} (${activeVoucher.prize_name})`);
+      if (ongkirBeforeVoucher !== ongkirPromo) {
+        console.log(`[ORDER_CONFIRMED] Voucher ${activeVoucher.code} ongkir: ${ongkirBeforeVoucher} → ${ongkirPromo} (${activeVoucher.prize_name})`);
+      }
+      // Apply diskon produk
+      harga = applyVoucherToHarga(harga, activeVoucher.prize_name);
+      if (hargaBeforeVoucher !== harga) {
+        console.log(`[ORDER_CONFIRMED] Voucher ${activeVoucher.code} harga: ${hargaBeforeVoucher} → ${harga} (${activeVoucher.prize_name})`);
+      }
     }
 
     // Recalculate feeCOD pakai harga bundling yang benar — Transfer selalu 0
@@ -909,9 +918,15 @@ ${ongkirInfo}`;
         rekening: !isCOD ? userRekening : null,
       });
       // Tambah info voucher kalau ada
-      if (activeVoucher?.code && ongkirBeforeVoucher !== ongkirPromo) {
-        const hemat = ongkirBeforeVoucher - ongkirPromo;
-        confirmMsg = confirmMsg.replace('Sudah bener kak?', `🎫 *Voucher ${activeVoucher.code}*: hemat Rp ${hemat.toLocaleString('id-ID')} ongkir!\n\nSudah bener kak?`);
+      if (activeVoucher?.code) {
+        const hematOngkir = ongkirBeforeVoucher - ongkirPromo;
+        const hematHarga = hargaBeforeVoucher - harga;
+        const hematParts = [];
+        if (hematOngkir > 0) hematParts.push(`hemat Rp ${hematOngkir.toLocaleString('id-ID')} ongkir`);
+        if (hematHarga > 0) hematParts.push(`hemat Rp ${hematHarga.toLocaleString('id-ID')} harga produk`);
+        if (hematParts.length) {
+          confirmMsg = confirmMsg.replace('Sudah bener kak?', `🎫 *Voucher ${activeVoucher.code}*: ${hematParts.join(' + ')}!\n\nSudah bener kak?`);
+        }
       }
       const { wamid: wamid_cm } = await sendWA(waSession, reply_jid, confirmMsg).catch(()=>({}));
       await saveMessage(conversation.id, 'ai', confirmMsg, wamid_cm);
