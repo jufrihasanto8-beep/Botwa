@@ -896,6 +896,24 @@ body.light #cm-overlay .btn-cancel-cm{background:#f8fafc;border-color:#e2e8f0;co
 .tf-btn-submit:hover{background:#2563eb}
 .tf-btn-submit:disabled{opacity:.5;cursor:not-allowed}
 </style>
+<!-- Edit Message Modal -->
+<div id="edit-msg-overlay" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;padding:20px" onclick="if(event.target===this)closeEditModal()">
+  <div style="background:var(--bg-card,#1e293b);border-radius:14px;width:480px;max-width:100%;box-shadow:0 20px 60px rgba(0,0,0,.5);overflow:hidden">
+    <div style="padding:16px 20px;border-bottom:1px solid rgba(255,255,255,.08);display:flex;align-items:center;justify-content:space-between">
+      <span style="font-size:15px;font-weight:700;color:var(--text,#f1f5f9)">✏️ Edit Pesan</span>
+      <button onclick="closeEditModal()" style="background:none;border:none;color:var(--text-dim,#94a3b8);font-size:20px;cursor:pointer;padding:0 4px">&times;</button>
+    </div>
+    <div style="padding:16px 20px">
+      <textarea id="edit-msg-textarea" rows="6" style="width:100%;background:var(--bg-main,#0f172a);border:1px solid rgba(255,255,255,.12);border-radius:8px;color:var(--text,#f1f5f9);font-size:14px;padding:12px;resize:vertical;min-height:120px;font-family:inherit;line-height:1.5" onkeydown="if(event.key==='Enter'&&event.ctrlKey){event.preventDefault();submitEditMsg()}"></textarea>
+      <div style="font-size:11px;color:var(--text-dim,#94a3b8);margin-top:6px">Ctrl+Enter untuk simpan</div>
+    </div>
+    <div style="padding:12px 20px;display:flex;gap:10px;justify-content:flex-end;border-top:1px solid rgba(255,255,255,.08)">
+      <button onclick="closeEditModal()" style="padding:8px 18px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:transparent;color:var(--text,#f1f5f9);font-size:13px;cursor:pointer">Batal</button>
+      <button id="edit-msg-submit" onclick="submitEditMsg()" style="padding:8px 18px;border-radius:8px;border:none;background:#3b82f6;color:#fff;font-size:13px;font-weight:700;cursor:pointer">Simpan</button>
+    </div>
+  </div>
+</div>
+
 <div id="tf-modal-overlay" class="tf-overlay" onclick="if(event.target===this)closeTFModal()">
   <div class="tf-box">
     <div class="tf-title">📎 Upload Bukti Transfer</div>
@@ -1584,12 +1602,29 @@ async function deleteWAMsg(msgId, wamid, btn) {
   }
 }
 
-async function editWAMsg(msgId, wamid, btn) {
+// ── Edit Message Modal ──
+let _editMsgState = null;
+function openEditModal(msgId, wamid, btn) {
   const bubble = btn.closest('.msg-wrap')?.querySelector('.bubble');
   const currentText = (bubble?.innerText || '').trim();
-  const newText = prompt('Edit pesan:', currentText);
-  if (!newText || newText === currentText) return;
-  btn.disabled = true; btn.textContent = '⏳';
+  _editMsgState = { msgId, wamid, btn, bubble, currentText };
+  const overlay = document.getElementById('edit-msg-overlay');
+  const textarea = document.getElementById('edit-msg-textarea');
+  textarea.value = currentText;
+  overlay.style.display = 'flex';
+  setTimeout(() => { textarea.focus(); textarea.setSelectionRange(textarea.value.length, textarea.value.length); }, 50);
+}
+function closeEditModal() {
+  document.getElementById('edit-msg-overlay').style.display = 'none';
+  _editMsgState = null;
+}
+async function submitEditMsg() {
+  if (!_editMsgState) return;
+  const { msgId, wamid, btn, bubble, currentText } = _editMsgState;
+  const newText = document.getElementById('edit-msg-textarea').value.trim();
+  if (!newText || newText === currentText) { closeEditModal(); return; }
+  const submitBtn = document.getElementById('edit-msg-submit');
+  submitBtn.disabled = true; submitBtn.textContent = 'Mengirim...';
   try {
     const waNum = activeCustomer?.reply_jid || activeCustomer?.wa_number;
     const r = await fetch('/api/baileys-proxy?path=/edit-msg', {
@@ -1599,23 +1634,23 @@ async function editWAMsg(msgId, wamid, btn) {
     });
     const d = await r.json();
     if (d.ok) {
-      // Update DB
       await fetch(`${window.SUPABASE_URL}/rest/v1/conv_messages?id=eq.${msgId}`, {
         method: 'PATCH',
         headers: { apikey: window.SUPABASE_ANON_KEY, Authorization: 'Bearer ' + window.SUPABASE_ANON_KEY, 'Content-Type': 'application/json' },
         body: JSON.stringify({ isi: newText }),
       });
-      // Update bubble UI
       if (bubble) bubble.innerHTML = newText.replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\n/g,'<br>');
-      btn.disabled = false; btn.textContent = '✏️';
+      closeEditModal();
     } else {
       alert('Gagal edit: ' + (d.error || 'unknown'));
-      btn.disabled = false; btn.textContent = '✏️';
     }
   } catch(e) {
     alert('Error: ' + e.message);
-    btn.disabled = false; btn.textContent = '✏️';
   }
+  submitBtn.disabled = false; submitBtn.textContent = 'Simpan';
+}
+async function editWAMsg(msgId, wamid, btn) {
+  openEditModal(msgId, wamid, btn);
 }
 
 function autoResize(el) { el.style.height='auto'; el.style.height=Math.min(el.scrollHeight,100)+'px'; }
