@@ -1647,21 +1647,31 @@ async function sendMsg() {
 async function generateGreeting() {
   if (!activeConvId || !activeCustomer) return showToast('Pilih percakapan dulu');
 
-  const nama = activeCustomer?.nama || 'Kak';
+  const namaRaw = activeCustomer?.nama || '';
+  // Sapaan: kalau nama sudah ada Bapak/Ibu/Pak/Bu → pakai langsung, kalau tidak → tambah "kak"
+  const hasHonorific = /^(bapak|ibu|pak|bu)\b/i.test(namaRaw);
+  const sapaan = namaRaw ? (hasHonorific ? namaRaw : `kak ${namaRaw}`) : 'kak';
+
   const prodNama = activeConv?.product_id
     ? ((await sbGet('products', `?id=eq.${activeConv.product_id}&select=nama&limit=1`).catch(()=>[]))[0]?.nama || '')
     : '';
+  const state = activeConv?.state || {};
+  const formAlamat = state.form_alamat || '';
+  const formProduk = state.form_produk || prodNama || '';
 
   // Cek apakah sudah ada pesan di conversation ini
   const msgs = await sbGet('conv_messages', `?conversation_id=eq.${activeConvId}&limit=1`);
 
   let greetText;
-  if (msgs.length === 0) {
-    greetText = prodNama
-      ? `Halo kak ${nama} 👋 Terima kasih sudah tertarik dengan ${prodNama} ya kak! Ada yang bisa kami bantu? 😊`
-      : `Halo kak ${nama} 👋 Ada yang bisa kami bantu? 😊`;
+  if (msgs.length === 0 && formProduk) {
+    // Form lead baru — greeting lengkap
+    greetText = `Halo ${sapaan} 👋\n\nPerkenalkan, saya CS dari ${formProduk}. Terima kasih sudah mengisi form pemesanannya ya kak!`;
+    if (formAlamat) greetText += `\n\nSaya konfirmasi data pesanannya:\n📍 Alamat: ${formAlamat}`;
+    greetText += `\n\nApakah datanya sudah benar kak? 😊`;
+  } else if (msgs.length === 0) {
+    greetText = `Halo ${sapaan} 👋 Ada yang bisa kami bantu? 😊`;
   } else {
-    greetText = `Halo kak ${nama} 👋 Maaf sebelumnya, ada kendala teknis di sistem kami. Ada yang bisa kami bantu kak? 😊`;
+    greetText = `Halo ${sapaan} 👋 Maaf sebelumnya ada kendala teknis di sistem kami. Ada yang bisa kami bantu kak? 😊`;
   }
 
   // Isi ke textarea, CS bisa edit lalu kirim manual
