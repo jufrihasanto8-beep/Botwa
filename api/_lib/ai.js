@@ -27,6 +27,30 @@ function resolveAI(product, userAnthropicKey) {
   return { key: null, base: ANTHROPIC_BASE, fallback: null };
 }
 
+/* ── STRIP THINKING LEAK — hapus reasoning yang bocor ke output ── */
+function stripThinkingLeak(text) {
+  if (!text) return text;
+
+  // Kalau ada "Final answer:" → pakai teks setelahnya saja (itu jawaban yang sudah direvisi)
+  const finalMatch = text.match(/\n\n\s*Final answer:\s*\n+([\s\S]+)$/i);
+  if (finalMatch) {
+    const final = finalMatch[1].trim();
+    if (final.length >= 10) {
+      console.log(`[stripThinking] Pakai "Final answer" (${text.length} → ${final.length} chars)`);
+      return final;
+    }
+  }
+
+  // Strip pola thinking: "Wait,", "Let me think", "Actually,", "Hmm,", dll
+  const thinkingPattern = /\n\n(?:Wait|Actually|Hmm|Let me|I need to|I should|I think|No,|Also,|Hold on|Okay so|The aturan|However,|But wait)[^\n]*(?:\n(?![\n])[^\n]*)*/gi;
+  let cleaned = text.replace(thinkingPattern, '');
+  cleaned = cleaned.replace(/\n{3,}/g, '\n\n').trim();
+  if (cleaned !== text) {
+    console.log(`[stripThinking] Stripped ${text.length - cleaned.length} chars of leaked reasoning`);
+  }
+  return cleaned;
+}
+
 /* ── CALL CLAUDE ──────────────────────────────────────────── */
 async function callClaude(systemPrompt, messages, model = 'claude-haiku-5-5', apiKey = null, baseUrl = null, fallback = null) {
   const key = apiKey;
@@ -55,7 +79,7 @@ async function callClaude(systemPrompt, messages, model = 'claude-haiku-5-5', ap
       console.log(`[callClaude] Primary error: ${data.error.message || data.error.type}`);
     } else {
       const textBlock = data.content?.find(b => b.type === 'text');
-      if (textBlock?.text) return textBlock.text;
+      if (textBlock?.text) return stripThinkingLeak(textBlock.text);
       console.log(`[callClaude] Empty response, content:`, JSON.stringify(data.content?.map(b => b.type)));
     }
   } catch (e) {
@@ -88,7 +112,7 @@ async function callClaude(systemPrompt, messages, model = 'claude-haiku-5-5', ap
       const textBlock = data.content?.find(b => b.type === 'text');
       if (textBlock?.text) {
         console.log(`[callClaude] ✅ Fallback berhasil`);
-        return textBlock.text;
+        return stripThinkingLeak(textBlock.text);
       }
     } catch (e) {
       console.log(`[callClaude] Fallback exception: ${e.message}`);
