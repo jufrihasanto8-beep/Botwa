@@ -338,6 +338,13 @@ rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null j
       }
     }
 
+    // ── Fallback: image tapi media gagal download → tetap handle ──
+    let imageDownloadFailed = false;
+    if (messageType === 'image' && !imageAnalysis) {
+      imageDownloadFailed = true;
+      console.warn(`[webhook] Image tanpa mediaUrl/analysis — download gagal di worker`);
+    }
+
     // ── Simpan pesan masuk ─────────────────────────────────────
     const msgText = message || (imageAnalysis
       ? imageAnalysis.tipe === 'ktp'
@@ -1328,6 +1335,67 @@ Bukti sudah masuk antrian QC. Beritahu customer bahwa bukti TF sudah diterima da
         }
       }
       history.push({ role: 'user', content: notif });
+    }
+
+    // ── Fallback: image gagal download tapi awaiting bukti TF → masukkan QC tanpa gambar ──
+    if (imageDownloadFailed && !imageAnalysis) {
+      if (convState.awaiting_bukti_tf || convState.order_snapshot) {
+        console.log(`[qc-tf-fallback] Image gagal download, awaiting_bukti_tf=true → insert QC tanpa gambar`);
+        try {
+          const snap       = convState.order_snapshot || {};
+          const ongkirSnap = convState.ongkir || {};
+          const qtySnap    = parseInt(snap.qty || convState.qty || 1) || 1;
+          const hargaSnap  = snap.harga || product?.harga || 0;
+          const ongkirPromoSnap = ongkirSnap.ongkirPromo ?? snap.ongkirPromo ?? 0;
+          const totalSnap  = hargaSnap + ongkirPromoSnap;
+
+          const qcData = {
+            user_id:          userId,
+            customer_id:      customer?.id || null,
+            conversation_id:  conversation.id,
+            product_id:       product?.id || null,
+            bukti_url:        null,
+            nominal:          null,
+            bank:             null,
+            tanggal_tf:       null,
+            rekening_tujuan:  null,
+            order_snapshot: { ...snap, ongkir: ongkirSnap, alamat: snap.alamat || convState.alamat || '', keluhan: snap.keluhan || convState.keluhan || '', ekspedisi: snap.ekspedisi || ongkirSnap.ekspedisi || '', ongkirAsli: snap.ongkirAsli || ongkirSnap.ongkirAsli || 0, ongkirPromo: ongkirPromoSnap, harga: hargaSnap, area: ongkirSnap.area || null },
+            customer_nama:    customer?.nama || '',
+            customer_phone:   (customer?.wa_number || '').replace(/^62/, '0'),
+            product_nama:     product?.nama || '',
+            qty:              qtySnap,
+            total:            totalSnap,
+            qc_status:        'pending',
+            qc_note:          'Bukti TF gagal download — minta customer kirim ulang',
+          };
+
+          const existingQC = await sbGet('transfer_qc', `?conversation_id=eq.${conversation.id}&qc_status=eq.pending&limit=1`).catch(() => []);
+          if (existingQC.length) {
+            await sbPatch('transfer_qc', `?id=eq.${existingQC[0].id}`, { ...qcData, created_at: new Date().toISOString() });
+            console.log(`[qc-tf-fallback] Updated existing QC ${existingQC[0].id}`);
+          } else {
+            await sbPost('transfer_qc', qcData);
+            console.log(`[qc-tf-fallback] Insert QC tanpa gambar OK`);
+          }
+
+          await updateConvState(conversation.id, { awaiting_qc_tf: true });
+
+          // Notif ke grup QC — info gambar gagal, minta tim kirim manual
+          if (QC_GROUP_JID) {
+            const qcNotif = `📋 *Bukti TF Baru*\nNama: ${customer?.nama || '-'}\nHP: ${(customer?.wa_number || '').replace(/^62/, '0')}\nProduk: ${product?.nama || '-'} x${qtySnap}\nTotal: Rp ${totalSnap.toLocaleString('id-ID')}\n\n⚠️ *Gambar tidak berhasil disimpan*\nTolong kirim bukti TF-nya manual ke group ini ya\n\nCek di:\nhttps://csadsy.vercel.app/qc-transfer`;
+            await sendWA(waSession, QC_GROUP_JID, qcNotif, true).catch(() => {});
+          }
+
+          // Hint ke Claude: bukti sudah diterima, jangan minta kirim ulang
+          history.push({ role: 'user', content: `[SISTEM] Customer kirim bukti transfer. Bukti sudah masuk antrian QC dan sedang dicek oleh tim finance. Konfirmasi ke customer bahwa bukti TF sudah diterima dan pesanan sedang diproses.` });
+        } catch(e) {
+          console.error('[qc-tf-fallback] Error:', e.message);
+          history.push({ role: 'user', content: `[SISTEM] Customer kirim bukti transfer. Konfirmasi ke customer bahwa bukti TF sudah diterima dan sedang dicek oleh tim finance.` });
+        }
+      } else {
+        // Bukan awaiting_bukti_tf → general fallback, minta kirim ulang secara halus
+        history.push({ role: 'user', content: `[SISTEM] Customer kirim gambar tapi gagal diproses. Minta customer kirim ulang gambarnya dengan sopan, tanpa bilang error teknis.` });
+      }
     }
 
     // ── Hint ke Claude jika auto-load ongkir baru berhasil → suruh tampilkan total ──
