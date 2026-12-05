@@ -16,7 +16,7 @@ const { buildCustomerConfirmMsg, handleCODClosing } = require('./_lib/order');
 const { processMarkers } = require('./_lib/process-markers');
 const { getChatModel } = require('./_lib/source-config');
 const { resolveWilayahPreClaude } = require('./_lib/auto-wilayah');
-const { detectVoucher, validateVoucher, parseVoucherDiscount, getActiveVoucher, redeemVoucher, applyVoucherToOngkir } = require('./_lib/voucher');
+const { detectVoucher, validateVoucher, parseVoucherDiscount, getActiveVoucher, redeemVoucher, applyVoucherToOngkir, applyVoucherToHarga, isManualVoucher } = require('./_lib/voucher');
 
 const WEBHOOK_SECRET     = process.env.WEBHOOK_SECRET;
 const WA_GROUP_JID       = process.env.WA_GROUP_JID;
@@ -436,14 +436,33 @@ rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null j
         const disc = parseVoucherDiscount(vResult.voucher.prize_name);
         const discLabel = disc.type === 'gratis_ongkir' ? 'Gratis Ongkir'
           : disc.type === 'potongan_ongkir' ? `Potongan Ongkir Rp${disc.value.toLocaleString('id-ID')}`
+          : disc.type === 'potongan_ongkir_persen' ? `Potongan Ongkir ${disc.value}%`
+          : disc.type === 'diskon_produk_persen' ? `Diskon Produk ${disc.value}%`
           : disc.type === 'diskon_persen' ? `Diskon ${disc.value}%`
-          : disc.type === 'hadiah_produk' ? 'Hadiah Produk Spesial'
+          : disc.type === 'voucher_manual' ? vResult.voucher.prize_name
+          : disc.type === 'hadiah_produk' ? vResult.voucher.prize_name
           : vResult.voucher.prize_name;
-        // Simpan voucher di conv state untuk dipakai saat closing
+
+        // Voucher manual (token listrik, pulsa, hadiah produk) → notif admin, langsung redeem
+        if (isManualVoucher(vResult.voucher.prize_name)) {
+          await redeemVoucher(voucherCode, null);
+          const replyManual = `✅ Voucher *${voucherCode}* berhasil diklaim kak! 🎉\n\nHadiah: *${discLabel}*\nTim kami akan segera memproses hadiah kakak ya, mohon ditunggu 🙏`;
+          const { wamid: wamid_vm } = await sendWA(waSession, reply_jid, replyManual).catch(() => ({}));
+          await saveMessage(conversation.id, 'ai', replyManual, wamid_vm);
+          // Notif admin via group WA
+          if (WA_GROUP_JID) {
+            const namaCustomer = customer?.nama || customer?.wa_number || '-';
+            const notifAdmin = `🎁 *KLAIM HADIAH SPIN WHEEL*\n\nCustomer: ${namaCustomer}\nHP: ${customer?.wa_number || '-'}\nKode: ${voucherCode}\nHadiah: *${discLabel}*\n\nMohon segera diproses ya! 🙏`;
+            await sendWA(waSession, WA_GROUP_JID, notifAdmin).catch(() => {});
+          }
+          return res.status(200).json({ ok: true, action: 'voucher_manual_claimed' });
+        }
+
+        // Voucher auto (diskon ongkir, diskon produk) → simpan di conv state
         await updateConvState(conversation.id, {
           active_voucher: { code: voucherCode, prize_name: vResult.voucher.prize_name, prize_emoji: vResult.voucher.prize_emoji, disc },
         });
-        const replyVoucher = `✅ Voucher *${voucherCode}* berhasil diklaim kak! 🎉\n\nHadiah: *${discLabel}*\nVoucher akan otomatis diterapkan di pesanan kamu berikutnya ya kak 😊`;
+        const replyVoucher = `✅ Voucher *${voucherCode}* berhasil diklaim kak! 🎉\n\nHadiah: *${discLabel}*\nVoucher akan otomatis diterapkan di pesanan kakak berikutnya ya 😊`;
         const { wamid: wamid_v } = await sendWA(waSession, reply_jid, replyVoucher).catch(() => ({}));
         await saveMessage(conversation.id, 'ai', replyVoucher, wamid_v);
         return res.status(200).json({ ok: true, action: 'voucher_claimed' });
@@ -1020,7 +1039,9 @@ Jawab SATU KATA saja.` }],
     // Inject konteks voucher aktif
     if (convState.active_voucher?.code) {
       const av = convState.active_voucher;
-      systemPrompt += `\n\n[SISTEM - VOUCHER] Customer punya voucher aktif: ${av.code} (${av.prize_name}). Voucher ini akan otomatis diterapkan saat order. Kalau customer tanya soal voucher, bilang voucher sudah tercatat dan akan dipotong dari ongkir saat order.`;
+      const avDisc = av.disc || {};
+      const voucherInfo = avDisc.type === 'diskon_produk_persen' ? `dipotong ${avDisc.value}% dari harga produk` : 'dipotong dari ongkir';
+      systemPrompt += `\n\n[SISTEM - VOUCHER] Customer punya voucher aktif: ${av.code} (${av.prize_name}). Voucher ini akan otomatis diterapkan saat order (${voucherInfo}). Kalau customer tanya soal voucher, bilang voucher sudah tercatat dan akan otomatis dipotong saat order.`;
     }
 
     // Inject konteks awaiting bukti TF — customer sudah confirm order transfer, tinggal kirim bukti
