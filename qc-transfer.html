@@ -616,7 +616,7 @@ async function openChat(conversationId, customerId, nama, phone) {
       }
       const time = dt.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' });
       const safe = (m.isi || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-      const imgHtml = m.media ? `<img src="${m.media}" style="max-width:220px;max-height:280px;border-radius:8px;display:block;margin-bottom:4px;cursor:pointer" onclick="window.open(this.src,'_blank')" onerror="this.style.display='none'">` : '';
+      const imgHtml = m.media ? `<img src="${m.media}" style="max-width:220px;max-height:280px;border-radius:8px;display:block;margin-bottom:4px;cursor:zoom-in" onclick="event.stopPropagation();openImgPreview(this.src)" onerror="this.style.display='none'">` : '';
       const showText = m.media && /^\[(Gambar|KTP|Foto|image)/i.test(m.isi || '') ? '' : safe;
 
       if (m.role === 'system') {
@@ -673,6 +673,20 @@ function toggleTheme() {
 (function initTheme() {
   if (document.body.classList.contains('light')) document.getElementById('theme-btn').innerHTML = '&#x2600;';
 })();
+
+function openImgPreview(src) {
+  const ov = document.getElementById('img-preview-overlay');
+  document.getElementById('img-preview-img').src = src;
+  ov.style.display = 'flex';
+}
+function closeImgPreview() {
+  const ov = document.getElementById('img-preview-overlay');
+  ov.style.display = 'none';
+  document.getElementById('img-preview-img').src = '';
+}
 </script>
+<div id="img-preview-overlay" onclick="closeImgPreview()" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.85);align-items:center;justify-content:center;cursor:zoom-out">
+  <img id="img-preview-img" style="max-width:90vw;max-height:90vh;border-radius:8px;box-shadow:0 8px 40px rgba(0,0,0,.5)">
+</div>
 </body>
 </html>
