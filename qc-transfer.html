@@ -598,7 +598,7 @@ async function openChat(conversationId, customerId, nama, phone) {
     }
 
     const msgs = await sbFetch('conv_messages',
-      `?conversation_id=eq.${convId}&order=created_at.asc&limit=300&select=role,isi,created_at`);
+      `?conversation_id=eq.${convId}&order=created_at.asc&limit=300&select=role,isi,created_at,media`);
 
     if (!msgs || !msgs.length) {
       body.innerHTML = '<div class="chat-empty">Tidak ada pesan ditemukan.</div>';
@@ -616,15 +616,17 @@ async function openChat(conversationId, customerId, nama, phone) {
       }
       const time = dt.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' });
       const safe = (m.isi || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const imgHtml = m.media ? `<img src="${m.media}" style="max-width:220px;max-height:280px;border-radius:8px;display:block;margin-bottom:4px;cursor:pointer" onclick="window.open(this.src,'_blank')" onerror="this.style.display='none'">` : '';
+      const showText = m.media && /^\[(Gambar|KTP|Foto|image)/i.test(m.isi || '') ? '' : safe;
 
       if (m.role === 'system') {
-        html += `<div class="chat-row from-system"><div class="chat-bubble">${safe}</div></div>`;
+        html += `<div class="chat-row from-system"><div class="chat-bubble">${imgHtml}${showText}</div></div>`;
       } else if (m.role === 'customer') {
-        html += `<div class="chat-row from-customer"><div class="chat-bubble">${safe}<span class="chat-time-inline">${time}</span></div></div>`;
+        html += `<div class="chat-row from-customer"><div class="chat-bubble">${imgHtml}${showText}<span class="chat-time-inline">${time}</span></div></div>`;
       } else {
         const label = m.role === 'cs' ? 'CS' : 'AI';
         const cls   = m.role === 'cs' ? 'cs' : 'ai';
-        html += `<div class="chat-row from-bot"><div class="chat-bubble"><span class="chat-label ${cls}">${label}</span>${safe}<span class="chat-time-inline chat-time-bot">${time}</span></div></div>`;
+        html += `<div class="chat-row from-bot"><div class="chat-bubble"><span class="chat-label ${cls}">${label}</span>${imgHtml}${showText}<span class="chat-time-inline chat-time-bot">${time}</span></div></div>`;
       }
     });
 
