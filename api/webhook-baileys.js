@@ -40,6 +40,14 @@ module.exports = async function handler(req, res) {
       return res.status(200).json({ ok: false, reason: 'invalid_secret' });
     }
 
+    // ── Pesan grup → Bot Grup ADSY (bukan alur CS customer) ──
+    if (body.is_group) {
+      const { handleGroupMessage } = require('./_lib/group-bot');
+      const result = await handleGroupMessage(body).catch(e => ({ error: e.message }));
+      console.log('[group-bot]', JSON.stringify(result));
+      return res.status(200).json({ ok: true, group: result });
+    }
+
     const reply_jid   = body.reply_jid || normalizeWA(body.wa_number || ''); // untuk kirim WA (LID atau normal)
     const wa_number   = normalizeWA(body.wa_number || '');                  // nomor asli untuk disimpan ke customer
     const pushName    = body.push_name || wa_number;
