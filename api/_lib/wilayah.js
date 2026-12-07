@@ -61,22 +61,56 @@ function normalizeAngkaWilayah(str) {
 // Terima object dari Haiku extract, validasi & lengkapi dari DB
 // Return: { valid: true, row: {kelurahan,kecamatan,kabupaten,provinsi}, missing: [] }
 //    atau { valid: false, row: partial|null, missing: ['kelurahan'|'kecamatan'|'kabupaten'], candidates: [...] }
+// Buang prefix administratif yang sering beda tulis antara customer & DB
+// "Kota Administrasi Jakarta Timur" / "Kota Jakarta Timur" / "Kab. Bantul" → "Jakarta Timur" / "Bantul"
+function stripPrefixWilayah(s) {
+  return String(s || '').trim()
+    .replace(/^(kota\s+administrasi|kota\s+adm\.?|kabupaten\s+administrasi|kab\.?\s+adm\.?|kabupaten|kab\.?|kota|kelurahan|kel\.?|desa|ds\.?|kecamatan|kec\.?)\s+/i, '')
+    .trim();
+}
+
+// Pola ilike PostgREST yang toleran spasi & tanda baca: "Kramat Jati" → "Kramat*Jati"
+// sehingga cocok dengan "Kramatjati" maupun "Kramat Jati" di DB (tetap harus cocok dari awal sampai akhir)
+function ilikePola(s) {
+  const tokens = String(s || '').split(/[^A-Za-z0-9]+/).filter(Boolean);
+  return tokens.map(encodeURIComponent).join('*');
+}
+
+// Wrapper: kalau row DB cocok lewat pencocokan longgar (ejaan beda spasi, misal input "Kramat Jati" vs DB "Kramatjati"),
+// simpan ejaan dari customer di row.ejaan_input — dipakai hitungOngkir sebagai keyword tambahan ke Mengantar
 async function validateWilayahDB(lokasi) {
+  const hasil = await _validateWilayahDB(lokasi);
+  if (hasil?.valid && hasil.row && lokasi) {
+    const rapat = x => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const inputs = [lokasi.kelurahan, lokasi.kecamatan].map(x => stripPrefixWilayah(x)).filter(Boolean);
+    const ejaan = {};
+    for (const field of ['kelurahan', 'kecamatan']) {
+      const dbVal = hasil.row[field] || '';
+      const cocok = inputs.find(i => rapat(i) === rapat(dbVal) && i.toLowerCase() !== dbVal.toLowerCase());
+      if (cocok) ejaan[field] = cocok;
+    }
+    if (Object.keys(ejaan).length) hasil.row = { ...hasil.row, ejaan_input: ejaan };
+  }
+  return hasil;
+}
+
+async function _validateWilayahDB(lokasi) {
   if (!lokasi) return { valid: false, row: null, missing: ['kelurahan','kecamatan','kabupaten'] };
   // Normalisasi angka → huruf (1→Satu, 2→Dua, dst) karena DB pakai huruf
-  const kel = normalizeAngkaWilayah((lokasi.kelurahan || '').trim());
-  const kec = normalizeAngkaWilayah((lokasi.kecamatan || '').trim());
-  const kab = (lokasi.kabupaten || '').trim(); // kabupaten jarang pakai angka
+  // + toleran spasi/tanda baca/prefix (Kramat Jati = Kramatjati, Kota Jakarta Timur = Kota Administrasi Jakarta Timur)
+  const kel = ilikePola(normalizeAngkaWilayah(stripPrefixWilayah(lokasi.kelurahan)));
+  const kec = ilikePola(normalizeAngkaWilayah(stripPrefixWilayah(lokasi.kecamatan)));
+  const kab = ilikePola(stripPrefixWilayah(lokasi.kabupaten)); // kabupaten jarang pakai angka
 
   // Case 1: ketiga field ada → cek exact match di DB
   if (kel && kec && kab) {
     const exact = await sbGet('wilayah_id',
-      `?kelurahan=ilike.${encodeURIComponent(kel)}&kecamatan=ilike.${encodeURIComponent(kec)}&kabupaten=ilike.*${encodeURIComponent(kab)}*&select=kelurahan,kecamatan,kabupaten,provinsi&limit=1`
+      `?kelurahan=ilike.${kel}&kecamatan=ilike.${kec}&kabupaten=ilike.*${kab}*&select=kelurahan,kecamatan,kabupaten,provinsi&limit=1`
     ).catch(() => []);
     if (exact.length) return { valid: true, row: exact[0], missing: [] };
     // Mungkin kelurahan typo → coba kec+kab aja, nanti tanya kelurahan
     const kecKab = await sbGet('wilayah_id',
-      `?kecamatan=ilike.${encodeURIComponent(kec)}&kabupaten=ilike.*${encodeURIComponent(kab)}*&select=kelurahan,kecamatan,kabupaten,provinsi&limit=20`
+      `?kecamatan=ilike.${kec}&kabupaten=ilike.*${kab}*&select=kelurahan,kecamatan,kabupaten,provinsi&limit=20`
     ).catch(() => []);
     if (kecKab.length) {
       // kec+kab valid tapi kelurahan ga cocok
@@ -88,7 +122,7 @@ async function validateWilayahDB(lokasi) {
   // Case 2: kecamatan + kabupaten ada, kelurahan kosong
   if (kec && kab) {
     const rows = await sbGet('wilayah_id',
-      `?kecamatan=ilike.${encodeURIComponent(kec)}&kabupaten=ilike.*${encodeURIComponent(kab)}*&select=kelurahan,kecamatan,kabupaten,provinsi&limit=20`
+      `?kecamatan=ilike.${kec}&kabupaten=ilike.*${kab}*&select=kelurahan,kecamatan,kabupaten,provinsi&limit=20`
     ).catch(() => []);
     if (rows.length) {
       const kelList = [...new Set(rows.map(r => r.kelurahan))];
@@ -99,53 +133,65 @@ async function validateWilayahDB(lokasi) {
   // Case 3: kelurahan + kabupaten ada, kecamatan kosong → lookup
   if (kel && kab) {
     const rows = await sbGet('wilayah_id',
-      `?kelurahan=ilike.${encodeURIComponent(kel)}&kabupaten=ilike.*${encodeURIComponent(kab)}*&select=kelurahan,kecamatan,kabupaten,provinsi&limit=20`
+      `?kelurahan=ilike.${kel}&kabupaten=ilike.*${kab}*&select=kelurahan,kecamatan,kabupaten,provinsi&limit=20`
     ).catch(() => []);
     const kecUnik = [...new Set(rows.map(r => r.kecamatan))];
     if (kecUnik.length === 1) return { valid: true, row: rows[0], missing: [] };
-    if (kecUnik.length > 1) return { valid: false, row: { kelurahan: kel, kabupaten: rows[0].kabupaten, provinsi: rows[0].provinsi }, missing: ['kecamatan'], candidates: kecUnik };
+    if (kecUnik.length > 1) return { valid: false, row: { kelurahan: rows[0].kelurahan, kabupaten: rows[0].kabupaten, provinsi: rows[0].provinsi }, missing: ['kecamatan'], candidates: kecUnik };
+    // Kelurahan tidak ketemu → mungkin yang disebut sebenarnya nama kecamatan
+    const asKec = await sbGet('wilayah_id',
+      `?kecamatan=ilike.${kel}&kabupaten=ilike.*${kab}*&select=kelurahan,kecamatan,kabupaten,provinsi&limit=50`
+    ).catch(() => []);
+    if (asKec.length) {
+      // Ada kelurahan yang namanya sama dengan kecamatan → anggap itu yang dimaksud
+      const sameName = asKec.find(r => r.kelurahan.toLowerCase().replace(/[^a-z0-9]/g, '') === r.kecamatan.toLowerCase().replace(/[^a-z0-9]/g, ''));
+      if (sameName) return { valid: true, row: sameName, missing: [] };
+      const kelList = [...new Set(asKec.map(r => r.kelurahan))];
+      return { valid: false, row: { kecamatan: asKec[0].kecamatan, kabupaten: asKec[0].kabupaten, provinsi: asKec[0].provinsi }, missing: ['kelurahan'], candidates: kelList };
+    }
   }
 
   // Case 4: kelurahan + kecamatan ada, kabupaten kosong → lookup
   if (kel && kec) {
     const rows = await sbGet('wilayah_id',
-      `?kelurahan=ilike.${encodeURIComponent(kel)}&kecamatan=ilike.${encodeURIComponent(kec)}&select=kelurahan,kecamatan,kabupaten,provinsi&limit=5`
+      `?kelurahan=ilike.${kel}&kecamatan=ilike.${kec}&select=kelurahan,kecamatan,kabupaten,provinsi&limit=5`
     ).catch(() => []);
     if (rows.length === 1) return { valid: true, row: rows[0], missing: [] };
     if (rows.length > 1) {
       const kabList = [...new Set(rows.map(r => r.kabupaten))];
-      return { valid: false, row: { kelurahan: kel, kecamatan: kec }, missing: ['kabupaten'], candidates: kabList };
+      return { valid: false, row: { kelurahan: rows[0].kelurahan, kecamatan: rows[0].kecamatan }, missing: ['kabupaten'], candidates: kabList };
     }
   }
 
   // Case 5: cuma kecamatan → cek berapa kabupaten
   if (kec) {
     const rows = await sbGet('wilayah_id',
-      `?kecamatan=ilike.${encodeURIComponent(kec)}&select=kelurahan,kecamatan,kabupaten,provinsi&limit=50`
+      `?kecamatan=ilike.${kec}&select=kelurahan,kecamatan,kabupaten,provinsi&limit=50`
     ).catch(() => []);
     const kabUnik = [...new Set(rows.map(r => r.kabupaten))];
     if (kabUnik.length === 1) {
       const kelList = [...new Set(rows.map(r => r.kelurahan))];
       return { valid: false, row: { kecamatan: rows[0].kecamatan, kabupaten: rows[0].kabupaten, provinsi: rows[0].provinsi }, missing: ['kelurahan'], candidates: kelList };
     }
-    if (kabUnik.length > 1) return { valid: false, row: { kecamatan: kec }, missing: ['kabupaten','kelurahan'], candidates: kabUnik };
+    if (kabUnik.length > 1) return { valid: false, row: { kecamatan: rows[0].kecamatan }, missing: ['kabupaten','kelurahan'], candidates: kabUnik };
   }
 
   // Case 6: cuma kelurahan → cek berapa kecamatan
   if (kel) {
     const rows = await sbGet('wilayah_id',
-      `?kelurahan=ilike.${encodeURIComponent(kel)}&select=kelurahan,kecamatan,kabupaten,provinsi&limit=50`
+      `?kelurahan=ilike.${kel}&select=kelurahan,kecamatan,kabupaten,provinsi&limit=50`
     ).catch(() => []);
     const kecUnik = [...new Set(rows.map(r => `${r.kecamatan}||${r.kabupaten}`))];
     if (kecUnik.length === 1) return { valid: true, row: rows[0], missing: [] };
     if (kecUnik.length > 1) {
       const candidates = [...new Set(rows.map(r => `${r.kecamatan}, ${r.kabupaten}`))];
-      return { valid: false, row: { kelurahan: kel }, missing: ['kecamatan','kabupaten'], candidates };
+      return { valid: false, row: { kelurahan: rows[0].kelurahan }, missing: ['kecamatan','kabupaten'], candidates };
     }
   }
 
   // Case 7: cuma kabupaten atau ga ada sama sekali
-  return { valid: false, row: kab ? { kabupaten: kab } : null, missing: ['kelurahan','kecamatan','kabupaten'] };
+  const kabAsli = (lokasi.kabupaten || '').trim();
+  return { valid: false, row: kabAsli ? { kabupaten: kabAsli } : null, missing: ['kelurahan','kecamatan','kabupaten'] };
 }
 
 /* ── SEARCH WILAYAH LOKAL (tabel wilayah_id di Supabase) ─── */
@@ -156,7 +202,10 @@ async function cariWilayah(keyword, limit = 50) {
   try {
     const cleanPart = s => s.trim().toLowerCase()
       .replace(/\bkota\b/gi, '').replace(/\bkabupaten\b/gi, '').replace(/\bkab\b/gi, '')
-      .replace(/\bprovinsi\b/gi, '').replace(/\bprov\b/gi, '').trim();
+      .replace(/\badministrasi\b/gi, '').replace(/\badm\b/gi, '')
+      .replace(/\bprovinsi\b/gi, '').replace(/\bprov\b/gi, '').replace(/\s+/g, ' ').trim();
+    // "kramat jati" → "kramat*jati" supaya cocok juga dengan "Kramatjati" di DB
+    const pola = s => s.split(/[^a-z0-9]+/).filter(Boolean).map(encodeURIComponent).join('*');
 
     // Kalau input comma-separated (misal: "Medan Timur, Medan" atau "Kranggan, Galur, Kulonprogo")
     const parts = keyword.split(',').map(cleanPart).filter(s => s.length >= 2);
@@ -165,20 +214,20 @@ async function cariWilayah(keyword, limit = 50) {
 
       // Coba: part1=kecamatan, part2=kabupaten
       const byKecKab = await sbGet('wilayah_id',
-        `?kecamatan=ilike.*${encodeURIComponent(part1)}*&kabupaten=ilike.*${encodeURIComponent(part2)}*&select=kelurahan,kecamatan,kabupaten,provinsi&limit=${limit}`
+        `?kecamatan=ilike.*${pola(part1)}*&kabupaten=ilike.*${pola(part2)}*&select=kelurahan,kecamatan,kabupaten,provinsi&limit=${limit}`
       ).catch(() => []);
       if (byKecKab.length > 0) { _wilayahCache.set(cacheKey, byKecKab); return byKecKab; }
 
       // Coba: part1=kelurahan, part2=kecamatan
       const byKelKec = await sbGet('wilayah_id',
-        `?kelurahan=ilike.*${encodeURIComponent(part1)}*&kecamatan=ilike.*${encodeURIComponent(part2)}*&select=kelurahan,kecamatan,kabupaten,provinsi&limit=${limit}`
+        `?kelurahan=ilike.*${pola(part1)}*&kecamatan=ilike.*${pola(part2)}*&select=kelurahan,kecamatan,kabupaten,provinsi&limit=${limit}`
       ).catch(() => []);
       if (byKelKec.length > 0) { _wilayahCache.set(cacheKey, byKelKec); return byKelKec; }
 
       // Coba dengan part3 kalau ada (kelurahan, kecamatan, kabupaten)
       if (part3) {
         const byAll = await sbGet('wilayah_id',
-          `?kecamatan=ilike.*${encodeURIComponent(part2)}*&kabupaten=ilike.*${encodeURIComponent(part3)}*&select=kelurahan,kecamatan,kabupaten,provinsi&limit=${limit}`
+          `?kecamatan=ilike.*${pola(part2)}*&kabupaten=ilike.*${pola(part3)}*&select=kelurahan,kecamatan,kabupaten,provinsi&limit=${limit}`
         ).catch(() => []);
         if (byAll.length > 0) { _wilayahCache.set(cacheKey, byAll); return byAll; }
       }
@@ -189,10 +238,10 @@ async function cariWilayah(keyword, limit = 50) {
 
     // Cari di semua level dengan limit tinggi untuk kabupaten/provinsi
     const [byKec, byKab, byKel, byProv] = await Promise.all([
-      sbGet('wilayah_id', `?kecamatan=ilike.*${encodeURIComponent(kw)}*&select=kelurahan,kecamatan,kabupaten,provinsi&limit=${limit}`).catch(() => []),
-      sbGet('wilayah_id', `?kabupaten=ilike.*${encodeURIComponent(kw)}*&select=kelurahan,kecamatan,kabupaten,provinsi&limit=100`).catch(() => []), // limit tinggi untuk kab
-      sbGet('wilayah_id', `?kelurahan=ilike.*${encodeURIComponent(kw)}*&select=kelurahan,kecamatan,kabupaten,provinsi&limit=${limit}`).catch(() => []),
-      sbGet('wilayah_id', `?provinsi=ilike.*${encodeURIComponent(kw)}*&select=kelurahan,kecamatan,kabupaten,provinsi&limit=100`).catch(() => []), // limit tinggi untuk prov
+      sbGet('wilayah_id', `?kecamatan=ilike.*${pola(kw)}*&select=kelurahan,kecamatan,kabupaten,provinsi&limit=${limit}`).catch(() => []),
+      sbGet('wilayah_id', `?kabupaten=ilike.*${pola(kw)}*&select=kelurahan,kecamatan,kabupaten,provinsi&limit=100`).catch(() => []), // limit tinggi untuk kab
+      sbGet('wilayah_id', `?kelurahan=ilike.*${pola(kw)}*&select=kelurahan,kecamatan,kabupaten,provinsi&limit=${limit}`).catch(() => []),
+      sbGet('wilayah_id', `?provinsi=ilike.*${pola(kw)}*&select=kelurahan,kecamatan,kabupaten,provinsi&limit=100`).catch(() => []), // limit tinggi untuk prov
     ]);
 
     // Gabung & deduplikasi berdasarkan kecamatan+kabupaten
@@ -238,7 +287,7 @@ function formatWilayah(row) {
 
 // Format wilayah untuk query ke Mengantar — strip prefix Kabupaten/Kota agar Mengantar bisa match
 function formatWilayahMengantar(row) {
-  const stripKab = s => (s || '').replace(/^(kabupaten|kota|kab\.?)\s*/i, '').trim();
+  const stripKab = s => (s || '').replace(/^(kota\s+administrasi|kabupaten|kota|kab\.?)\s*/i, '').trim();
   return [row.kelurahan, row.kecamatan, stripKab(row.kabupaten), row.provinsi].filter(Boolean).join(', ');
 }
 
@@ -325,7 +374,7 @@ async function hitungOngkir(wilayahInput, product, qty = 1, userMngOriginId = nu
     console.log(`[hitungOngkir] CACHE HIT "${cacheKey}" → ${cached.result ? 'ada ongkir' : 'null (gagal sebelumnya)'}`);
     return cached.result;
   }
-  const stripKab = s => (s || '').replace(/^(kabupaten|kota|kab\.?)\s*/i, '').trim();
+  const stripKab = s => (s || '').replace(/^(kota\s+administrasi|kabupaten|kota|kab\.?)\s*/i, '').trim();
   let lokal = null;
 
   // ── Normalisasi input: object (preferred) vs string (legacy) ──
@@ -336,20 +385,29 @@ async function hitungOngkir(wilayahInput, product, qty = 1, userMngOriginId = nu
   } else {
     // String legacy — strip prefix & cari di DB lokal
     let wilayah = String(wilayahInput || '');
-    // Guard: skip kalau jelas bukan wilayah (terlalu panjang atau kata-kata non-lokasi)
-    // Safety net: skip kalau terlalu panjang atau terlalu banyak kata (bukan wilayah)
+    // Guard: skip kalau jelas bukan wilayah (kalimat panjang, bukan nama lokasi)
+    // Format "kel, kec, kab, prov" (dipisah koma) boleh lebih panjang — yang dibatasi tiap bagiannya.
+    // Contoh lolos: "Kramat Jati, Kramat Jati, Jakarta Timur, DKI Jakarta" (8 kata, 4 bagian)
     const wordCount = wilayah.trim().split(/\s+/).length;
-    if (wilayah.length > 80 || wordCount > 6) {
+    const bagian = wilayah.split(',').map(x => x.trim()).filter(Boolean);
+    const formatKoma = bagian.length >= 2 && bagian.length <= 6 && bagian.every(b => b.split(/\s+/).length <= 5);
+    const terlaluPanjang = formatKoma
+      ? wilayah.length > 150
+      : (wilayah.length > 80 || wordCount > 6);
+    if (terlaluPanjang) {
       console.log(`[hitungOngkir] SKIP — input terlalu panjang (${wordCount} kata, ${wilayah.length} chars): "${wilayah.slice(0, 60)}"`);
       return null;
     }
     wilayah = wilayah.replace(/\b(kelurahannya|kelurahan|kel\.?|desanya|desa|ds\.?|kecamatannya|kecamatan|kec\.?|kabupatennya|kabupaten|kab\.?|kotanya|kota|provinsinya|provinsi|prov\.?|alamatnya|alamat|daerahnya|daerah|wilayahnya|wilayah)\b/gi, '').replace(/\s+/g, ' ').trim();
     console.log(`[hitungOngkir] START string="${wilayah}" qty=${qty} originId=${userMngOriginId || MENGANTAR_ORIGIN_ID}`);
 
-    const lokalMatch = await cariWilayah(wilayah, 3);
+    const lokalMatch = await cariWilayah(wilayah, formatKoma ? 50 : 3);
     lokal = lokalMatch[0] || null;
     if (lokalMatch.length > 1) {
       const kw = wilayah.toLowerCase();
+      // Bandingkan per bagian juga, tanpa spasi ("kramat jati" = "kramatjati")
+      const rapat = x => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const bagianRapat = wilayah.split(',').map(rapat).filter(Boolean);
       const scored = lokalMatch.map(r => {
         let score = 0;
         if (r.kelurahan.toLowerCase() === kw) score += 50;
@@ -357,6 +415,11 @@ async function hitungOngkir(wilayahInput, product, qty = 1, userMngOriginId = nu
         if (r.kecamatan.toLowerCase() === kw) score += 40;
         else if (r.kecamatan.toLowerCase().includes(kw)) score += 20;
         if (r.kabupaten.toLowerCase().includes(kw)) score += 10;
+        if (bagianRapat.length > 1) {
+          if (bagianRapat[0] === rapat(r.kelurahan)) score += 50;
+          if (bagianRapat.includes(rapat(r.kecamatan))) score += 30;
+          if (bagianRapat.some(b => b.length >= 4 && rapat(r.kabupaten).includes(b))) score += 10;
+        }
         return { row: r, score };
       });
       scored.sort((a, b) => b.score - a.score);
@@ -367,12 +430,30 @@ async function hitungOngkir(wilayahInput, product, qty = 1, userMngOriginId = nu
   try {
     // ── Bangun query Mengantar ──
     // Paling akurat: "kelurahan kecamatan" — 1 result tepat
-    const queryFallbacks = lokal ? [
+    // Keyword dari input asli (dipisah koma) — dipakai juga saat lokal ketemu, karena ejaan DB
+    // bisa beda spasi dengan Mengantar (DB "Kramatjati" vs Mengantar "KRAMAT JATI")
+    const queryDariInput = (() => {
+      if (typeof wilayahInput !== 'string') return [];
+      const parts = wilayahInput.split(',').map(s => s.trim().replace(/^(kota\s+administrasi|kota|kabupaten|kab\.?|provinsi|prov\.?)\s*/i, '').trim()).filter(s => s.length >= 2);
+      if (parts.length < 2) return [];
+      return [
+        parts[0].toLowerCase() === parts[1].toLowerCase() ? parts[0] : `${parts[0]} ${parts[1]}`,
+        parts.length > 2 ? `${parts[1]} ${parts[2]}` : null,
+      ].filter(Boolean);
+    })();
+    const ej = lokal?.ejaan_input || {};
+    const kelQ = ej.kelurahan || lokal?.kelurahan;
+    const kecQ = ej.kecamatan || lokal?.kecamatan;
+    const queryFallbacks = lokal ? [...new Set([
+      kelQ && kecQ ? (kelQ.toLowerCase() === kecQ.toLowerCase() ? kelQ : `${kelQ} ${kecQ}`) : null,
       lokal.kelurahan && lokal.kecamatan ? `${lokal.kelurahan} ${lokal.kecamatan}` : null,
+      kelQ,
       lokal.kelurahan,
+      kecQ,
       lokal.kecamatan,
-      lokal.kecamatan && lokal.kabupaten ? `${lokal.kecamatan} ${stripKab(lokal.kabupaten)}` : null,
-    ].filter(Boolean) : (() => {
+      lokal.kecamatan && lokal.kabupaten ? `${kecQ} ${stripKab(lokal.kabupaten)}` : null,
+      ...queryDariInput,
+    ].filter(Boolean))] : (() => {
       // lokal null — split comma-separated dan coba tiap bagian ke Mengantar
       // Contoh: "Kadolokatapi, Wolio, Baubau, Sulawesi Tenggara"
       //   → "Kadolokatapi Wolio", "Wolio Baubau", "Kadolokatapi", "Wolio", "Baubau"
@@ -663,6 +744,8 @@ module.exports = {
   formatPromoOngkir,
   // Normalisasi & validasi wilayah
   normalizeAngkaWilayah,
+  stripPrefixWilayah,
+  ilikePola,
   validateWilayahDB,
   cariWilayah,
   isAlamatLengkap,

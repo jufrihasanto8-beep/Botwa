@@ -33,8 +33,7 @@ module.exports = async function handler(req, res) {
   try {
     const body = req.body || {};
 
-    // Verifikasi secret
-    console.log(`Secret check: body="${body.secret}" env="${WEBHOOK_SECRET}"`);
+    // Verifikasi secret (jangan pernah log nilai secret-nya)
     if (body.secret !== WEBHOOK_SECRET) {
       console.warn('Secret tidak valid — tidak cocok');
       return res.status(200).json({ ok: false, reason: 'invalid_secret' });
@@ -417,6 +416,11 @@ rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null j
 
     // ── State conversation ────────────────────────────────────
     const convState = conversation.state || {};
+    // qty dari ongkir yang sudah dikirim (misal CS pilih paket 2 box di dashboard) dipakai
+    // kalau state.qty belum ada — supaya refresh ongkir & closing tidak balik ke qty 1
+    if (!parseInt(convState.qty) && parseInt(convState.ongkir?._ongkirQty) > 1) {
+      convState.qty = parseInt(convState.ongkir._ongkirQty);
+    }
 
     // ── Auto-backfill closed_order_id untuk conversation lama yang sudah closing tapi belum punya ID ──
     if (!convState.closed_order_id) {
@@ -900,7 +904,8 @@ Jawab SATU KATA saja.` }],
     // ── Refresh ongkir jika wilayah sudah diketahui (ambil promo terbaru) ──
     // Skip kalau baru di-load oleh auto-load (tidak perlu hitung 2x)
     // Prefer wilayah_data (object) over wilayah (string)
-    if ((convState.wilayah_data || convState.wilayah) && product && !autoLoadedOngkir) {
+    // Skip juga kalau ongkir dikirim manual oleh CS dari dashboard — harga yang sudah dikutip ke customer dipertahankan
+    if ((convState.wilayah_data || convState.wilayah) && product && !autoLoadedOngkir && convState.ongkir?._source !== 'dashboard') {
       try {
         const ongkirInput = convState.wilayah_data || convState.wilayah;
         const freshOngkir = await hitungOngkir(ongkirInput, product, parseInt(convState.qty) || 1, userMngAreaId);

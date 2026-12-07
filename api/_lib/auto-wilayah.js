@@ -32,7 +32,7 @@ async function resolveWilayahPreClaude({
 
   // Default qty: state > paketPrioritas > 1 — dipakai di semua hitungOngkir calls
   const _defaultPaketPrio = (product?.harga_bundling || []).find(p => p.prioritas);
-  const defaultQty = parseInt(convState.qty) || _defaultPaketPrio?.qty || 1;
+  const defaultQty = parseInt(convState.qty) || parseInt(convState.ongkir?._ongkirQty) || _defaultPaketPrio?.qty || 1;
 
   // ── WEBHOOK-LEVEL: Auto-search wilayah via tabel lokal wilayah_id ──
   const kelurahanBelumTerisi = !convState.ongkir?.area?.kelurahan || convState.pending_kecamatan;
@@ -503,7 +503,10 @@ async function resolveWilayahPreClaude({
     const pilihTF  = /\btransfer\b|\btf\b|\bbank\b/i.test(message);
     if (pilihCOD || pilihTF) {
       const fmt = n => `Rp ${Number(n||0).toLocaleString('id-ID')}`;
-      const d = convState.ongkir;
+      const d = { ...convState.ongkir };
+      // Ongkir yang disimpan dari dashboard (CS manual) bisa belum punya total → hitung dari komponennya
+      if (!d.totalTransfer && d.harga) d.totalTransfer = (d.harga || 0) + (d.ongkirPromo || 0);
+      if (!d.totalCOD && d.harga) d.totalCOD = (d.harga || 0) + (d.ongkirPromo || 0) + (d.feeCOD || 0);
       const ongkirDisplay = d.ongkirAsli !== d.ongkirPromo
         ? `~${fmt(d.ongkirAsli)}~ ${fmt(d.ongkirPromo)}`
         : fmt(d.ongkirPromo);

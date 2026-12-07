@@ -91,9 +91,26 @@ async function processMarkers({
     } catch(e) { console.error('ORDER_DATA parse error:', e.message); }
   }
 
+  // ── Guard closing: ongkir sudah ada & customer sudah pilih COD/Transfer (atau AI sudah closing)
+  // → [WILAYAH_OK] yang ikut ditulis AI TIDAK boleh menghitung ulang ongkir & menimpa balasan closing
+  // (dulu: balasan closing diganti tawaran ongkir ulang dengan qty 1)
+  const pilihMetodeSekarang = /\bcod\b|\btransfer\b|\btf\b/i.test(message || '');
+  const skipWilayahOk = !!(wilayahOkMatch && convState.ongkir && (orderConfirmed || pilihMetodeSekarang));
+  if (skipWilayahOk) {
+    console.log(`[WILAYAH_OK] diabaikan — ongkir sudah ada & customer sudah pilih metode/closing: ${wilayahOkMatch[1].trim()}`);
+    rawReply = rawReply.replace(/\[WILAYAH_OK:[^\]]+\]/g, '').trim();
+    if (convState.waiting_for_location || convState.wilayah_missing || convState.wilayah_data_partial) {
+      await updateConvState(conversation.id, { waiting_for_location: false, wilayah_missing: null, wilayah_candidates: null, wilayah_data_partial: null })
+        .catch(e => console.error('[WILAYAH_OK skip] Gagal clear state lokasi:', e.message));
+      convState.waiting_for_location = false;
+      convState.wilayah_missing = null;
+      convState.wilayah_data_partial = null;
+    }
+  }
+
   // ── Handle [WILAYAH_OK:] → cek spesifisitas dulu, baru hitung ongkir ────────
   // Skip kalau precomputedOngkir sudah handle (supaya tidak proses ulang & strip harga)
-  if (wilayahOkMatch && !autoOngkirResult && !precomputedOngkir) {
+  if (wilayahOkMatch && !skipWilayahOk && !autoOngkirResult && !precomputedOngkir) {
     const wilayah = wilayahOkMatch[1].trim();
     console.log(`[WILAYAH_OK] detected: ${wilayah}`);
 

@@ -1863,15 +1863,30 @@ async function searchOngkir() {
         ongkirPromo: baseRate.ongkirPromo,
         feeCOD: baseRate.feeCOD,
         harga: baseRate.harga,
+        totalTransfer: baseRate.totalTF,
+        totalCOD: baseRate.totalCOD,
         _ongkirQty: baseRate.qty,
         _allQtyRates: data.results, // semua qty buat recalc
+        _source: 'dashboard', // harga ini sudah dikutip CS ke customer — webhook jangan refresh/menimpa
       };
       const freshState = activeConv?.state || {};
+      // Ongkir dari dashboard = langkah lokasi sudah beres. Tandai di state supaya bot
+      // tidak nanya wilayah lagi / nulis [WILAYAH_OK] ulang saat customer balas (misal "COD aja")
+      const lokasiBeres = {
+        wilayah: freshState.wilayah_data ? freshState.wilayah : (data.wilayah || freshState.wilayah || ''),
+        waiting_for_location: false,
+        wilayah_missing: null,
+        wilayah_candidates: null,
+        wilayah_data_partial: null,
+        pending_kecamatan: null,
+        proposed_wilayah: null,
+      };
+      const newState = { ...freshState, ...lokasiBeres, ongkir: ongkirState };
       sbPatch('conversations', `?id=eq.${activeConvId}`, {
-        state: { ...freshState, ongkir: ongkirState }
+        state: newState
       }).then(() => {
         console.log('[cek-ongkir] Saved ongkir to conv state:', data.kurir);
-        if (activeConv) activeConv.state = { ...freshState, ongkir: ongkirState };
+        if (activeConv) activeConv.state = newState;
       }).catch(e => console.error('[cek-ongkir] Gagal save state:', e));
     }
 
@@ -1937,11 +1952,14 @@ function selectOngkirRow(idx) {
       ongkirPromo: r.ongkirPromo,
       feeCOD: r.feeCOD,
       harga: r.harga,
+      totalTransfer: r.totalTF,
+      totalCOD: r.totalCOD,
       _ongkirQty: r.qty,
     };
     activeConv.state.ongkir = ongkirUpdate;
+    activeConv.state.qty = r.qty; // simpan qty paket yang dipilih CS, biar closing bot tidak balik ke 1
     sbPatch('conversations', `?id=eq.${activeConvId}`, {
-      state: { ...activeConv.state, ongkir: ongkirUpdate }
+      state: { ...activeConv.state, ongkir: ongkirUpdate, qty: r.qty }
     }).catch(e => console.error('[selectOngkir] Gagal update state:', e));
   }
 
