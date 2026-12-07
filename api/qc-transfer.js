@@ -277,6 +277,8 @@ module.exports = async function handler(req, res) {
         await sbPatch('conversations', `?id=eq.${qc.conversation_id}`, { status: 'selesai' });
 
         // 5. Update conversation state
+        // Closing manual Transfer yang ditahan sampai ACC (lihat api/save-settings.js)
+        const manualOrder = conv.state?.manual_order_pending || null;
         const newState = {
           ...(conv.state || {}),
           awaiting_order_confirm: false,
@@ -284,6 +286,8 @@ module.exports = async function handler(req, res) {
           awaiting_qc_tf: false,
           order_placed: true,
         };
+        delete newState.manual_order_pending;
+        delete newState.manual_order_pending_at;
         await sbPatch('conversations', `?id=eq.${qc.conversation_id}`, { state: newState });
 
         // 6. Cek anti-double
@@ -303,8 +307,17 @@ module.exports = async function handler(req, res) {
             ...(snap.mengantar_dest_id ? { mengantar_dest_id: snap.mengantar_dest_id } : {}),
           };
 
-          // 8. Insert orders_new
-          const insertedRows = await sbPost('orders_new', {
+          // 8. Insert orders_new — pakai data closing manual kalau CS sudah isi, kalau tidak pakai snapshot QC
+          const orderPayload = manualOrder ? {
+            ...manualOrder,
+            user_id:         manualOrder.user_id || qc.user_id,
+            customer_id:     manualOrder.customer_id || qc.customer_id,
+            conversation_id: qc.conversation_id,
+            metode:          'transfer',
+            fee_cod:         0,
+            status:          'pending',
+          } : null;
+          const insertedRows = await sbPost('orders_new', orderPayload || {
             user_id:            qc.user_id,
             customer_id:        qc.customer_id,
             conversation_id:    qc.conversation_id,
@@ -345,14 +358,23 @@ module.exports = async function handler(req, res) {
           // 11. Recap ke grup WA
           const userGroupJid = user.group_jid || process.env.WA_GROUP_JID;
           if (userGroupJid) {
+            const mAl = orderPayload?.alamat || {};
+            const recapOngkir = orderPayload ? {
+              harga:       orderPayload.harga || 0,
+              ongkirAsli:  orderPayload.ongkir || 0,
+              ongkirPromo: orderPayload.ongkir_after_promo ?? orderPayload.ongkir ?? 0,
+              feeCOD:      0,
+              ekspedisi:   orderPayload.ekspedisi || snap.ekspedisi || '',
+              area: { kelurahan: mAl.kelurahan, kecamatan: mAl.kecamatan, kota: mAl.kabupaten, provinsi: mAl.provinsi, kodePos: mAl.kodepos },
+            } : snap;
             const closingMsg = buildClosingMessage({
               nomorUrut, customer,
-              alamat:  snap.alamat || '-',
-              ongkir:  snap,
+              alamat:  (orderPayload ? mAl.jalan : snap.alamat) || '-',
+              ongkir:  recapOngkir,
               product,
-              keluhan: snap.keluhan || '-',
+              keluhan: (orderPayload ? orderPayload.keluhan : snap.keluhan) || '-',
               metode:  'Transfer',
-              qty:     qc.qty || 1,
+              qty:     orderPayload?.qty || qc.qty || 1,
               csNama:  product?.persona_cs_nama || 'CS',
             });
             const waSession = product?.wa_session_id || qc.user_id;
