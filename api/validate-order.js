@@ -89,10 +89,13 @@ async function validateOrder(order) {
 
   if (!conv) { log('Skip — no conversation'); return { status: 'skip', reason: 'no_conversation' }; }
 
-  // 2. Ambil pesan percakapan (max 40 pesan terakhir)
-  const msgs = await sbGet(
-    `conv_messages?conversation_id=eq.${conv.id}&order=created_at.asc&limit=40&select=role,isi,created_at`
+  // 2. Ambil pesan percakapan (40 pesan TERBARU, lalu dibalik jadi urutan kronologis)
+  //    Sebelumnya pakai order=asc → yang kebaca 40 pesan PERTAMA, pesan terakhir customer
+  //    (misal "Cod saja") bisa ketinggalan.
+  const msgsDesc = await sbGet(
+    `conv_messages?conversation_id=eq.${conv.id}&order=created_at.desc&limit=40&select=role,isi,created_at`
   ).catch(() => []);
+  const msgs = Array.isArray(msgsDesc) ? msgsDesc.slice().reverse() : [];
 
   if (!msgs.length) { log('Skip — no messages'); return { status: 'skip', reason: 'no_messages' }; }
 
@@ -241,24 +244,34 @@ Untuk nama, "new" harus nama lengkap sesuai percakapan`;
     const alamatFields = ['kelurahan', 'kecamatan', 'kabupaten', 'provinsi', 'kodepos', 'jalan'];
     const alamatFixes = {};
     let qtyFix = null;
-    let metodeFix = null;
     let namaFix = null;
+    // Metode bayar TIDAK PERNAH di-patch dari saran LLM — hanya di-flag untuk dicek manual.
+    // Saran tetap tersimpan di validation_fixes.
+    const metodeSaran = [];
+    const autoFixes = [];
+    const curMetodeDb = (order.metode || '').toLowerCase();
 
     for (const fix of parsed.fixes) {
+      if (fix.field === 'metode') {
+        // Abaikan kalau saran sama dengan yang sudah ada di DB
+        if ((fix.new || '').toLowerCase() !== curMetodeDb) metodeSaran.push(fix);
+        continue;
+      }
+      autoFixes.push(fix);
       if (alamatFields.includes(fix.field)) {
         alamatFixes[fix.field] = fix.new;
       } else if (fix.field === 'qty') {
         qtyFix = parseInt(fix.new) || null;
-      } else if (fix.field === 'metode') {
-        metodeFix = (fix.new || '').toLowerCase();
       } else if (fix.field === 'nama') {
         namaFix = (fix.new || '').trim() || null;
       }
     }
+    const perluCekMetode = metodeSaran.length > 0;
 
     // A. Fix orders_new
     const hasAlamatFix = Object.keys(alamatFixes).length > 0;
-    if (hasAlamatFix || qtyFix || metodeFix || namaFix) {
+    const hasAutoFix = hasAlamatFix || !!qtyFix || !!namaFix;
+    if (hasAutoFix || perluCekMetode) {
       const orderPatch = {};
 
       if (hasAlamatFix) {
@@ -278,7 +291,8 @@ Untuk nama, "new" harus nama lengkap sesuai percakapan`;
         const diskonPct = diskonItem?.diskon || 0;
         const newOngkir = diskonPct >= 100 ? 0 : diskonPct > 0 ? Math.round(ongkirAsli * (1 - diskonPct / 100)) : ongkirAsli;
 
-        const curMetode = (metodeFix || order.metode || 'cod').toLowerCase();
+        // Pakai metode yang tersimpan di DB, bukan saran LLM
+        const curMetode = (order.metode || 'cod').toLowerCase();
         const isCOD = curMetode !== 'transfer';
         const newFeeCod = isCOD ? Math.ceil((newHarga + newOngkir) * 0.03) : 0;
         const newTotal = isCOD ? newHarga + newOngkir + newFeeCod : newHarga + newOngkir;
@@ -287,14 +301,19 @@ Untuk nama, "new" harus nama lengkap sesuai percakapan`;
         orderPatch.fee_cod = newFeeCod;
         orderPatch.total = newTotal;
       }
-      if (metodeFix) orderPatch.metode = metodeFix;
       if (namaFix) orderPatch.customer_nama = namaFix;
+      // metode / fee_cod / total TIDAK diubah karena saran metode
+
+      const alasan = [
+        perluCekMetode ? 'Metode bayar perlu dicek manual' : null,
+        hasAutoFix ? `[Auto-fix] ${parsed.summary}` : null,
+      ].filter(Boolean).join(' | ');
 
       orderPatch.validated_at = new Date().toISOString();
-      orderPatch.validation_note = `[Auto-fix] ${parsed.summary}`;
+      orderPatch.validation_note = alasan;
       orderPatch.validation_fixes = parsed.fixes;
       orderPatch.flag_risiko = true;
-      orderPatch.alasan_flag = `[Auto-fix] ${parsed.summary}`;
+      orderPatch.alasan_flag = alasan;
 
       await sbPatch('orders_new', `?id=eq.${orderId}`, orderPatch);
       log('Fixed orders_new');
@@ -353,14 +372,18 @@ Untuk nama, "new" harus nama lengkap sesuai percakapan`;
       const groupJid = user[0]?.group_jid || process.env.WA_GROUP_JID;
       if (groupJid) {
         const waSession = await getWaSession(order.user_id, order.product_id);
-        const fixDetails = parsed.fixes
+        const fixDetails = autoFixes
           .map(f => `• ${f.field}: "${f.old}" → "${f.new}" (${f.reason})`)
+          .join('\n');
+        const cekManualDetails = metodeSaran
+          .map(f => `• metode: di DB "${order.metode || '-'}", saran AI "${f.new}" (${f.reason}) — TIDAK diubah`)
           .join('\n');
         const notifMsg = `⚠️ *AUTO-VALIDASI ORDER*\n\n`
           + `Customer: ${customer?.nama || order.customer_nama || '-'}\n`
           + `HP: ${customer?.wa_number?.replace(/^62/, '0') || order.customer_phone || '-'}\n`
           + `Produk: ${product?.nama || order.product_nama || '-'}\n\n`
-          + `🔧 *Data dikoreksi otomatis:*\n${fixDetails}\n\n`
+          + (autoFixes.length ? `🔧 *Data dikoreksi otomatis:*\n${fixDetails}\n\n` : '')
+          + (perluCekMetode ? `🔎 *Perlu dicek manual:*\n${cekManualDetails}\n\n` : '')
           + `📝 ${parsed.summary}`;
         await sendWA(waSession, groupJid, notifMsg);
         log('Notif sent to group');
