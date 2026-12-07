@@ -383,6 +383,28 @@ if (body.userId && body.table === 'users_template' && body.payload) {
           return res.status(409).json({ ok: false, error: 'Order untuk conversation ini sudah ada (anti-double)' });
         }
       }
+      // ── Guard TF: closing manual Transfer belum di-ACC finance → jangan bikin order dulu ──
+      // Data order disimpan di state conversation, lalu dibuat otomatis saat QC di-approve (api/qc-transfer).
+      const metodeIns = String(payload?.metode || '').toLowerCase();
+      if (table === 'orders_new' && payload?.conversation_id && (metodeIns === 'transfer' || metodeIns === 'tf')) {
+        const approvedQC = await sbReq('GET', `transfer_qc?conversation_id=eq.${payload.conversation_id}&qc_status=eq.approved&select=id&limit=1`);
+        if (!approvedQC.length) {
+          const pendingQC = await sbReq('GET', `transfer_qc?conversation_id=eq.${payload.conversation_id}&qc_status=eq.pending&select=id&limit=1`);
+          const convRows  = await sbReq('GET', `conversations?id=eq.${payload.conversation_id}&select=id,state&limit=1`);
+          const baseState = convPatch?.state || convRows[0]?.state || {};
+          const patch = {
+            ...(convPatch || {}),
+            state: {
+              ...baseState,
+              manual_order_pending:    payload,
+              manual_order_pending_at: new Date().toISOString(),
+            },
+          };
+          await sbReq('PATCH', `conversations?id=eq.${payload.conversation_id}`, patch);
+          console.log(`[closing-manual] TF belum di-ACC — order conv ${payload.conversation_id} ditahan sampai QC approve`);
+          return res.status(200).json({ ok: true, pending_qc: true, has_pending_qc: pendingQC.length > 0, data: null });
+        }
+      }
       data = await sbReq('POST', table, payload);
       // Kalau ada convPatch sekaligus (closing manual), patch conversations juga
       if (convId && convPatch) {

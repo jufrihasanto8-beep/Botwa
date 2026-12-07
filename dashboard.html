@@ -2530,7 +2530,13 @@ async function submitClosingManual() {
     }).then(r => r.json());
     if (!saveRes.ok) throw new Error(saveRes.error || 'Gagal simpan order');
 
-    showToast('✅ Closing manual berhasil');
+    if (saveRes.pending_qc) {
+      showToast(saveRes.has_pending_qc
+        ? '⏳ Closing disimpan. Order masuk setelah TF di-ACC finance'
+        : '⏳ Closing disimpan. Upload bukti TF dulu, order masuk setelah di-ACC');
+    } else {
+      showToast('✅ Closing manual berhasil');
+    }
     closeClosingManual();
     activeConv.status = 'selesai';
     await renderChat();
