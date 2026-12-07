@@ -1,0 +1,195 @@
+/**
+ * QC Transfer — masukkan bukti TF ke antrian transfer_qc + notif ke grup QC.
+ *
+ * Dipanggil dari webhook-baileys SEBELUM debounce. Alasannya: kalau customer kirim
+ * bukti TF lalu langsung kirim pesan susulan (mis. "Done"), request gambar akan
+ * di-skip oleh debounce. Debounce hanya boleh skip balasan AI, bukan QC-nya.
+ */
+const { SUPABASE_URL, SUPABASE_SERVICE_KEY, sbGet, sbPost, sbPatch } = require('./helpers');
+const { updateConvState } = require('./customer');
+const { resolveHargaBundling } = require('./wilayah');
+const { sendWA } = require('./send');
+
+// Awalan teks pesan customer yang disimpan webhook untuk gambar bukti TF
+const BUKTI_TF_MSG_PREFIX = '[Gambar terkirim — Bukti TF';
+
+function rekeningStatusLabel(imageAnalysis) {
+  return imageAnalysis?.rekening_cocok === true ? 'COCOK ✅'
+    : imageAnalysis?.rekening_cocok === false ? 'TIDAK COCOK ⚠️'
+    : 'tidak terbaca ❓';
+}
+
+// Gambar gagal download → hanya masuk QC kalau memang sedang menunggu bukti TF / ada order
+function needsFallbackQC(convState) {
+  return !!(convState?.awaiting_bukti_tf || convState?.order_snapshot);
+}
+
+/**
+ * Bukti TF terbaca (imageAnalysis.is_bukti_tf). Upload gambar, insert/replace pending
+ * transfer_qc, set state awaiting_qc_tf, notif grup QC hanya untuk QC baru.
+ * @returns {Promise<{ok: boolean, isNewQC?: boolean}>}
+ */
+async function submitBuktiTfQC({ userId, customer, conversation, product, convState, imageAnalysis, mediaUrl, waSession, qcGroupJid }) {
+  const rekStatus = rekeningStatusLabel(imageAnalysis);
+  try {
+    // Upload bukti TF ke Supabase Storage
+    let buktiUrl = null;
+    if (mediaUrl && mediaUrl.startsWith('data:image')) {
+      const imgMatch = mediaUrl.match(/^data:image\/([a-z0-9]+);base64,/i);
+      const ext = imgMatch?.[1] || 'jpeg';
+      const imgBuffer = Buffer.from(mediaUrl.replace(/^data:image\/[a-z0-9]+;base64,/i, ''), 'base64');
+      const filename = `${conversation.id}_${Date.now()}.${ext}`;
+
+      const uploadRes = await fetch(`${SUPABASE_URL}/storage/v1/object/bukti-tf/${filename}`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${SUPABASE_SERVICE_KEY}`,
+          'Content-Type': `image/${ext}`,
+          'x-upsert': 'true',
+        },
+        body: imgBuffer,
+      });
+      if (uploadRes.ok) {
+        buktiUrl = `${SUPABASE_URL}/storage/v1/object/public/bukti-tf/${filename}`;
+        console.log(`[qc-tf] Bukti TF uploaded: ${buktiUrl}`);
+      } else {
+        console.error(`[qc-tf] Upload gagal: ${await uploadRes.text()}`);
+      }
+    }
+
+    // Build order snapshot data
+    const snap       = convState.order_snapshot || {};
+    const ongkirSnap = convState.ongkir || {};
+    const qtySnap    = parseInt(snap.qty || convState.qty || 1) || 1;
+    const hargaSnap  = snap.harga || resolveHargaBundling(product, qtySnap) || product?.harga || 0;
+    // Prioritas: ongkir dari hitungOngkir (sudah include diskon) > snapshot ORDER_CONFIRMED
+    const ongkirPromoSnap = ongkirSnap.ongkirPromo ?? snap.ongkirPromo ?? 0;
+    const totalSnap  = hargaSnap + ongkirPromoSnap; // Transfer = no feeCOD
+
+    const qcData = {
+      user_id:          userId,
+      customer_id:      customer?.id || null,
+      conversation_id:  conversation.id,
+      product_id:       product?.id || null,
+      bukti_url:        buktiUrl,
+      nominal:          imageAnalysis.nominal || null,
+      bank:             imageAnalysis.bank || null,
+      tanggal_tf:       imageAnalysis.tanggal || null,
+      rekening_tujuan:  imageAnalysis.no_rekening_tujuan || null,
+      rekening_cocok:   imageAnalysis.rekening_cocok,
+      order_snapshot: {
+        ...snap,
+        ongkir:    ongkirSnap,
+        alamat:    snap.alamat    || convState.alamat    || '',
+        keluhan:   snap.keluhan   || convState.keluhan   || '',
+        ekspedisi: snap.ekspedisi || ongkirSnap.ekspedisi || '',
+        ongkirAsli:   snap.ongkirAsli   || ongkirSnap.ongkirAsli   || 0,
+        ongkirPromo:  ongkirPromoSnap,
+        harga:        hargaSnap,
+        area:         ongkirSnap.area || null,
+        mengantar_dest_id: ongkirSnap.mengantar_dest_id || null,
+      },
+      customer_nama:    customer?.nama || '',
+      customer_phone:   (customer?.wa_number || '').replace(/^62/, '0'),
+      product_nama:     product?.nama || '',
+      qty:              qtySnap,
+      total:            totalSnap,
+    };
+
+    // Cek apakah sudah ada pending QC untuk conversation ini → replace
+    const existingQC = await sbGet('transfer_qc', `?conversation_id=eq.${conversation.id}&qc_status=eq.pending&limit=1`).catch(() => []);
+    const isNewQC = !existingQC.length;
+
+    if (existingQC.length) {
+      await sbPatch('transfer_qc', `?id=eq.${existingQC[0].id}`, {
+        ...qcData,
+        created_at: new Date().toISOString(),
+      });
+      console.log(`[qc-tf] Updated existing QC ${existingQC[0].id}`);
+    } else {
+      await sbPost('transfer_qc', qcData);
+      console.log(`[qc-tf] Insert transfer_qc OK — conv ${conversation.id}`);
+    }
+
+    // Update state: menunggu QC finance
+    await updateConvState(conversation.id, { awaiting_qc_tf: true });
+
+    // Kirim notif ke grup WA QC — HANYA kalau QC baru (bukan update ulang)
+    if (qcGroupJid && isNewQC) {
+      const qcNotif = `📋 *Bukti TF Baru*${rekStatus !== 'COCOK ✅' ? ` (rek ${rekStatus})` : ''}\nNama: ${customer?.nama || '-'}\nProduk: ${product?.nama || '-'} x${qtySnap}\nNominal: ${imageAnalysis.nominal || '?'}\nBank: ${imageAnalysis.bank || '?'}\n\nCek & ACC di:\nhttps://csadsy.vercel.app/qc-transfer`;
+      await sendWA(waSession, qcGroupJid, qcNotif, true).catch(() => {});
+      console.log(`[qc-tf] Notif QC terkirim ke grup QC`);
+    } else if (existingQC.length) {
+      console.log(`[qc-tf] QC sudah ada (${existingQC[0].id}), skip notif ulang ke grup`);
+    }
+    return { ok: true, isNewQC };
+  } catch (e) {
+    console.error('[qc-tf] Error:', e.message);
+    return { ok: false };
+  }
+}
+
+/**
+ * Gambar gagal download tapi customer sedang menunggu bukti TF → masuk QC tanpa gambar.
+ * @returns {Promise<{ok: boolean}>}
+ */
+async function submitBuktiTfFallbackQC({ userId, customer, conversation, product, convState, waSession, qcGroupJid }) {
+  console.log(`[qc-tf-fallback] Image gagal download, awaiting_bukti_tf=true → insert QC tanpa gambar`);
+  try {
+    const snap       = convState.order_snapshot || {};
+    const ongkirSnap = convState.ongkir || {};
+    const qtySnap    = parseInt(snap.qty || convState.qty || 1) || 1;
+    const hargaSnap  = snap.harga || product?.harga || 0;
+    const ongkirPromoSnap = ongkirSnap.ongkirPromo ?? snap.ongkirPromo ?? 0;
+    const totalSnap  = hargaSnap + ongkirPromoSnap;
+
+    const qcData = {
+      user_id:          userId,
+      customer_id:      customer?.id || null,
+      conversation_id:  conversation.id,
+      product_id:       product?.id || null,
+      bukti_url:        null,
+      nominal:          null,
+      bank:             null,
+      tanggal_tf:       null,
+      rekening_tujuan:  null,
+      order_snapshot: { ...snap, ongkir: ongkirSnap, alamat: snap.alamat || convState.alamat || '', keluhan: snap.keluhan || convState.keluhan || '', ekspedisi: snap.ekspedisi || ongkirSnap.ekspedisi || '', ongkirAsli: snap.ongkirAsli || ongkirSnap.ongkirAsli || 0, ongkirPromo: ongkirPromoSnap, harga: hargaSnap, area: ongkirSnap.area || null },
+      customer_nama:    customer?.nama || '',
+      customer_phone:   (customer?.wa_number || '').replace(/^62/, '0'),
+      product_nama:     product?.nama || '',
+      qty:              qtySnap,
+      total:            totalSnap,
+      qc_status:        'pending',
+      qc_note:          'Bukti TF gagal download — minta customer kirim ulang',
+    };
+
+    const existingQC = await sbGet('transfer_qc', `?conversation_id=eq.${conversation.id}&qc_status=eq.pending&limit=1`).catch(() => []);
+    if (existingQC.length) {
+      await sbPatch('transfer_qc', `?id=eq.${existingQC[0].id}`, { ...qcData, created_at: new Date().toISOString() });
+      console.log(`[qc-tf-fallback] Updated existing QC ${existingQC[0].id}`);
+    } else {
+      await sbPost('transfer_qc', qcData);
+      console.log(`[qc-tf-fallback] Insert QC tanpa gambar OK`);
+    }
+
+    await updateConvState(conversation.id, { awaiting_qc_tf: true });
+
+    // Notif ke grup QC — info gambar gagal, minta tim kirim manual
+    if (qcGroupJid) {
+      const qcNotif = `📋 *Bukti TF Baru*\nNama: ${customer?.nama || '-'}\nHP: ${(customer?.wa_number || '').replace(/^62/, '0')}\nProduk: ${product?.nama || '-'} x${qtySnap}\nTotal: Rp ${totalSnap.toLocaleString('id-ID')}\n\n⚠️ *Gambar tidak berhasil disimpan*\nTolong kirim bukti TF-nya manual ke group ini ya\n\nCek di:\nhttps://csadsy.vercel.app/qc-transfer`;
+      await sendWA(waSession, qcGroupJid, qcNotif, true).catch(() => {});
+    }
+    return { ok: true };
+  } catch (e) {
+    console.error('[qc-tf-fallback] Error:', e.message);
+    return { ok: false };
+  }
+}
+
+module.exports = {
+  BUKTI_TF_MSG_PREFIX,
+  rekeningStatusLabel,
+  needsFallbackQC,
+  submitBuktiTfQC,
+  submitBuktiTfFallbackQC,
+};
