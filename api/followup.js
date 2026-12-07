@@ -249,6 +249,41 @@ Tulis pesannya langsung tanpa penjelasan.`;
   }
 }
 
+// ── Hitung total untuk follow-up stage "ongkir ada, belum pilih metode" ──
+// state.ongkir tidak selalu menyimpan totalTransfer/totalCOD (mis. ongkir dihitung
+// lewat balasan CS manual). Urutan: total tersimpan -> _allQtyRates sesuai qty ->
+// hitung ulang dari harga + ongkir (+ fee COD).
+function hitungTotalFollowup(ongkir, state, product) {
+  const num = v => Number(v) || 0;
+  const qty = num(state?.qty || ongkir?._ongkirQty) || 1;
+  let totalTF  = num(ongkir?.totalTransfer);
+  let totalCOD = num(ongkir?.totalCOD);
+
+  if (!(totalTF > 0 && totalCOD > 0) && Array.isArray(ongkir?._allQtyRates)) {
+    const r = ongkir._allQtyRates.find(x => num(x.qty) === qty);
+    if (r) {
+      if (!(totalTF > 0))  totalTF  = num(r.totalTF);
+      if (!(totalCOD > 0)) totalCOD = num(r.totalCOD);
+    }
+  }
+
+  if (!(totalTF > 0)) {
+    let harga = num(ongkir?.harga);
+    if (!harga) {
+      let bundling = product?.harga_bundling || [];
+      if (typeof bundling === 'string') { try { bundling = JSON.parse(bundling); } catch { bundling = []; } }
+      const exact = Array.isArray(bundling) && bundling.find(b => num(b.qty) === qty);
+      harga = exact ? num(exact.harga) : num(product?.harga) * qty;
+    }
+    const ongkirVal = num(ongkir?.ongkirPromo ?? ongkir?.ongkirAsli);
+    if (harga > 0 && ongkirVal > 0) totalTF = harga + ongkirVal;
+  }
+  if (!(totalCOD > 0) && totalTF > 0 && num(ongkir?.feeCOD) > 0) {
+    totalCOD = totalTF + num(ongkir.feeCOD);
+  }
+  return { totalTF, totalCOD };
+}
+
 // ── Kirim follow-up ke satu conversation ─────────────────
 async function kirimFollowup(conv, customer, namaProduk, csNama, schedule, now, product = null) {
   const state = conv.state || {};
@@ -283,9 +318,18 @@ async function kirimFollowup(conv, customer, namaProduk, csNama, schedule, now, 
 
   if (ongkir && !state.metode_bayar && !state.awaiting_order_confirm) {
     const fmt = n => `Rp ${Number(n||0).toLocaleString('id-ID')}`;
-    message = hariIni <= 1
-      ? `${panggilan}, pesanannya jadi kami proses? 😊\n\nTotal:\n💳 Transfer: ${fmt(ongkir.totalTransfer)}\n📦 COD: ${fmt(ongkir.totalCOD)}\n\nEnaknya COD atau Transfer kak?`
-      : `${panggilan}, kemarin totalnya sudah kami hitung ya 😊\n\n💳 Transfer: ${fmt(ongkir.totalTransfer)}\n📦 COD: ${fmt(ongkir.totalCOD)}\n\nMasih jadi order kak? Enaknya COD atau Transfer? 🙏`;
+    const { totalTF, totalCOD } = hitungTotalFollowup(ongkir, state, product);
+    if (totalTF > 0 && totalCOD > 0) {
+      message = hariIni <= 1
+        ? `${panggilan}, pesanannya jadi kami proses? 😊\n\nTotal:\n💳 Transfer: ${fmt(totalTF)}\n📦 COD: ${fmt(totalCOD)}\n\nEnaknya COD atau Transfer kak?`
+        : `${panggilan}, kemarin totalnya sudah kami hitung ya 😊\n\n💳 Transfer: ${fmt(totalTF)}\n📦 COD: ${fmt(totalCOD)}\n\nMasih jadi order kak? Enaknya COD atau Transfer? 🙏`;
+    } else {
+      // Total tidak bisa dihitung: jangan kirim nominal Rp 0 ke customer.
+      message = hariIni <= 1
+        ? `${panggilan}, pesanannya jadi kami proses? 😊\n\nEnaknya COD atau Transfer kak?`
+        : `${panggilan}, kemarin ongkirnya sudah kami hitung ya 😊\n\nMasih jadi order kak? Enaknya COD atau Transfer? 🙏`;
+      console.warn(`[stage-fu] conv ${conv.id}: total tidak bisa dihitung, kirim tanpa nominal`);
+    }
     isStageHandled = true;
     console.log(`[stage-fu] conv ${conv.id} hari ${hariIni}: ongkir ada, tanya metode`);
 
