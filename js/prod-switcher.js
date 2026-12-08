@@ -116,9 +116,11 @@ body.light .prod-sw-divider{background:rgba(0,0,0,.07)}
     const nameHtml = active ? active.nama : (showAll ? 'Semua Produk' : (allUserProducts[0]?.nama || 'Produk'));
     const st       = active ? getProdStatus(active) : null;
     const csName   = active?.persona_cs_nama;
+    const advName  = active?.advertiser;
+    const nameTag  = [csName, advName].filter(Boolean).join(' · ');
     const subHtml  = active
-      ? `${csName ? `<span style="color:#94a3b8">${csName}</span><span style="color:#475569"> · </span>` : ''}<span style="color:${st.color}">${st.label}</span>`
-      : (showAll ? `${allUserProducts.length} produk` : (() => { const p0 = allUserProducts[0]; const s = getProdStatus(p0); return `${p0.persona_cs_nama ? `<span style="color:#94a3b8">${p0.persona_cs_nama}</span><span style="color:#475569"> · </span>` : ''}<span style="color:${s.color}">${s.label}</span>`; })());
+      ? `${nameTag ? `<span style="color:#94a3b8">${nameTag}</span><span style="color:#475569"> · </span>` : ''}<span style="color:${st.color}">${st.label}</span>`
+      : (showAll ? `${allUserProducts.length} produk` : (() => { const p0 = allUserProducts[0]; const s = getProdStatus(p0); const nt = [p0.persona_cs_nama, p0.advertiser].filter(Boolean).join(' · '); return `${nt ? `<span style="color:#94a3b8">${nt}</span><span style="color:#475569"> · </span>` : ''}<span style="color:${s.color}">${s.label}</span>`; })());
 
     el.innerHTML = `
       <div class="prod-sw-trigger ${dropOpen?'open':''}" id="ps-trigger" onclick="window.__toggleProdDrop(event)">
@@ -166,7 +168,7 @@ body.light .prod-sw-divider{background:rgba(0,0,0,.07)}
           <div class="prod-sw-opt-av" style="background:${color}">${initials(p.nama)}</div>
           <div class="prod-sw-opt-info">
             <div class="prod-sw-opt-name">${p.nama}</div>
-            <div class="prod-sw-opt-sub">${p.persona_cs_nama ? `<span style="color:#94a3b8">${p.persona_cs_nama}</span><span style="color:#475569"> · </span>` : ''}<span style="color:${getProdStatus(p).color}">${getProdStatus(p).label}</span></div>
+            <div class="prod-sw-opt-sub">${(() => { const nt = [p.persona_cs_nama, p.advertiser].filter(Boolean).join(' · '); return nt ? `<span style="color:#94a3b8">${nt}</span><span style="color:#475569"> · </span>` : ''; })()}<span style="color:${getProdStatus(p).color}">${getProdStatus(p).label}</span></div>
           </div>
           ${isActive ? '<div class="prod-sw-opt-check">✓</div>' : ''}
         </div>
@@ -223,13 +225,13 @@ body.light .prod-sw-divider{background:rgba(0,0,0,.07)}
     if (!userId) { console.log('[ProdSW] no userId'); return; }
     try {
       let r = await fetch(
-        `${window.SUPABASE_URL}/rest/v1/products?user_id=eq.${userId}&aktif=eq.true&order=created_at.asc&select=id,nama,persona_cs_nama,wa_status,wa_session_id,gmail_email,wa_mode`,
+        `${window.SUPABASE_URL}/rest/v1/products?user_id=eq.${userId}&aktif=eq.true&order=created_at.asc&select=id,nama,persona_cs_nama,advertiser,wa_status,wa_session_id,gmail_email,wa_mode`,
         { headers: { apikey: window.SUPABASE_ANON_KEY, Authorization: 'Bearer ' + window.SUPABASE_ANON_KEY } }
       );
       // Fallback: kolom gmail_email belum ada di DB (SQL belum dijalankan)
       if (!r.ok) {
         r = await fetch(
-          `${window.SUPABASE_URL}/rest/v1/products?user_id=eq.${userId}&aktif=eq.true&order=created_at.asc&select=id,nama,persona_cs_nama,wa_status,wa_session_id,wa_mode`,
+          `${window.SUPABASE_URL}/rest/v1/products?user_id=eq.${userId}&aktif=eq.true&order=created_at.asc&select=id,nama,persona_cs_nama,advertiser,wa_status,wa_session_id,wa_mode`,
           { headers: { apikey: window.SUPABASE_ANON_KEY, Authorization: 'Bearer ' + window.SUPABASE_ANON_KEY } }
         );
       }
