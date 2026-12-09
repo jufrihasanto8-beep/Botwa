@@ -350,10 +350,12 @@ rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null j
     }
 
     // ── Fallback: image tapi media gagal download → tetap handle ──
+    // (nama variabel lama: dipakai juga saat foto ada tapi analisis AI gagal / tidak balikin JSON)
     let imageDownloadFailed = false;
     if (messageType === 'image' && !imageAnalysis) {
       imageDownloadFailed = true;
-      console.warn(`[webhook] Image tanpa mediaUrl/analysis — download gagal di worker`);
+      if (mediaUrl) console.warn(`[webhook] Image ada tapi analisis gambar gagal (vision tidak balikin JSON)`);
+      else console.warn(`[webhook] Image tanpa mediaUrl — download gagal di worker`);
     }
 
     // ── Upload gambar ke Storage (kalau ada) ──
@@ -417,7 +419,7 @@ rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null j
         const r = await submitBuktiTfQC({ ...qcCtx, imageAnalysis, mediaUrl });
         earlyQC = { kind: 'tf', ok: r.ok };
       } else if (imageDownloadFailed && !imageAnalysis && needsFallbackQC(qcState)) {
-        const r = await submitBuktiTfFallbackQC(qcCtx);
+        const r = await submitBuktiTfFallbackQC({ ...qcCtx, buktiUrl: chatImageUrl });
         earlyQC = { kind: 'fallback', ok: r.ok };
       }
       if (earlyQC?.ok) qcState.awaiting_qc_tf = true;
@@ -454,6 +456,7 @@ rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null j
     // conversation.state dibaca di awal request, sebelum request gambar selesai QC.
     // Kalau di batch pesan customer yang belum dibalas ada gambar, ambil ulang flag QC
     // supaya AI bilang bukti TF sedang dicek finance, bukan minta bukti lagi / proses konfirmasi.
+    let gambarBelumMasukQC = false;
     if (!imageAnalysis && !imageDownloadFailed && !convState.awaiting_qc_tf) {
       const recentMsgs = await sbGet('conv_messages',
         `?conversation_id=eq.${conversation.id}&order=created_at.desc&limit=6&select=role,isi,media`
@@ -476,6 +479,8 @@ rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null j
             console.log(`[qc-tf] Bukti TF dari pesan sebelumnya sudah masuk QC → awaiting_qc_tf`);
           }
         }
+        // Hanya untuk chat yang memang menunggu bukti TF / pilih Transfer
+        gambarBelumMasukQC = !convState.awaiting_qc_tf && needsFallbackQC(convState);
       }
     }
 
@@ -1374,7 +1379,7 @@ Bukti sudah masuk antrian QC. Beritahu customer bahwa bukti TF sudah diterima da
         const qcOk = earlyQC?.kind === 'fallback'
           ? earlyQC.ok
           : (await submitBuktiTfFallbackQC({
-              userId, customer, conversation, product, convState,
+              userId, customer, conversation, product, convState, buktiUrl: chatImageUrl,
               waSession, qcGroupJid: QC_GROUP_JID,
             })).ok;
         if (qcOk) {
@@ -1390,6 +1395,11 @@ JANGAN bilang sudah dicek / sedang dicek tim finance, JANGAN bilang pesanan seda
         // Bukan awaiting_bukti_tf → general fallback, minta kirim ulang secara halus
         history.push({ role: 'user', content: `[SISTEM] Customer kirim gambar tapi gagal diproses. Minta customer kirim ulang gambarnya dengan sopan, tanpa bilang error teknis.` });
       }
+    }
+
+    // ── Gambar sebelumnya belum masuk QC → jangan klaim bukti TF sudah diterima ──
+    if (gambarBelumMasukQC) {
+      history.push({ role: 'user', content: `[SISTEM] Gambar yang dikirim customer sebelumnya TIDAK masuk antrian pengecekan bukti transfer. JANGAN bilang bukti transfer sudah diterima atau sedang dicek tim finance. Kalau customer tanya soal bukti transfernya, bilang singkat bukti transfernya kami cek dulu ya kak, tanpa bilang sudah masuk atau sedang diproses.` });
     }
 
     // ── Hint ke Claude jika auto-load ongkir baru berhasil → suruh tampilkan total ──
