@@ -167,7 +167,8 @@ async function submitBuktiTfQC({ userId, customer, conversation, product, convSt
 
 /**
  * Gambar gagal download tapi customer sedang menunggu bukti TF → masuk QC tanpa gambar.
- * @returns {Promise<{ok: boolean}>}
+ * Notif grup QC hanya untuk QC baru; matikan awaiting_order_confirm (order Transfer).
+ * @returns {Promise<{ok: boolean, isNewQC?: boolean, alerted?: boolean}>}
  */
 async function submitBuktiTfFallbackQC({ userId, customer, conversation, product, convState, waSession, qcGroupJid }) {
   console.log(`[qc-tf-fallback] Image gagal download, awaiting_bukti_tf=true → insert QC tanpa gambar`);
@@ -200,23 +201,46 @@ async function submitBuktiTfFallbackQC({ userId, customer, conversation, product
     };
 
     const existingQC = await sbGet('transfer_qc', `?conversation_id=eq.${conversation.id}&qc_status=eq.pending&limit=1`).catch(() => []);
+    const isNewQC = !existingQC.length;
     if (existingQC.length) {
-      await sbPatch('transfer_qc', `?id=eq.${existingQC[0].id}`, { ...qcData, created_at: new Date().toISOString() });
-      console.log(`[qc-tf-fallback] Updated existing QC ${existingQC[0].id}`);
+      // Jangan timpa data bukti TF yang sudah ada (foto, nominal, bank, dst.) dengan null.
+      // Kalau QC lama sudah punya foto, catatan "gagal download" juga tidak dipasang.
+      const old = existingQC[0];
+      const patch = { ...qcData, created_at: new Date().toISOString() };
+      for (const k of ['bukti_url', 'nominal', 'bank', 'tanggal_tf', 'rekening_tujuan']) {
+        if (old[k] != null && old[k] !== '') delete patch[k];
+      }
+      if (old.bukti_url) delete patch.qc_note;
+      await sbPatch('transfer_qc', `?id=eq.${old.id}`, patch);
+      console.log(`[qc-tf-fallback] Updated existing QC ${old.id}${old.bukti_url ? ' (foto lama dipertahankan)' : ''}`);
     } else {
       await sbPost('transfer_qc', qcData);
       console.log(`[qc-tf-fallback] Insert QC tanpa gambar OK`);
     }
 
-    await updateConvState(conversation.id, { awaiting_qc_tf: true })
-      .catch(e => console.error('[qc-tf-fallback] Gagal set awaiting_qc_tf:', e.message));
+    // Sama seperti jalur normal (bukti TF terbaca saat awaiting_order_confirm Transfer):
+    // matikan awaiting_order_confirm supaya follow-up konfirmasi order (VPS) berhenti.
+    const statePatch = { awaiting_qc_tf: true };
+    if ((convState.awaiting_order_confirm || convState.awaiting_order_correction)
+        && (snap.metode || '').toLowerCase() === 'transfer') {
+      statePatch.awaiting_order_confirm = false;
+      statePatch.awaiting_bukti_tf = true;
+      convState.awaiting_order_confirm = false;
+      convState.awaiting_bukti_tf = true;
+      console.log(`[qc-tf-fallback] awaiting_order_confirm → false (stop follow-up konfirmasi)`);
+    }
+    await updateConvState(conversation.id, statePatch)
+      .catch(e => console.error('[qc-tf-fallback] Gagal update state QC:', e.message));
 
-    // Notif ke grup QC — info gambar gagal, minta tim kirim manual
-    if (qcGroupJid) {
+    // Notif ke grup QC — info gambar gagal, minta tim kirim manual.
+    // HANYA kalau QC baru (sama seperti jalur normal), supaya foto gagal berkali-kali tidak spam grup.
+    if (qcGroupJid && isNewQC) {
       const qcNotif = `📋 *Bukti TF Baru*\nNama: ${customer?.nama || '-'}\nHP: ${(customer?.wa_number || '').replace(/^62/, '0')}\nProduk: ${product?.nama || '-'} x${qtySnap}\nTotal: Rp ${totalSnap.toLocaleString('id-ID')}\n\n⚠️ *Gambar tidak berhasil disimpan*\nTolong kirim bukti TF-nya manual ke group ini ya\n\nCek di:\nhttps://csadsy.vercel.app/qc-transfer`;
       await sendWA(waSession, qcGroupJid, qcNotif, true).catch(() => {});
+    } else if (!isNewQC) {
+      console.log(`[qc-tf-fallback] QC sudah ada (${existingQC[0].id}), skip notif ulang ke grup`);
     }
-    return { ok: true };
+    return { ok: true, isNewQC };
   } catch (e) {
     console.error('[qc-tf-fallback] Error:', e.message);
     const alerted = await notifyQCFailed({
