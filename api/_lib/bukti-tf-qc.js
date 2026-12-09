@@ -19,9 +19,18 @@ function rekeningStatusLabel(imageAnalysis) {
     : 'tidak terbaca ❓';
 }
 
-// Gambar gagal download → hanya masuk QC kalau memang sedang menunggu bukti TF / ada order
+function isTransferMetode(m) {
+  const v = String(m || '').trim().toLowerCase();
+  return v === 'tf' || v.startsWith('transfer');
+}
+
+// Gambar gagal download / gagal dibaca → hanya masuk QC kalau memang sedang menunggu bukti TF,
+// ada order, atau customer sudah pilih bayar Transfer (bot bisa kasih rekening di obrolan biasa
+// tanpa lewat konfirmasi order, jadi awaiting_bukti_tf belum terpasang).
 function needsFallbackQC(convState) {
-  return !!(convState?.awaiting_bukti_tf || convState?.order_snapshot);
+  if (!convState) return false;
+  if (convState.awaiting_bukti_tf || convState.order_snapshot) return true;
+  return isTransferMetode(convState.metode_bayar) && !convState.closed_order_id;
 }
 
 /**
@@ -166,17 +175,20 @@ async function submitBuktiTfQC({ userId, customer, conversation, product, convSt
 }
 
 /**
- * Gambar gagal download tapi customer sedang menunggu bukti TF → masuk QC tanpa gambar.
+ * Gambar gagal download / gagal dibaca AI tapi customer sedang menunggu bukti TF
+ * (lihat needsFallbackQC) → masuk QC. Kalau fotonya sempat tersimpan (buktiUrl), foto ikut
+ * masuk QC supaya tim bisa cek manual; kalau tidak, QC tanpa gambar.
  * Notif grup QC hanya untuk QC baru; matikan awaiting_order_confirm (order Transfer).
  * @returns {Promise<{ok: boolean, isNewQC?: boolean, alerted?: boolean}>}
  */
-async function submitBuktiTfFallbackQC({ userId, customer, conversation, product, convState, waSession, qcGroupJid }) {
-  console.log(`[qc-tf-fallback] Image gagal download, awaiting_bukti_tf=true → insert QC tanpa gambar`);
+async function submitBuktiTfFallbackQC({ userId, customer, conversation, product, convState, buktiUrl = null, waSession, qcGroupJid }) {
+  console.log(`[qc-tf-fallback] Gambar tidak terbaca otomatis → insert QC ${buktiUrl ? 'dengan foto chat' : 'tanpa gambar'}`
+    + ` (awaiting_bukti_tf=${!!convState.awaiting_bukti_tf}, snapshot=${!!convState.order_snapshot}, metode=${convState.metode_bayar || '-'})`);
   try {
     const snap       = convState.order_snapshot || {};
     const ongkirSnap = convState.ongkir || {};
     const qtySnap    = parseInt(snap.qty || convState.qty || 1) || 1;
-    const hargaSnap  = snap.harga || product?.harga || 0;
+    const hargaSnap  = snap.harga || resolveHargaBundling(product, qtySnap) || product?.harga || 0;
     const ongkirPromoSnap = ongkirSnap.ongkirPromo ?? snap.ongkirPromo ?? 0;
     const totalSnap  = hargaSnap + ongkirPromoSnap;
 
@@ -185,19 +197,21 @@ async function submitBuktiTfFallbackQC({ userId, customer, conversation, product
       customer_id:      customer?.id || null,
       conversation_id:  conversation.id,
       product_id:       product?.id || null,
-      bukti_url:        null,
+      bukti_url:        buktiUrl || null,
       nominal:          null,
       bank:             null,
       tanggal_tf:       null,
       rekening_tujuan:  null,
-      order_snapshot: { ...snap, ongkir: ongkirSnap, alamat: snap.alamat || convState.alamat || '', keluhan: snap.keluhan || convState.keluhan || '', ekspedisi: snap.ekspedisi || ongkirSnap.ekspedisi || '', ongkirAsli: snap.ongkirAsli || ongkirSnap.ongkirAsli || 0, ongkirPromo: ongkirPromoSnap, harga: hargaSnap, area: ongkirSnap.area || null },
+      order_snapshot: { ...snap, metode: snap.metode || convState.metode_bayar || 'Transfer', ongkir: ongkirSnap, alamat: snap.alamat || convState.alamat || '', keluhan: snap.keluhan || convState.keluhan || '', ekspedisi: snap.ekspedisi || ongkirSnap.ekspedisi || '', ongkirAsli: snap.ongkirAsli || ongkirSnap.ongkirAsli || 0, ongkirPromo: ongkirPromoSnap, harga: hargaSnap, area: ongkirSnap.area || null, mengantar_dest_id: snap.mengantar_dest_id || ongkirSnap.mengantar_dest_id || null },
       customer_nama:    customer?.nama || '',
       customer_phone:   (customer?.wa_number || '').replace(/^62/, '0'),
       product_nama:     product?.nama || '',
       qty:              qtySnap,
       total:            totalSnap,
       qc_status:        'pending',
-      qc_note:          'Bukti TF gagal download — minta customer kirim ulang',
+      qc_note:          buktiUrl
+        ? 'Bukti TF tidak terbaca otomatis — cek foto & nominal manual'
+        : 'Bukti TF gagal download — minta customer kirim ulang',
     };
 
     const existingQC = await sbGet('transfer_qc', `?conversation_id=eq.${conversation.id}&qc_status=eq.pending&limit=1`).catch(() => []);
@@ -215,14 +229,14 @@ async function submitBuktiTfFallbackQC({ userId, customer, conversation, product
       console.log(`[qc-tf-fallback] Updated existing QC ${old.id}${old.bukti_url ? ' (foto lama dipertahankan)' : ''}`);
     } else {
       await sbPost('transfer_qc', qcData);
-      console.log(`[qc-tf-fallback] Insert QC tanpa gambar OK`);
+      console.log(`[qc-tf-fallback] Insert QC ${buktiUrl ? 'dengan foto chat' : 'tanpa gambar'} OK`);
     }
 
     // Sama seperti jalur normal (bukti TF terbaca saat awaiting_order_confirm Transfer):
     // matikan awaiting_order_confirm supaya follow-up konfirmasi order (VPS) berhenti.
     const statePatch = { awaiting_qc_tf: true };
     if ((convState.awaiting_order_confirm || convState.awaiting_order_correction)
-        && (snap.metode || '').toLowerCase() === 'transfer') {
+        && isTransferMetode(snap.metode || convState.metode_bayar)) {
       statePatch.awaiting_order_confirm = false;
       statePatch.awaiting_bukti_tf = true;
       convState.awaiting_order_confirm = false;
@@ -235,7 +249,10 @@ async function submitBuktiTfFallbackQC({ userId, customer, conversation, product
     // Notif ke grup QC — info gambar gagal, minta tim kirim manual.
     // HANYA kalau QC baru (sama seperti jalur normal), supaya foto gagal berkali-kali tidak spam grup.
     if (qcGroupJid && isNewQC) {
-      const qcNotif = `📋 *Bukti TF Baru*\nNama: ${customer?.nama || '-'}\nHP: ${(customer?.wa_number || '').replace(/^62/, '0')}\nProduk: ${product?.nama || '-'} x${qtySnap}\nTotal: Rp ${totalSnap.toLocaleString('id-ID')}\n\n⚠️ *Gambar tidak berhasil disimpan*\nTolong kirim bukti TF-nya manual ke group ini ya\n\nCek di:\nhttps://csadsy.vercel.app/qc-transfer`;
+      const fotoInfo = buktiUrl
+        ? `⚠️ *Bukti TF tidak terbaca otomatis*\nFoto: ${buktiUrl}\nTolong cek nominal & rekening manual ya`
+        : `⚠️ *Gambar tidak berhasil disimpan*\nTolong kirim bukti TF-nya manual ke group ini ya`;
+      const qcNotif = `📋 *Bukti TF Baru*\nNama: ${customer?.nama || '-'}\nHP: ${(customer?.wa_number || '').replace(/^62/, '0')}\nProduk: ${product?.nama || '-'} x${qtySnap}\nTotal: Rp ${totalSnap.toLocaleString('id-ID')}\n\n${fotoInfo}\n\nCek di:\nhttps://csadsy.vercel.app/qc-transfer`;
       await sendWA(waSession, qcGroupJid, qcNotif, true).catch(() => {});
     } else if (!isNewQC) {
       console.log(`[qc-tf-fallback] QC sudah ada (${existingQC[0].id}), skip notif ulang ke grup`);
@@ -244,8 +261,8 @@ async function submitBuktiTfFallbackQC({ userId, customer, conversation, product
   } catch (e) {
     console.error('[qc-tf-fallback] Error:', e.message);
     const alerted = await notifyQCFailed({
-      customer, product, conversation, imageAnalysis: null, buktiUrl: null,
-      errorMsg: `gambar gagal download + ${e.message}`, waSession, qcGroupJid,
+      customer, product, conversation, imageAnalysis: null, buktiUrl,
+      errorMsg: `gambar ${buktiUrl ? 'tidak terbaca' : 'gagal download'} + ${e.message}`, waSession, qcGroupJid,
     });
     return { ok: false, alerted };
   }
@@ -254,6 +271,7 @@ async function submitBuktiTfFallbackQC({ userId, customer, conversation, product
 module.exports = {
   BUKTI_TF_MSG_PREFIX,
   rekeningStatusLabel,
+  isTransferMetode,
   needsFallbackQC,
   submitBuktiTfQC,
   submitBuktiTfFallbackQC,
