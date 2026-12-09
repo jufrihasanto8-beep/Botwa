@@ -1331,7 +1331,24 @@ Data sudah tersimpan. Konfirmasi ke customer bahwa alamat sudah tercatat, lanjut
         // Semua bukti TF (rekening cocok, tidak cocok, atau tidak terbaca) → masuk QC
         const rekStatus = rekeningStatusLabel(imageAnalysis);
 
-        if (imageAnalysis.rekening_cocok === false) {
+        // ── QC Transfer: SEMUA bukti TF masuk antrian QC — tanpa syarat state ──
+        // Normalnya sudah dikerjakan sebelum debounce (earlyQC). Ini hanya jaga-jaga.
+        // Hasil simpan QC dipakai untuk menentukan instruksi ke AI di bawah.
+        const qcOk = earlyQC?.kind === 'tf'
+          ? earlyQC.ok
+          : (await submitBuktiTfQC({
+              userId, customer, conversation, product, convState,
+              imageAnalysis, mediaUrl, waSession, qcGroupJid: QC_GROUP_JID,
+            })).ok;
+
+        if (!qcOk) {
+          // Simpan QC gagal → jangan bilang "sudah diterima / sedang dicek finance".
+          // Grup QC sudah dapat peringatan dari submitBuktiTfQC (notifyQCFailed).
+          console.warn(`[qc-tf] Simpan QC gagal (conv ${conversation.id}) → balasan netral, CS proses manual`);
+          notif = `[SISTEM] Customer kirim bukti transfer (Bank: ${imageAnalysis.bank || '?'} | Nominal: ${imageAnalysis.nominal || '?'}), tapi bukti ini BELUM berhasil masuk antrian pengecekan otomatis. Tim CS sudah diberi tahu untuk cek manual.
+Balas singkat dan sopan: terima kasih, bukti transfernya sudah kami terima dan akan kami cek manual dulu, nanti dikabari lagi.
+JANGAN bilang sudah dicek / sedang dicek tim finance, JANGAN bilang pesanan sedang atau akan segera diproses/dikirim, dan JANGAN minta customer kirim ulang bukti.`;
+        } else if (imageAnalysis.rekening_cocok === false) {
           notif = `[SISTEM] Customer kirim bukti transfer — rekening tujuan ${rekStatus}.
 Rekening di struk: ${imageAnalysis.no_rekening_tujuan || '?'}
 Rekening toko: ${userRekening || '?'}
@@ -1345,15 +1362,6 @@ Konfirmasi ke customer bahwa bukti TF sudah diterima dan sedang dicek oleh tim f
           notif = `[SISTEM] Customer kirim bukti transfer — rekening tujuan ${rekStatus}.
 Bank: ${imageAnalysis.bank || '?'} | Nominal: ${imageAnalysis.nominal || '?'}
 Bukti sudah masuk antrian QC. Beritahu customer bahwa bukti TF sudah diterima dan sedang dicek oleh tim finance.`;
-        }
-
-        // ── QC Transfer: SEMUA bukti TF masuk antrian QC — tanpa syarat state ──
-        // Normalnya sudah dikerjakan sebelum debounce (earlyQC). Ini hanya jaga-jaga.
-        if (earlyQC?.kind !== 'tf') {
-          await submitBuktiTfQC({
-            userId, customer, conversation, product, convState,
-            imageAnalysis, mediaUrl, waSession, qcGroupJid: QC_GROUP_JID,
-          });
         }
       }
       history.push({ role: 'user', content: notif });
@@ -1373,7 +1381,10 @@ Bukti sudah masuk antrian QC. Beritahu customer bahwa bukti TF sudah diterima da
           // Hint ke Claude: bukti sudah diterima, jangan minta kirim ulang
           history.push({ role: 'user', content: `[SISTEM] Customer kirim bukti transfer. Bukti sudah masuk antrian QC dan sedang dicek oleh tim finance. Konfirmasi ke customer bahwa bukti TF sudah diterima dan pesanan sedang diproses.` });
         } else {
-          history.push({ role: 'user', content: `[SISTEM] Customer kirim bukti transfer. Konfirmasi ke customer bahwa bukti TF sudah diterima dan sedang dicek oleh tim finance.` });
+          // Simpan QC gagal → balasan netral; grup QC sudah dapat peringatan (notifyQCFailed)
+          history.push({ role: 'user', content: `[SISTEM] Customer kirim bukti transfer, tapi bukti ini BELUM berhasil masuk antrian pengecekan otomatis. Tim CS sudah diberi tahu untuk cek manual.
+Balas singkat dan sopan: terima kasih, bukti transfernya sudah kami terima dan akan kami cek manual dulu, nanti dikabari lagi.
+JANGAN bilang sudah dicek / sedang dicek tim finance, JANGAN bilang pesanan sedang atau akan segera diproses/dikirim, dan JANGAN minta customer kirim ulang bukti.` });
         }
       } else {
         // Bukan awaiting_bukti_tf → general fallback, minta kirim ulang secara halus

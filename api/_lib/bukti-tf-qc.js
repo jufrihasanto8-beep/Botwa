@@ -25,15 +25,46 @@ function needsFallbackQC(convState) {
 }
 
 /**
+ * Simpan QC gagal → kirim peringatan ke grup QC supaya CS proses manual.
+ * Tidak pernah throw.
+ * @returns {Promise<boolean>} true kalau peringatan terkirim
+ */
+async function notifyQCFailed({ customer, product, conversation, imageAnalysis, buktiUrl, errorMsg, waSession, qcGroupJid }) {
+  if (!qcGroupJid) return false;
+  const hp = (customer?.wa_number || '').replace(/^62/, '0');
+  const lines = [
+    `🚨 *Bukti TF GAGAL masuk QC*`,
+    `Nama: ${customer?.nama || '-'}`,
+    `HP: ${hp || '-'}`,
+    `Produk: ${product?.nama || '-'}`,
+    `Nominal: ${imageAnalysis?.nominal || '?'}`,
+    `Bank: ${imageAnalysis?.bank || '?'}`,
+  ];
+  if (buktiUrl) lines.push(`Foto bukti: ${buktiUrl}`);
+  lines.push('', `Data QC tidak tersimpan otomatis${errorMsg ? ` (${String(errorMsg).slice(0, 120)})` : ''}.`);
+  lines.push(`Tolong CS cek & proses manual. Bot hanya bilang ke customer bahwa bukti sedang dicek manual.`);
+  if (conversation?.id) lines.push(`Conv: ${conversation.id}`);
+  try {
+    await sendWA(waSession, qcGroupJid, lines.join('\n'), true);
+    console.log('[qc-tf] Peringatan QC gagal terkirim ke grup QC');
+    return true;
+  } catch (e) {
+    console.error('[qc-tf] Gagal kirim peringatan QC gagal:', e.message);
+    return false;
+  }
+}
+
+/**
  * Bukti TF terbaca (imageAnalysis.is_bukti_tf). Upload gambar, insert/replace pending
  * transfer_qc, set state awaiting_qc_tf, notif grup QC hanya untuk QC baru.
- * @returns {Promise<{ok: boolean, isNewQC?: boolean}>}
+ * Kalau gagal tersimpan: kirim peringatan ke grup QC (notifyQCFailed), return ok:false.
+ * @returns {Promise<{ok: boolean, isNewQC?: boolean, alerted?: boolean}>}
  */
 async function submitBuktiTfQC({ userId, customer, conversation, product, convState, imageAnalysis, mediaUrl, waSession, qcGroupJid }) {
   const rekStatus = rekeningStatusLabel(imageAnalysis);
+  let buktiUrl = null;
   try {
     // Upload bukti TF ke Supabase Storage
-    let buktiUrl = null;
     if (mediaUrl && mediaUrl.startsWith('data:image')) {
       const imgMatch = mediaUrl.match(/^data:image\/([a-z0-9]+);base64,/i);
       const ext = imgMatch?.[1] || 'jpeg';
@@ -111,8 +142,9 @@ async function submitBuktiTfQC({ userId, customer, conversation, product, convSt
       console.log(`[qc-tf] Insert transfer_qc OK — conv ${conversation.id}`);
     }
 
-    // Update state: menunggu QC finance
-    await updateConvState(conversation.id, { awaiting_qc_tf: true });
+    // Update state: menunggu QC finance (QC sudah tersimpan, jadi gagal di sini tidak dianggap QC gagal)
+    await updateConvState(conversation.id, { awaiting_qc_tf: true })
+      .catch(e => console.error('[qc-tf] Gagal set awaiting_qc_tf:', e.message));
 
     // Kirim notif ke grup WA QC — HANYA kalau QC baru (bukan update ulang)
     if (qcGroupJid && isNewQC) {
@@ -125,7 +157,11 @@ async function submitBuktiTfQC({ userId, customer, conversation, product, convSt
     return { ok: true, isNewQC };
   } catch (e) {
     console.error('[qc-tf] Error:', e.message);
-    return { ok: false };
+    const alerted = await notifyQCFailed({
+      customer, product, conversation, imageAnalysis, buktiUrl,
+      errorMsg: e.message, waSession, qcGroupJid,
+    });
+    return { ok: false, alerted };
   }
 }
 
@@ -172,7 +208,8 @@ async function submitBuktiTfFallbackQC({ userId, customer, conversation, product
       console.log(`[qc-tf-fallback] Insert QC tanpa gambar OK`);
     }
 
-    await updateConvState(conversation.id, { awaiting_qc_tf: true });
+    await updateConvState(conversation.id, { awaiting_qc_tf: true })
+      .catch(e => console.error('[qc-tf-fallback] Gagal set awaiting_qc_tf:', e.message));
 
     // Notif ke grup QC — info gambar gagal, minta tim kirim manual
     if (qcGroupJid) {
@@ -182,7 +219,11 @@ async function submitBuktiTfFallbackQC({ userId, customer, conversation, product
     return { ok: true };
   } catch (e) {
     console.error('[qc-tf-fallback] Error:', e.message);
-    return { ok: false };
+    const alerted = await notifyQCFailed({
+      customer, product, conversation, imageAnalysis: null, buktiUrl: null,
+      errorMsg: `gambar gagal download + ${e.message}`, waSession, qcGroupJid,
+    });
+    return { ok: false, alerted };
   }
 }
 
@@ -192,4 +233,5 @@ module.exports = {
   needsFallbackQC,
   submitBuktiTfQC,
   submitBuktiTfFallbackQC,
+  notifyQCFailed,
 };
