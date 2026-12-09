@@ -519,7 +519,7 @@ let allLeads = []; // semua conversations (untuk hitung lead)
 
 async function init() {
   const [convs, custs, prods, orders] = await Promise.all([
-    sbFetch('conversations', `?user_id=eq.${uid}&select=id,customer_id,product_id,status,state,last_msg_at,created_at&order=last_msg_at.desc`),
+    sbFetch('conversations', `?user_id=eq.${uid}&select=id,customer_id,product_id,status,state,sumber,last_msg_at,created_at&order=last_msg_at.desc`),
     sbFetch('customers', `?user_id=eq.${uid}&select=id,wa_number,nama`),
     sbFetch('products', `?user_id=eq.${uid}&aktif=eq.true&select=id,nama,harga`),
     sbFetch('orders_new', `?user_id=eq.${uid}&select=id,conversation_id,customer_id,product_id,qty,harga,ongkir_after_promo,fee_cod,total,metode,ekspedisi,created_at&order=created_at.desc`)
@@ -529,7 +529,7 @@ async function init() {
   prods.forEach(p => { prodMap[p.id] = p; });
   convs.forEach(c => { convMap[c.id] = c; });
 
-  allLeads = (convs || []).filter(c => c.state?.is_form_lead && !c.state?.skipped);
+  allLeads = (convs || []).filter(c => (c.state?.is_form_lead || c.sumber === 'ctwa') && !c.state?.skipped);
 
   // Closing dihitung dari orders_new (bukan conversations)
   // Tanggal = orders_new.created_at (waktu closing sebenarnya)

@@ -655,12 +655,12 @@ async function init() {
   const userIds = visibleUsers.map(u => u.id);
   const leadBatches = await Promise.all(
     userIds.map(uid =>
-      sbFetch('conversations', `?user_id=eq.${uid}&select=id,user_id,product_id,state,created_at&order=last_msg_at.desc&limit=10000`)
+      sbFetch('conversations', `?user_id=eq.${uid}&select=id,user_id,product_id,state,sumber,created_at&order=last_msg_at.desc&limit=10000`)
     )
   );
   leadBatches.forEach(convs => {
     (convs || []).forEach(c => {
-      if (c.state?.is_form_lead && !c.state?.skipped) allLeads.push(c);
+      if ((c.state?.is_form_lead || c.sumber === 'ctwa') && !c.state?.skipped) allLeads.push(c);
     });
   });
 
