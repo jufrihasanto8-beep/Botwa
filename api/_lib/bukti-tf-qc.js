@@ -203,8 +203,16 @@ async function submitBuktiTfFallbackQC({ userId, customer, conversation, product
     const existingQC = await sbGet('transfer_qc', `?conversation_id=eq.${conversation.id}&qc_status=eq.pending&limit=1`).catch(() => []);
     const isNewQC = !existingQC.length;
     if (existingQC.length) {
-      await sbPatch('transfer_qc', `?id=eq.${existingQC[0].id}`, { ...qcData, created_at: new Date().toISOString() });
-      console.log(`[qc-tf-fallback] Updated existing QC ${existingQC[0].id}`);
+      // Jangan timpa data bukti TF yang sudah ada (foto, nominal, bank, dst.) dengan null.
+      // Kalau QC lama sudah punya foto, catatan "gagal download" juga tidak dipasang.
+      const old = existingQC[0];
+      const patch = { ...qcData, created_at: new Date().toISOString() };
+      for (const k of ['bukti_url', 'nominal', 'bank', 'tanggal_tf', 'rekening_tujuan']) {
+        if (old[k] != null && old[k] !== '') delete patch[k];
+      }
+      if (old.bukti_url) delete patch.qc_note;
+      await sbPatch('transfer_qc', `?id=eq.${old.id}`, patch);
+      console.log(`[qc-tf-fallback] Updated existing QC ${old.id}${old.bukti_url ? ' (foto lama dipertahankan)' : ''}`);
     } else {
       await sbPost('transfer_qc', qcData);
       console.log(`[qc-tf-fallback] Insert QC tanpa gambar OK`);
