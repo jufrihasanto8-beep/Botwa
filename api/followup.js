@@ -319,7 +319,18 @@ async function kirimFollowup(conv, customer, namaProduk, csNama, schedule, now, 
   if (ongkir && !state.metode_bayar && !state.awaiting_order_confirm) {
     const fmt = n => `Rp ${Number(n||0).toLocaleString('id-ID')}`;
     const { totalTF, totalCOD } = hitungTotalFollowup(ongkir, state, product);
-    if (totalTF > 0 && totalCOD > 0) {
+    const codOff = ongkir.cod_available === false; // area tanpa kurir COD
+    if (codOff && totalTF > 0) {
+      // Area tidak support COD: sebut total transfer saja, jangan tawarkan COD.
+      message = hariIni <= 1
+        ? `${panggilan}, pesanannya jadi kami proses? 😊\n\nTotal transfer: 💳 ${fmt(totalTF)}\n\nUntuk area kakak pembayarannya via transfer ya kak 🙏`
+        : `${panggilan}, kemarin totalnya sudah kami hitung ya 😊\n\nTotal transfer: 💳 ${fmt(totalTF)}\n\nMasih jadi order kak? Untuk area kakak pembayarannya via transfer ya 🙏`;
+    } else if (codOff) {
+      message = hariIni <= 1
+        ? `${panggilan}, pesanannya jadi kami proses? 😊\n\nUntuk area kakak pembayarannya via transfer ya kak 🙏`
+        : `${panggilan}, kemarin ongkirnya sudah kami hitung ya 😊\n\nMasih jadi order kak? Untuk area kakak pembayarannya via transfer ya 🙏`;
+      console.warn(`[stage-fu] conv ${conv.id}: total tidak bisa dihitung, kirim tanpa nominal`);
+    } else if (totalTF > 0 && totalCOD > 0) {
       message = hariIni <= 1
         ? `${panggilan}, pesanannya jadi kami proses? 😊\n\nTotal:\n💳 Transfer: ${fmt(totalTF)}\n📦 COD: ${fmt(totalCOD)}\n\nEnaknya COD atau Transfer kak?`
         : `${panggilan}, kemarin totalnya sudah kami hitung ya 😊\n\n💳 Transfer: ${fmt(totalTF)}\n📦 COD: ${fmt(totalCOD)}\n\nMasih jadi order kak? Enaknya COD atau Transfer? 🙏`;
