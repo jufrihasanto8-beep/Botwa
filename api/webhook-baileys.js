@@ -16,6 +16,7 @@ const { buildCustomerConfirmMsg, handleCODClosing } = require('./_lib/order');
 const { processMarkers } = require('./_lib/process-markers');
 const { getChatModel } = require('./_lib/source-config');
 const { resolveWilayahPreClaude } = require('./_lib/auto-wilayah');
+const { isNoCOD, buildNoCODRule, cariTawaranCOD, bersihkanTawaranCOD, barisKurirTF } = require('./_lib/no-cod');
 const { BUKTI_TF_MSG_PREFIX, rekeningStatusLabel, needsFallbackQC, submitBuktiTfQC, submitBuktiTfFallbackQC } = require('./_lib/bukti-tf-qc');
 const { detectVoucher, validateVoucher, parseVoucherDiscount, getActiveVoucher, redeemVoucher, applyVoucherToOngkir, applyVoucherToHarga, isManualVoucher } = require('./_lib/voucher');
 
@@ -1244,7 +1245,7 @@ Kata seperti "tidak", "bukan", "salah" belum tentu KOREKSI — lihat maksudnya. 
 
     // Inject wilayah risk agar Claude ingat sepanjang conversation
     const wr = customer?.wilayah_risk;
-    if (wr && convState.ongkir && !convState.order_placed) {
+    if (wr && convState.ongkir && !convState.order_placed && !isNoCOD(convState.ongkir)) {
       if (wr.level === 'rawan') {
         systemPrompt += `\n\n[SISTEM - WILAYAH RAWAN] Area customer (kodepos ${wr.kodepos}) RTS ${wr.pct}% (${wr.label}). Sepanjang conversation ini: utamakan Transfer, kalau customer minta COD tanya ekspedisi yang biasa mereka pakai. Jangan sebut angka RTS ke customer secara blak-blakan, sampaikan dengan empati.`;
       } else if (wr.level === 'perhatian') {
@@ -1270,14 +1271,21 @@ JANGAN langsung kirim ulang ringkasan pesanan kalau customer tidak minta.`;
     // Inject ulang allRates setiap pesan agar Claude selalu bisa jawab pertanyaan kurir
     if (convState.ongkir?.allRates?.length) {
       const fmt = n => `Rp ${n.toLocaleString('id-ID')}`;
+      const tanpaCOD = isNoCOD(convState.ongkir);
       const tabel = convState.ongkir.allRates.map(r => {
+        if (tanpaCOD) return barisKurirTF(r, fmt);
         const potongan = r.ongkir !== r.ongkirPromo ? ` (hemat ${fmt(r.ongkir - r.ongkirPromo)})` : '';
-        return `- ${r.nama}: ongkir ${fmt(r.ongkir)}${potongan} → TF ${fmt(r.totalTF)} | COD ${fmt(r.totalCOD)}`;
+        return `- ${r.nama}: ongkir ${fmt(r.ongkir)}${potongan} → TF ${fmt(r.totalTF)} | ${r.cod_supported === false ? 'COD tidak tersedia' : `COD ${fmt(r.totalCOD)}`}`;
       }).join('\n');
       const areaOngkir = convState.ongkir.area
         ? [convState.ongkir.area.kecamatan, convState.ongkir.area.kota, convState.ongkir.area.provinsi].filter(Boolean).join(', ')
         : convState.wilayah || '';
       systemPrompt += `\n\nDATA SEMUA KURIR TERSEDIA (selalu gunakan ini kalau customer tanya kurir lain — JANGAN bilang "ditentukan sistem"):\n${tabel}\nRekomendasi sistem: ${convState.ongkir.ekspedisi}${areaOngkir ? `\nWilayah tujuan: ${areaOngkir} (SUDAH DIKETAHUI — jangan tanya wilayah lagi)` : ''}`;
+    }
+
+    // ── Wilayah tanpa COD → aturan keras di system prompt SETIAP pesan sampai akhir percakapan ──
+    if (isNoCOD(convState.ongkir) && !convState.order_placed) {
+      systemPrompt += buildNoCODRule(convState.ongkir);
     }
 
     // ── Ambil pesan terakhir — kalau ada ringkasan, cukup 10 pesan; kalau belum, 20 ───
@@ -1349,7 +1357,7 @@ Provinsi : ${ktp.provinsi || '?'}
 
 ${ongkirInfo}
 
-Data sudah tersimpan. Konfirmasi ke customer bahwa data sudah tercatat, lanjutkan proses order (tanya metode bayar COD/Transfer jika belum).`;
+Data sudah tersimpan. Konfirmasi ke customer bahwa data sudah tercatat, lanjutkan proses order (${isNoCOD(hasilKTP || convState.ongkir) ? 'pembayaran via Transfer — JANGAN tawarkan COD' : 'tanya metode bayar COD/Transfer jika belum'}).`;
 
       } else if (imageAnalysis.tipe === 'alamat' && imageAnalysis.alamat_img) {
         const aImg = imageAnalysis.alamat_img;
@@ -1408,7 +1416,7 @@ Kode Pos : ${aImg.kodepos || '?'}
 
 ${ongkirInfo}
 
-Data sudah tersimpan. Konfirmasi ke customer bahwa alamat sudah tercatat, lanjutkan proses order (tanya metode bayar COD/Transfer jika belum).`;
+Data sudah tersimpan. Konfirmasi ke customer bahwa alamat sudah tercatat, lanjutkan proses order (${isNoCOD(hasilAlamat || convState.ongkir) ? 'pembayaran via Transfer — JANGAN tawarkan COD' : 'tanya metode bayar COD/Transfer jika belum'}).`;
 
       } else if (!imageAnalysis.is_bukti_tf) {
         notif = `[SISTEM] Customer kirim gambar tapi BUKAN bukti transfer. Keterangan: ${imageAnalysis.keterangan}. Minta dengan sopan kirim bukti transfer yang benar.`;
@@ -1487,7 +1495,9 @@ JANGAN bilang sudah dicek / sedang dicek tim finance, JANGAN bilang pesanan seda
       history.push({ role: 'user', content:
         buildOngkirInjeksi(autoLoadedOngkir, product,
           `Wilayah customer sudah diketahui dari data sebelumnya: ${convState.wilayah}. `) +
-        `\n\nLangsung tampilkan total harga COD & Transfer ke customer sekarang, lalu tanya metode bayar. JANGAN tanya alamat lagi.`
+        (isNoCOD(autoLoadedOngkir)
+          ? `\n\nLangsung tampilkan total Transfer ke customer sekarang (wilayah ini tidak bisa COD — JANGAN tawarkan COD). JANGAN tanya alamat lagi.`
+          : `\n\nLangsung tampilkan total harga COD & Transfer ke customer sekarang, lalu tanya metode bayar. JANGAN tanya alamat lagi.`)
       });
     }
 
@@ -1538,6 +1548,11 @@ JANGAN bilang sudah dicek / sedang dicek tim finance, JANGAN bilang pesanan seda
     if (markerResult.rawReply) rawReply = markerResult.rawReply;
 
     if (!reply) return res.status(200).json({ ok: true, skipped: 'empty_reply' });
+
+    // ── Pengaman terakhir: wilayah tanpa COD → balasan tidak boleh menawarkan COD ──
+    if (isNoCOD(convState.ongkir) && !convState.order_placed && cariTawaranCOD(reply).length) {
+      reply = await bersihkanTawaranCOD(reply, convState.ongkir, { aiKey, aiBase, aiFallback, chatModel });
+    }
 
     console.log(`Reply untuk ${wa_number}: ${reply.slice(0, 80)}`);
 

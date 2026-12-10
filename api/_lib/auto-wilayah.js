@@ -13,6 +13,7 @@ const { extractLokasiHaiku, aiMatchKelurahan } = require('./ai');
 const { updateConvState } = require('./customer');
 const { cariWilayah, hitungOngkir, validateWilayahDB, formatWilayah, getKelurahanByKecamatan, cleanKelInput, isConfirmation, containsConfirmation } = require('./wilayah');
 const { extractProposedWilayah } = require('./media');
+const { isNoCOD } = require('./no-cod');
 
 /**
  * Pre-Claude wilayah resolution: search wilayah, trigger ongkir, inject hints.
@@ -520,7 +521,17 @@ async function resolveWilayahPreClaude({
       const metode      = pilihCOD ? 'COD' : 'Transfer';
 
       let hint;
-      if (dataLengkap) {
+      if (pilihCOD && isNoCOD(d)) {
+        // Wilayah tanpa COD: customer minta/tanya COD → JANGAN tampilkan total COD, JANGAN closing COD.
+        // Jelaskan singkat lalu arahkan ke Transfer (tunggu customer setuju dulu, jangan auto-closing).
+        hint = `[SISTEM] Customer menyebut COD, tapi wilayah customer TIDAK BISA COD (semua kurir ke sana tidak support COD).\n`
+          + `Jawab jujur singkat bahwa COD belum tersedia untuk wilayahnya, lalu ajak lanjut Transfer dengan hangat (transfer aman, ada garansi kalau tercantum di data produk). Tampilkan HANYA total Transfer:\n`
+          + `💳 Transfer\n`
+          + `${product?.nama || 'Produk'} ${fmt(d.harga)} + ongkir ${ongkirDisplay} = TOTAL ${fmt(d.totalTransfer)}\n`
+          + `Via ${ekspLabel} ya kak 🚗\n\n`
+          + `DILARANG tulis total COD, DILARANG tanya "COD atau transfer?", DILARANG tanya ekspedisi pilihan customer, DILARANG tulis [ORDER_CONFIRMED] di pesan ini.`;
+        console.log(`[metode-hint] COD diminta tapi wilayah tanpa COD — arahkan Transfer`);
+      } else if (dataLengkap) {
         if (pilihCOD) {
           hint = `[SISTEM] Customer memilih COD. Data sudah LENGKAP:\n`
             + `- Nama: ${namaFinal}\n- Alamat: ${alamatFinal}\n- HP: ${wa_number}\n\n`
