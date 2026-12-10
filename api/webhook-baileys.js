@@ -541,6 +541,8 @@ rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null j
     }
 
     // ── Handle konfirmasi / koreksi order ─────────────────────
+    // catatanKonfirmasi = 'tanya' → customer nanya/ragu/nawar saat konfirmasi (dipakai di system prompt)
+    let catatanKonfirmasi = null;
     // PENTING: Kalau customer kirim bukti TF (gambar) saat awaiting_order_confirm Transfer
     // → skip block konfirmasi, langsung treat sebagai bukti TF
     if ((convState.awaiting_order_confirm || convState.awaiting_order_correction)
@@ -558,33 +560,62 @@ rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null j
       const msgLower = message.toLowerCase().trim();
       const snap     = convState.order_snapshot || {};
       const area     = snap.area || {};
-      const isCOD    = (snap.metode || 'COD').toLowerCase() !== 'transfer';
-      const ekspLabel= (snap.ekspedisi || 'KURIR').toUpperCase();
-      const total    = isCOD
-        ? (snap.harga || 0) + (snap.ongkirPromo || 0) + (snap.feeCOD || 0)
-        : (snap.harga || 0) + (snap.ongkirPromo || 0);
+      const isCODSnap = () => (snap.metode || 'COD').toLowerCase() !== 'transfer';
 
-      if (convState.awaiting_order_correction) {
-        // ── Cek dulu: apakah ini pertanyaan atau koreksi order? ──
-        const isQuestionInCorr = message.includes('?') || /^(apa|gimana|berapa|kapan|kenapa|bagaimana|apakah|udah|sudah|ada|bisa|boleh|kalau)/i.test(msgLower);
-        const hasOrderCorrKeyword = /\b(nama|alamat|jalan|kecamatan|kota|provinsi|kodepos|kode pos|qty|jumlah|kurir|ekspedisi|ongkir|transfer|cod|ganti|ubah|koreksi|ralat|perbaiki|salah)\b/i.test(msgLower);
-
-        if (isQuestionInCorr && !hasOrderCorrKeyword) {
-          // Customer nanya hal lain, bukan koreksi order → jawab via Claude, state tetap awaiting_order_correction
-          // Fall through ke Claude di bawah
+      // ── Pakai hasil hitungOngkir ke snapshot (kurir COD kalau metode COD) ──
+      const pakaiOngkir = (o) => {
+        if (isCODSnap() && o.codEkspedisi) {
+          snap.ekspedisi   = o.codEkspedisi;
+          snap.ongkirAsli  = o.codOngkirAsli  || o.ongkirAsli;
+          snap.ongkirPromo = o.codOngkirPromo ?? o.ongkirPromo;
         } else {
-        // ── Customer kirim koreksi — extract via Claude Haiku ──
+          snap.ekspedisi   = o.ekspedisi;
+          snap.ongkirAsli  = o.ongkirAsli;
+          snap.ongkirPromo = o.ongkirPromo;
+        }
+        snap.harga = resolveHargaBundling(product, parseInt(snap.qty) || 1) || o.harga || snap.harga || product?.harga || 0;
+      };
+      // Hitung ulang fee COD + total dari snapshot (Transfer: fee 0)
+      const hitungTotalSnap = () => {
+        snap.feeCOD = isCODSnap() ? Math.ceil(((snap.harga || 0) + (snap.ongkirPromo || 0)) * 0.03) : 0;
+        snap.total  = (snap.harga || 0) + (snap.ongkirPromo || 0) + (snap.feeCOD || 0);
+      };
+
+      // ── Riwayat chat singkat untuk konteks AI (tanpa pesan yang sedang diproses) ──
+      const ambilRiwayat = async (filter, limit) => {
+        try {
+          const rows = await sbGet('conv_messages',
+            `?conversation_id=eq.${conversation.id}${filter}&order=created_at.desc&limit=${limit}&select=id,role,isi`);
+          return (rows || []).filter(m => m.id !== savedMsgId && m.isi).reverse();
+        } catch(_) { return []; }
+      };
+
+      // ── Helper koreksi order ──────────────────────────────────
+      // Ekstrak koreksi dari pesan customer (Claude Haiku) lalu terapkan ke snap/area/customer.
+      // Dipakai di cabang awaiting_order_correction DAN langsung saat pesan diklasifikasi KOREKSI,
+      // supaya pembenaran yang ditulis di pesan yang sama tidak kebuang.
+      // Return: 'berubah' | 'kosong' | 'cod_tidak_tersedia'
+      const terapkanKoreksi = async () => {
+        // Konteks: pesan customer sebelumnya sejak konfirmasi dikirim (misal "Ini alamat yg benarnya kk"),
+        // supaya pesan pendek seperti "Jln cipta karya yg benar" tetap kebaca maksudnya
+        let konteksKoreksi = '';
+        if (convState.order_confirmed_at) {
+          const prev = await ambilRiwayat(`&role=eq.customer&created_at=gte.${encodeURIComponent(convState.order_confirmed_at)}`, 4);
+          if (prev.length) konteksKoreksi = `Pesan customer sebelumnya (sejak ringkasan pesanan dikirim):\n${prev.map(m => `- "${m.isi}"`).join('\n')}\n\n`;
+        }
+
+        let hasil = 'kosong';
         try {
           const extractRes = await fetchWithTimeout(`${aiBase}/v1/messages`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'x-api-key': aiKey, 'anthropic-version': '2023-06-01' },
             body: JSON.stringify({
               model: 'claude-haiku-5-5',
-              max_tokens: 200,
+              max_tokens: 300,
               messages: [{ role: 'user', content:
                 `Dari pesan koreksi berikut, extract perubahan data pesanan. Jawab JSON saja, tanpa penjelasan.
 
-Pesan customer: "${message}"
+${konteksKoreksi}Pesan customer terbaru: "${message}"
 
 Data saat ini:
 - Nama: ${customer?.nama || '-'}
@@ -595,11 +626,14 @@ Data saat ini:
 - Provinsi: ${area.provinsi || '-'}
 - Kode Pos: ${area.kodePos || '-'}
 - Qty: ${snap.qty || 1}
+- Metode bayar: ${isCODSnap() ? 'COD' : 'Transfer'}
 
 Format JSON:
-{"nama":null,"alamat":null,"kelurahan":null,"kecamatan":null,"kota":null,"provinsi":null,"kodePos":null,"qty":null}
+{"nama":null,"alamat":null,"kelurahan":null,"kecamatan":null,"kota":null,"provinsi":null,"kodePos":null,"qty":null,"metode":null}
 
-Isi field yang berubah saja, sisanya null.` }],
+Isi field yang berubah saja, sisanya null. "qty" berupa angka (misal "dua box" → 2). "metode" isi "COD" atau "Transfer".
+Kalau customer cuma membetulkan sebagian alamat (misal salah ketik nama jalan), isi "alamat" dengan alamat LENGKAP versi yang sudah dibetulkan: ganti bagian yang salah saja, sisanya tetap sama seperti Data saat ini.
+Kalau pesan customer tidak menyebut data pengganti (misal cuma "salah kak" atau "ada yang salah"), semua field null.` }],
             }),
           }, 15000);
           const extractData = await extractRes.json();
@@ -607,9 +641,44 @@ Isi field yang berubah saja, sisanya null.` }],
           const jsonMatch = raw.match(/\{[\s\S]*\}/);
           if (jsonMatch) {
             const koreksi = JSON.parse(jsonMatch[0]);
+            // Ada perubahan nyata? (field terisi & beda dari data saat ini)
+            const beda = (baru, lama) => baru !== null && baru !== undefined && String(baru).trim() !== ''
+              && String(baru).trim().toLowerCase() !== String(lama ?? '').trim().toLowerCase();
+            const metodeBaru = /^cod$/i.test(String(koreksi.metode || '').trim()) ? 'COD'
+                             : /^(transfer|tf)$/i.test(String(koreksi.metode || '').trim()) ? 'Transfer' : null;
+            const qtyBaru    = parseInt(koreksi.qty) > 0 ? parseInt(koreksi.qty) : null;
+            const qtyBerubah = qtyBaru && qtyBaru !== (parseInt(snap.qty) || 1);
+            const metodeBerubah = metodeBaru && metodeBaru !== (isCODSnap() ? 'COD' : 'Transfer');
+            const wilayahChanged = beda(koreksi.kelurahan, area.kelurahan) || beda(koreksi.kecamatan, area.kecamatan)
+              || beda(koreksi.kota, area.kota) || beda(koreksi.provinsi, area.provinsi);
+            const adaPerubahan = beda(koreksi.nama, customer?.nama) || beda(koreksi.alamat, snap.alamat)
+              || wilayahChanged || beda(koreksi.kodePos, area.kodePos) || qtyBerubah || metodeBerubah;
+            if (adaPerubahan) hasil = 'berubah';
+
+            // ── Re-calculate ongkir kalau wilayah, qty atau metode berubah ──
+            // (diskon ongkir per qty & kurir COD bisa beda) — dihitung dulu sebelum snapshot diubah
+            let ongkirBaru = null;
+            if ((wilayahChanged || qtyBerubah || metodeBerubah) && product) {
+              try {
+                const areaBaru = {
+                  kelurahan: koreksi.kelurahan || area.kelurahan, kecamatan: koreksi.kecamatan || area.kecamatan,
+                  kota: koreksi.kota || area.kota, provinsi: koreksi.provinsi || area.provinsi, kodePos: koreksi.kodePos || area.kodePos,
+                };
+                const wilayahInput = wilayahChanged ? areaBaru : (convState.wilayah_data || areaBaru);
+                ongkirBaru = await hitungOngkir(wilayahInput, product, qtyBaru || parseInt(snap.qty) || 1, userMngAreaId);
+              } catch(ongkirErr) {
+                console.error('[koreksi] Re-calculate ongkir gagal:', ongkirErr.message);
+              }
+            }
+            // Pindah ke COD tapi wilayah tidak bisa COD → jangan ubah apa-apa
+            if (metodeBaru === 'COD' && metodeBerubah && ongkirBaru && ongkirBaru.cod_available === false) {
+              return 'cod_tidak_tersedia';
+            }
+
             // Update order_snapshot
             if (koreksi.alamat)    snap.alamat          = koreksi.alamat;
-            if (koreksi.qty)       snap.qty             = koreksi.qty;
+            if (qtyBaru)           snap.qty             = qtyBaru;
+            if (metodeBaru)        snap.metode          = metodeBaru;
             if (koreksi.kelurahan) area.kelurahan       = koreksi.kelurahan;
             if (koreksi.kecamatan) area.kecamatan       = koreksi.kecamatan;
             if (koreksi.kota)      area.kota            = koreksi.kota;
@@ -618,55 +687,44 @@ Isi field yang berubah saja, sisanya null.` }],
             if (koreksi.nama)      customer.nama        = koreksi.nama;
             snap.area = area;
 
-            // ── Re-calculate ongkir kalau wilayah berubah ──
-            const wilayahChanged = koreksi.kelurahan || koreksi.kecamatan || koreksi.kota || koreksi.provinsi;
-            if (wilayahChanged && product) {
-              try {
-                const wilayahBaru = area; // sudah di-update di atas
-                const qtyKoreksi = parseInt(snap.qty || convState.qty) || 1;
-                const ongkirBaru = await hitungOngkir(wilayahBaru, product, qtyKoreksi, userMngAreaId);
-                if (ongkirBaru) {
-                  // Update snapshot ongkir
-                  snap.ongkirAsli  = ongkirBaru.ongkirAsli;
-                  snap.ongkirPromo = ongkirBaru.ongkirPromo;
-                  snap.feeCOD      = ongkirBaru.feeCOD || 0;
-                  snap.ekspedisi   = ongkirBaru.ekspedisi;
-                  snap.harga       = ongkirBaru.harga || snap.harga || product?.harga || 0;
-                  // Update convState ongkir + wilayah
-                  const wilayahStr = [area.kelurahan, area.kecamatan, area.kota, area.provinsi].filter(Boolean).join(', ');
-                  await updateConvState(conversation.id, {
-                    ongkir: ongkirBaru,
-                    wilayah: wilayahStr,
-                    wilayah_data: { kelurahan: area.kelurahan, kecamatan: area.kecamatan, kabupaten: area.kota, provinsi: area.provinsi },
-                  });
-                  convState.ongkir = ongkirBaru;
-                  convState.wilayah = wilayahStr;
-                  console.log(`[koreksi] Ongkir re-calculated: ${wilayahStr} → asli ${ongkirBaru.ongkirAsli} promo ${ongkirBaru.ongkirPromo}`);
-                }
-              } catch(ongkirErr) {
-                console.error('[koreksi] Re-calculate ongkir gagal:', ongkirErr.message);
+            if (ongkirBaru) {
+              pakaiOngkir(ongkirBaru);
+              const statePatch = { ongkir: ongkirBaru };
+              if (wilayahChanged) {
+                const wilayahStr = [area.kelurahan, area.kecamatan, area.kota, area.provinsi].filter(Boolean).join(', ');
+                statePatch.wilayah = wilayahStr;
+                statePatch.wilayah_data = { kelurahan: area.kelurahan, kecamatan: area.kecamatan, kabupaten: area.kota, provinsi: area.provinsi };
+                convState.wilayah = wilayahStr;
               }
+              if (qtyBaru) statePatch.qty = qtyBaru;
+              if (metodeBaru) statePatch.metode_bayar = metodeBaru;
+              await updateConvState(conversation.id, statePatch);
+              convState.ongkir = ongkirBaru;
+              console.log(`[koreksi] Ongkir re-calculated: qty ${snap.qty} ${snap.metode} → ${snap.ekspedisi} promo ${snap.ongkirPromo}`);
+            } else if (qtyBaru && product) {
+              // Ongkir gagal dihitung ulang → minimal harga bundling ikut qty baru
+              snap.harga = resolveHargaBundling(product, qtyBaru) || product?.harga || 0;
             }
-
-            // Re-calculate qty jika berubah (harga bundling bisa beda)
-            if (koreksi.qty && product) {
-              snap.harga = resolveHargaBundling(product, parseInt(koreksi.qty)) || product?.harga || 0;
-            }
+            hitungTotalSnap();
           }
         } catch(e) {
           console.error('Koreksi extract error:', e.message);
         }
+        return hasil;
+      };
 
-        // Kirim ulang konfirmasi dengan data yang sudah dikoreksi
+      // Kirim ulang konfirmasi dengan data yang sudah dikoreksi
+      const kirimUlangKonfirmasi = async (action) => {
+        const isCOD = isCODSnap();
         const confirmUlang = buildCustomerConfirmMsg({
           customer, alamat: snap.alamat, area, qty: snap.qty || 1,
           productNama: product?.nama,
           satuan: product?.satuan,
-          isCOD, ekspLabel,
+          isCOD, ekspLabel: (snap.ekspedisi || 'KURIR').toUpperCase(),
           harga:       snap.harga       || product?.harga || 0,
           ongkirAsli:  snap.ongkirAsli  || snap.ongkirPromo || 0,
           ongkirPromo: snap.ongkirPromo || 0,
-          feeCOD:      snap.feeCOD      || 0,
+          feeCOD:      isCOD ? (snap.feeCOD || 0) : 0,
           rekening:    !isCOD ? userRekening : null,
         });
 
@@ -679,169 +737,170 @@ Isi field yang berubah saja, sisanya null.` }],
         });
         const { wamid: wamid_cu } = await sendWA(waSession, reply_jid, confirmUlang).catch(()=>({}));
         await saveMessage(conversation.id, 'ai', confirmUlang, wamid_cu);
-        return res.status(200).json({ ok: true, action: 'confirm_resent' });
+        return res.status(200).json({ ok: true, action });
+      };
 
-        } // end else (bukan pertanyaan biasa)
-        // Kalau pertanyaan biasa → fall through ke Claude di bawah
+      const kirimTeks = async (teks) => {
+        const { wamid } = await sendWA(waSession, reply_jid, teks).catch(()=>({}));
+        await saveMessage(conversation.id, 'ai', teks, wamid);
+      };
 
-      } else {
-        // ── Awaiting confirm — cek jawaban customer ────────────
-        // Normalize: repeated vowel "yaa"→"ya", repeated consonant akhir "sipp"→"sip", "sdh"→"sudah"
-        const msgNorm = msgLower
-          .replace(/([aeiou])\1+$/g, '$1').replace(/([aeiou])\1+\b/g, '$1')
-          .replace(/([bcdfghjklmnpqrstvwxyz])\1+$/g, '$1').replace(/([bcdfghjklmnpqrstvwxyz])\1+\b/g, '$1');
-        // Expand common abbreviations
-        const msgExpand = msgNorm
-          .replace(/\bsdh\b/g, 'sudah').replace(/\budh\b/g, 'udah').replace(/\bdah\b/g, 'udah')
-          .replace(/\bbnr\b/g, 'benar').replace(/\bbner\b/g, 'bener')
-          .replace(/\biy\b/g, 'iya').replace(/\biyah\b/g, 'iya').replace(/\byah\b/g, 'ya')
-          .replace(/\bia\b/g, 'iya').replace(/\biyaa+\b/g, 'iya')
-          .replace(/\blgsg\b/g, 'lanjut');
-        const isConfirm = /^(iya|ia|ya|oke|ok|bener|betul|beres|sudah|suda|udah|uda|siap|sip|fix|setuju|benar|yap|yep|yup|yoi|yes|yess|mantap|mantab|jadi|boleh|lanjut|lanjutkan|lanjutin|gas|gass|okey|baik|deal|acc|done|cus|cuss|amin|iyalah|yalah|okelah|siyap|sikat|hayuk|ayuk|yok|yuk|monggo)\b/i.test(msgExpand)
-                       || (msgLower.length <= 20 && /\b(oke|ok|iya|ia|ya|suda|sudah|sdh|udah|udh|dah|siap|baik|bener|benar|bnr|bner|betul|setuju|deal|fix|jadi|boleh|lanjut|mantap|sip|yoi|yup|yes|acc|done|cus|cuss|gas|sikat|hayuk|ayuk|yok|yuk|monggo)\b/i.test(msgLower));
-        // isDeny: nolak/cancel/minta ubah order
-        const isDeny    = /\b(salah|ganti|ubah|bukan|koreksi|ralat|perbaiki|enggak|nggak|ngga|wrong|nope)\b/i.test(msgLower)
-                       || /\b(tidak|belum)\s+(benar|bener|betul|sesuai|cocok|iya|ya|oke)\b/i.test(msgLower)
-                       || /\b(tidak|tdk|ga|gak|gk|ngga|nggak|g)\s*(jadi|mau|usah|perlu)\b/i.test(msgLower)
-                       || /\b(cancel|batal|batalkan)\b/i.test(msgLower);
-        // Deteksi pertanyaan: kalau customer nanya hal lain → jangan paksa confirm/deny, teruskan ke Claude
-        const isQuestion = message.includes('?') || /^(apa|gimana|berapa|kapan|kenapa|bagaimana|apakah|udah|sudah|ada|bisa|boleh|kalau)/i.test(msgLower);
+      // Pesan KOREKSI saat awaiting_order_confirm:
+      // kalau pesannya sudah berisi pembenaran → langsung terapkan + kirim konfirmasi baru.
+      // Kalau belum ada data pengganti yang kebaca → baru tanya "Bagian mana...".
+      const tanganiKoreksi = async (actionTanya) => {
+        const hasil = await terapkanKoreksi();
+        if (hasil === 'berubah') {
+          console.log(`[koreksi] Pembenaran ada di pesan yang sama → kirim konfirmasi baru`);
+          return kirimUlangKonfirmasi(`${actionTanya}_resent`);
+        }
+        if (hasil === 'cod_tidak_tersedia') {
+          await kirimTeks(`Mohon maaf kak, untuk wilayah kakak belum tersedia pengiriman COD 🙏\n\nPesanannya tetap bisa lanjut dengan *Transfer* ya kak. Kalau data di ringkasan tadi sudah sesuai, tinggal konfirmasi saja 😊`);
+          return res.status(200).json({ ok: true, action: 'cod_not_available' });
+        }
+        await updateConvState(conversation.id, {
+          awaiting_order_confirm: false,
+          awaiting_order_correction: true,
+        });
+        await kirimTeks(`Maaf kak! 🙏 Bagian mana yang perlu diperbaiki?\nSilakan sebutkan ya kak (misal: alamatnya, nama, jumlah pesanan, dll).`);
+        return res.status(200).json({ ok: true, action: actionTanya });
+      };
 
-        if (isQuestion && !isConfirm && !isDeny) {
-          // Customer nanya hal lain (bukan konfirmasi/nolak) → teruskan ke Claude
-          // Reset timer FU supaya 30 menit mulai dari interaksi terakhir, bukan dari konfirmasi awal
+      // Customer setuju → Transfer: tunggu bukti TF; COD: langsung closing
+      const prosesSetuju = async (prefix) => {
+        const snapMetode = (snap.metode || convState.metode_bayar || 'cod').toLowerCase();
+        if (snapMetode === 'transfer' || snapMetode === 'tf') {
+          // Transfer: simpan order_snapshot tapi JANGAN closing — tunggu bukti TF + ACC finance
           await updateConvState(conversation.id, {
-            order_confirmed_at: new Date().toISOString(),
-            confirm_fu_stage: 0,
+            awaiting_order_confirm: false,
+            awaiting_order_correction: false,
+            awaiting_bukti_tf: true,
+            order_snapshot: snap,
           });
-          // Fall through ke Claude di bawah (sudah ada inject konteks awaiting_order_confirm di system prompt)
-        } else if (isConfirm && !isDeny) {
-          // ── Cek metode bayar: Transfer → jangan closing dulu, tunggu bukti TF ──
-          const snapMetode = (convState.order_snapshot?.metode || convState.metode_bayar || 'cod').toLowerCase();
-          if (snapMetode === 'transfer' || snapMetode === 'tf') {
-            // Transfer: simpan order_snapshot tapi JANGAN closing — tunggu bukti TF + ACC finance
-            await updateConvState(conversation.id, {
-              awaiting_order_confirm: false,
-              awaiting_bukti_tf: true,
-              order_snapshot: convState.order_snapshot,
-            });
-            // Rekening sudah ada di pesan konfirmasi, cukup kasih pesan singkat
-            const tfMsg = `Siap kak, pesanannya sudah kami catat! 📝 Ditunggu bukti TF-nya ya kak 🙏`;
-            const { wamid: wamid_tf } = await sendWA(waSession, reply_jid, tfMsg).catch(()=>({}));
-            await saveMessage(conversation.id, 'ai', tfMsg, wamid_tf);
-            return res.status(200).json({ ok: true, action: 'awaiting_bukti_tf' });
-          }
+          // Rekening sudah ada di pesan konfirmasi, cukup kasih pesan singkat
+          await kirimTeks(`Siap kak, pesanannya sudah kami catat! 📝 Ditunggu bukti TF-nya ya kak 🙏`);
+          return res.status(200).json({ ok: true, action: `${prefix}awaiting_bukti_tf` });
+        }
+        // ✅ COD → langsung Closing!
+        const closingResult = await handleCODClosing({ conversation, convState, customer, product, userId, waSession, reply_jid, wa_number, userGroupJid, aiKey, aiBase, aiFallback, req, res });
+        console.log(`[confirm] ${prefix}COD closing: ${closingResult.action}`);
+        return res.status(200).json({ ok: true, action: `${prefix}${closingResult.action}`, orderId: closingResult.orderId });
+      };
 
-          // ✅ COD → langsung Closing!
-          const closingResult = await handleCODClosing({ conversation, convState, customer, product, userId, waSession, reply_jid, wa_number, userGroupJid, aiKey, aiBase, aiFallback, req, res });
-          console.log(`[isConfirm] COD closing: ${closingResult.action}`);
-          return res.status(200).json({ ok: true, action: closingResult.action, orderId: closingResult.orderId });
+      // Customer batal → hapus awaiting, biarkan Claude tangani dengan natural
+      const prosesBatal = async () => {
+        await updateConvState(conversation.id, {
+          awaiting_order_confirm: false,
+          awaiting_order_correction: false,
+          order_snapshot: null,
+          cancel_count: (convState.cancel_count || 0) + 1,
+        });
+        convState.awaiting_order_confirm = false;
+        convState.awaiting_order_correction = false;
+        console.log(`[confirm] Customer cancel order`);
+      };
 
-        } else if (isDeny) {
-          // Bedakan cancel (tidak jadi, batal) vs koreksi (salah, ganti, ubah)
-          const isCancel = /\b(tidak|tdk|ga|gak|gk|ngga|nggak|g)\s*(jadi|mau|usah|perlu)\b/i.test(msgLower)
-                        || /\b(cancel|batal|batalkan)\b/i.test(msgLower);
-          if (isCancel) {
-            // ❌ Customer batal — hapus awaiting, biarkan Claude tangani dengan natural
-            await updateConvState(conversation.id, {
-              awaiting_order_confirm: false,
-              awaiting_order_correction: false,
-              order_snapshot: null,
-              cancel_count: (convState.cancel_count || 0) + 1,
-            });
-            console.log(`[confirm] Customer cancel order di awaiting_order_confirm`);
-            // Fall through ke Claude di bawah — bot akan respon "baik kak, tidak apa-apa" dll
-          } else {
-            // ❌ Ada yang salah — minta koreksi
-            await updateConvState(conversation.id, {
-              awaiting_order_confirm: false,
-              awaiting_order_correction: true,
-            });
-            const tanyaKoreksi = `Maaf kak! 🙏 Bagian mana yang perlu diperbaiki?\nSilakan sebutkan ya kak (misal: alamatnya, nama, jumlah pesanan, dll).`;
-            const { wamid: wamid_tk } = await sendWA(waSession, reply_jid, tanyaKoreksi).catch(()=>({}));
-            await saveMessage(conversation.id, 'ai', tanyaKoreksi, wamid_tk);
-            return res.status(200).json({ ok: true, action: 'awaiting_correction' });
-          }
+      // ── Klasifikasi jawaban customer oleh AI (lihat isi pesan + beberapa pesan sebelumnya) ──
+      // Kata "salah/tidak/bukan/ganti" TIDAK otomatis dianggap koreksi: "takut bukan original" = RAGU,
+      // "tidak bisakah 300" = NAWAR, "tidak ada, cuma ingin dua box" = KOREKSI qty.
+      const klasifikasiJawaban = async () => {
+        const riwayat = await ambilRiwayat('', 8);
+        const riwayatStr = riwayat.map(m => `${m.role === 'customer' ? 'Customer' : 'CS'}: ${String(m.isi).slice(0, 300)}`).join('\n');
+        const hasilKlas = await callClaude(
+          'Kamu classifier pesan customer toko online. Jawab HANYA satu kata: SETUJU / KOREKSI / TANYA / BATAL',
+          [{ role: 'user', content:
+            `Customer sedang di tahap konfirmasi pesanan. Ringkasan pesanan yang dikirim:
+- Produk: ${product?.nama || '-'} x${snap.qty || 1}
+- Alamat: ${snap.alamat || '-'}
+- Total: Rp ${(snap.total || 0).toLocaleString('id-ID')}
+- Metode bayar: ${snap.metode || 'COD'}
+- Kurir: ${snap.ekspedisi || '-'}
+
+Percakapan terakhir:
+${riwayatStr || '-'}
+
+Pesan customer terbaru: "${message}"
+
+Klasifikasi pesan customer terbaru (pakai konteks percakapan):
+- SETUJU = setuju/iya/benar/lanjut, atau menyebut metode bayar yang SAMA dengan ringkasan
+- KOREKSI = minta ubah data pesanan: nama, alamat, wilayah, jumlah/qty (misal "cuma ingin dua box"), metode bayar yang BEDA, atau bilang ada data yang salah
+- TANYA = bertanya, ragu/khawatir (misal takut tidak original), keberatan harga/ongkir, menawar harga, atau ngobrol — data pesanan tidak diubah
+- BATAL = tidak jadi beli / batal order
+
+Kata seperti "tidak", "bukan", "salah" belum tentu KOREKSI — lihat maksudnya. Jawab SATU KATA saja.` }],
+          'claude-haiku-5-5',
+          aiKey, aiBase, aiFallback
+        );
+        const cls = (hasilKlas || '').trim().toUpperCase();
+        if (cls.includes('SETUJU') || cls.includes('KONFIRMASI')) return 'SETUJU';
+        if (cls.includes('KOREKSI')) return 'KOREKSI';
+        if (cls.includes('BATAL') || cls.includes('CANCEL')) return 'BATAL';
+        return 'TANYA';
+      };
+
+      // Pertanyaan / ragu / nawar → dijawab Claude biasa, konfirmasi tetap pending, timer FU di-reset
+      const lanjutTanya = async () => {
+        catatanKonfirmasi = 'tanya';
+        await updateConvState(conversation.id, {
+          order_confirmed_at: new Date().toISOString(),
+          confirm_fu_stage: 0,
+        });
+      };
+
+      // Konfirmasi singkat yang jelas ("iya", "oke kak", "lanjut") → tanpa AI biar cepat.
+      // Normalize: repeated vowel "yaa"→"ya", repeated consonant akhir "sipp"→"sip", "sdh"→"sudah"
+      const msgNorm = msgLower
+        .replace(/([aeiou])\1+$/g, '$1').replace(/([aeiou])\1+\b/g, '$1')
+        .replace(/([bcdfghjklmnpqrstvwxyz])\1+$/g, '$1').replace(/([bcdfghjklmnpqrstvwxyz])\1+\b/g, '$1');
+      const msgExpand = msgNorm
+        .replace(/\bsdh\b/g, 'sudah').replace(/\budh\b/g, 'udah').replace(/\bdah\b/g, 'udah')
+        .replace(/\bbnr\b/g, 'benar').replace(/\bbner\b/g, 'bener')
+        .replace(/\biy\b/g, 'iya').replace(/\biyah\b/g, 'iya').replace(/\byah\b/g, 'ya')
+        .replace(/\bia\b/g, 'iya').replace(/\biyaa+\b/g, 'iya')
+        .replace(/\blgsg\b/g, 'lanjut');
+      const isConfirmJelas = msgLower.length <= 30 && !message.includes('?')
+        && /^(iya|ia|ya|oke|ok|bener|betul|beres|sudah|suda|udah|uda|siap|sip|fix|setuju|benar|yap|yep|yup|yoi|yes|yess|mantap|mantab|jadi|boleh|lanjut|lanjutkan|lanjutin|gas|gass|okey|baik|deal|acc|done|cus|cuss|amin|iyalah|yalah|okelah|siyap|sikat|hayuk|ayuk|yok|yuk|monggo)\b/i.test(msgExpand)
+        && !/\d/.test(msgLower)
+        && !/\b(cod|transfer|tf|box|pcs|salah|ganti|ubah|bukan|koreksi|ralat|perbaiki|tapi|tp|tpi|cuma|cm|kalau|klw|kalo|takut|mahal|kurang|tidak|tdk|gak|ga|gk|nggak|ngga|enggak|belum|blm|batal|cancel|jangan)\b/i.test(msgLower);
+
+      if (convState.awaiting_order_correction) {
+        // ── Customer sedang diminta menyebut koreksi ──
+        let jenis = 'KOREKSI';
+        try { jenis = await klasifikasiJawaban(); } catch(e) { console.error('[koreksi-classify] error:', e.message); }
+        console.log(`[koreksi-classify] "${message}" → ${jenis}`);
+        if (jenis === 'TANYA') {
+          // Customer nanya / ragu / nawar → jawab via Claude, state tetap awaiting_order_correction
+          await lanjutTanya();
+        } else if (jenis === 'BATAL') {
+          await prosesBatal();
+          // Fall through ke Claude — bot respon natural
         } else {
-          // ── Ambigu: regex ga match → Sonnet klasifikasi ──
-          console.log(`[confirm-classify] Pesan ambigu: "${message}" — panggil Sonnet klasifikasi`);
-          try {
-            const snapForClassify = convState.order_snapshot || {};
-            const classifyResult = await callClaude(
-              'Kamu classifier pesan customer. Jawab HANYA satu kata: KONFIRMASI / KOREKSI / CANCEL / LAINNYA',
-              [{ role: 'user', content:
-                `Customer baru saja menerima pesan konfirmasi order berikut:
-- Produk: ${product?.nama || '-'} x${snapForClassify.qty || 1}
-- Total: Rp ${(snapForClassify.total || 0).toLocaleString('id-ID')}
-- Metode: ${snapForClassify.metode || 'COD'}
-
-Lalu customer membalas: "${message}"
-
-Klasifikasi pesan customer:
-- KONFIRMASI = setuju/iya/benar/lanjut (termasuk konfirmasi alamat benar, data benar, dll)
-- KOREKSI = minta ubah data (qty, alamat, nama, ekspedisi, metode bayar, dll)
-- CANCEL = tidak jadi / batal order
-- LAINNYA = pertanyaan, ngobrol, atau tidak terkait konfirmasi order
-
-Jawab SATU KATA saja.` }],
-              'claude-haiku-5-5',
-              aiKey, aiBase, aiFallback
-            );
-            const cls = (classifyResult || '').trim().toUpperCase();
-            console.log(`[confirm-classify] Hasil: ${cls}`);
-
-            if (cls.includes('KONFIRMASI')) {
-              // Sonnet bilang konfirmasi → inject pesan seolah isConfirm = true
-              // Redirect ke flow isConfirm: set flag lalu re-trigger closing
-              // Simpelnya: langsung proses closing di sini
-              const snapMetode = (convState.order_snapshot?.metode || convState.metode_bayar || 'cod').toLowerCase();
-              if (snapMetode === 'transfer' || snapMetode === 'tf') {
-                await updateConvState(conversation.id, {
-                  awaiting_order_confirm: false,
-                  awaiting_bukti_tf: true,
-                  order_snapshot: convState.order_snapshot,
-                });
-                const tfMsg = `Siap kak, pesanannya sudah kami catat! 📝 Ditunggu bukti TF-nya ya kak 🙏`;
-                const { wamid: wamid_tf } = await sendWA(waSession, reply_jid, tfMsg).catch(()=>({}));
-                await saveMessage(conversation.id, 'ai', tfMsg, wamid_tf);
-                return res.status(200).json({ ok: true, action: 'sonnet_confirm_awaiting_tf' });
-              }
-              // COD → langsung closing via helper
-              const closingResult = await handleCODClosing({ conversation, convState, customer, product, userId, waSession, reply_jid, wa_number, userGroupJid, aiKey, aiBase, aiFallback, req, res });
-              console.log(`[confirm-classify] Sonnet KONFIRMASI COD closing: ${closingResult.action}`);
-              return res.status(200).json({ ok: true, action: `sonnet_${closingResult.action}`, orderId: closingResult.orderId });
-            } else if (cls.includes('KOREKSI')) {
-              await updateConvState(conversation.id, {
-                awaiting_order_confirm: false,
-                awaiting_order_correction: true,
-              });
-              const tanyaKoreksi = `Maaf kak! 🙏 Bagian mana yang perlu diperbaiki?\nSilakan sebutkan ya kak (misal: alamatnya, nama, jumlah pesanan, dll).`;
-              const { wamid: wamid_tk } = await sendWA(waSession, reply_jid, tanyaKoreksi).catch(()=>({}));
-              await saveMessage(conversation.id, 'ai', tanyaKoreksi, wamid_tk);
-              return res.status(200).json({ ok: true, action: 'sonnet_correction' });
-            } else if (cls.includes('CANCEL')) {
-              await updateConvState(conversation.id, {
-                awaiting_order_confirm: false,
-                awaiting_order_correction: false,
-                order_snapshot: null,
-                cancel_count: (convState.cancel_count || 0) + 1,
-              });
-              console.log(`[confirm-classify] Sonnet: cancel`);
-              // Fall through ke Claude — bot respon natural
-            } else {
-              // LAINNYA — pertanyaan atau ngobrol biasa
-              console.log(`[confirm-classify] Sonnet: lainnya — fall through ke Claude`);
-            }
-          } catch(e) {
-            console.error('[confirm-classify] Sonnet error:', e.message);
-            // Fallback: tetap fall through ke Claude biasa
+          // KOREKSI / SETUJU → extract koreksi lalu kirim ulang konfirmasi
+          const hasil = await terapkanKoreksi();
+          if (hasil === 'cod_tidak_tersedia') {
+            await updateConvState(conversation.id, { awaiting_order_confirm: true, awaiting_order_correction: false, order_confirmed_at: new Date().toISOString(), confirm_fu_stage: 0 });
+            await kirimTeks(`Mohon maaf kak, untuk wilayah kakak belum tersedia pengiriman COD 🙏\n\nPesanannya tetap bisa lanjut dengan *Transfer* ya kak. Kalau data di ringkasan tadi sudah sesuai, tinggal konfirmasi saja 😊`);
+            return res.status(200).json({ ok: true, action: 'cod_not_available' });
           }
-
-          // Reset timer FU, lanjut ke Claude biasa
-          await updateConvState(conversation.id, {
-            order_confirmed_at: new Date().toISOString(),
-            confirm_fu_stage: 0,
-          });
+          return kirimUlangKonfirmasi('confirm_resent');
+        }
+      } else if (isConfirmJelas) {
+        return prosesSetuju('');
+      } else {
+        // ── Awaiting confirm — AI tentukan jenis jawaban customer ──
+        let jenis = 'TANYA';
+        try { jenis = await klasifikasiJawaban(); } catch(e) { console.error('[confirm-classify] error:', e.message); }
+        console.log(`[confirm-classify] "${message}" → ${jenis}`);
+        if (jenis === 'SETUJU') {
+          return prosesSetuju('ai_');
+        } else if (jenis === 'KOREKSI') {
+          return await tanganiKoreksi('awaiting_correction');
+        } else if (jenis === 'BATAL') {
+          await prosesBatal();
+          // Fall through ke Claude — bot respon natural ("baik kak, tidak apa-apa" dll)
+        } else {
+          // TANYA (nanya, ragu, nawar) → Claude jawab, konfirmasi tetap nunggu
+          await lanjutTanya();
         }
       }
     }
@@ -1185,6 +1244,14 @@ Jawab SATU KATA saja.` }],
       systemPrompt += `\n\n[SISTEM - PENTING] Kamu sudah mengirim ringkasan pesanan ke customer dan sedang menunggu konfirmasi mereka. JANGAN generate marker [ORDER_CONFIRMED] lagi.
 Jika customer bertanya hal lain (bukan soal order), jawab pertanyaannya dulu dengan ramah dan lengkap. Setelah menjawab, tambahkan 1 kalimat pengingat ringan di akhir seperti: "Oh iya kak, kalau data pesanannya sudah oke, langsung konfirmasi ya 😊" — tapi hanya kalau relevan dan tidak memotong konteks.
 JANGAN langsung kirim ulang ringkasan pesanan kalau customer tidak minta.`;
+      if (catatanKonfirmasi === 'tanya') {
+        systemPrompt += `\n\n[SISTEM - CUSTOMER RAGU / NAWAR / BERTANYA SAAT KONFIRMASI] Pesanan BELUM dikonfirmasi dan data pesanan TIDAK berubah. Tugasmu meyakinkan customer sampai dia merasa manfaat produknya, lalu ajak lanjut konfirmasi:
+- Jawab pertanyaan/kekhawatirannya dengan jujur dan hangat. Kalau ragu soal keaslian, yakinkan pakai fakta yang ada di data produk (misal BPOM/halal kalau memang tercantum) — jangan mengarang klaim.
+- Kalau customer menawar atau bilang mahal: JANGAN janjikan harga, diskon, atau potongan ongkir di luar harga & promo yang berlaku di data produk. Jelaskan manfaat & nilai produknya, dan tawarkan opsi yang memang ada (misal paket lebih banyak yang lebih hemat atau potongan ongkir per qty kalau tersedia).
+- JANGAN eskalasi ke CS dan JANGAN bilang akan diteruskan ke admin. Tangani sendiri sampai customer yakin.
+- Kalau customer mau ganti jumlah/paket, sebutkan totalnya sesuai data, lalu minta customer bilang mau ganti ke paket itu supaya ringkasan baru dikirim.
+- Tutup dengan ajakan ringan untuk konfirmasi pesanannya.`;
+      }
     }
 
     // Inject ulang allRates setiap pesan agar Claude selalu bisa jawab pertanyaan kurir
