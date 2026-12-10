@@ -781,6 +781,19 @@ Kalau pesan customer tidak menyebut data pengganti (misal cuma "salah kak" atau 
           await kirimTeks(`Siap kak, pesanannya sudah kami catat! 📝 Ditunggu bukti TF-nya ya kak 🙏`);
           return res.status(200).json({ ok: true, action: `${prefix}awaiting_bukti_tf` });
         }
+        // Pengaman: ringkasan COD tapi wilayah tidak bisa COD → jangan closing, arahkan Transfer
+        if (convState.ongkir?.cod_available === false) {
+          console.log(`[confirm] ⚠️ Snapshot COD tapi wilayah tidak bisa COD — closing dibatalkan, arahkan Transfer`);
+          await updateConvState(conversation.id, {
+            awaiting_order_confirm: false,
+            awaiting_order_correction: false,
+            order_snapshot: null,
+            metode_bayar: null,
+            cod_not_available: true,
+          });
+          await kirimTeks(`Mohon maaf kak, untuk wilayah kakak belum tersedia pengiriman COD 🙏\n\nKakak bisa order dengan metode *Transfer* ya. Apakah kakak mau lanjut dengan Transfer?`);
+          return res.status(200).json({ ok: true, action: `${prefix}cod_not_available` });
+        }
         // ✅ COD → langsung Closing!
         const closingResult = await handleCODClosing({ conversation, convState, customer, product, userId, waSession, reply_jid, wa_number, userGroupJid, aiKey, aiBase, aiFallback, req, res });
         console.log(`[confirm] ${prefix}COD closing: ${closingResult.action}`);
