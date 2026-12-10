@@ -251,37 +251,49 @@ Tulis pesannya langsung tanpa penjelasan.`;
 
 // ── Hitung total untuk follow-up stage "ongkir ada, belum pilih metode" ──
 // state.ongkir tidak selalu menyimpan totalTransfer/totalCOD (mis. ongkir dihitung
-// lewat balasan CS manual). Urutan: total tersimpan -> _allQtyRates sesuai qty ->
-// hitung ulang dari harga + ongkir (+ fee COD).
+// lewat balasan CS manual). Urutan: total tersimpan (sudah dibulatkan, sama dengan
+// yang dikirim bot) -> _allQtyRates sesuai qty -> hitung ulang dari harga + ongkir
+// (+ fee COD), tanpa pembulatan, sama seperti hitungan cek ongkir CS di dashboard.
+// Qty: state.qty, lalu ongkir._ongkirQty, lalu 1.
 function hitungTotalFollowup(ongkir, state, product) {
   const num = v => Number(v) || 0;
-  const qty = num(state?.qty || ongkir?._ongkirQty) || 1;
-  let totalTF  = num(ongkir?.totalTransfer);
-  let totalCOD = num(ongkir?.totalCOD);
+  const ongkirQty = num(ongkir?._ongkirQty);
+  const qty = num(state?.qty) || ongkirQty || 1;
+  // Angka tersimpan di state.ongkir milik _ongkirQty; kalau qty sekarang beda, jangan dipakai.
+  const qtySama = !ongkirQty || ongkirQty === qty;
+  const codOff = ongkir?.cod_available === false;
 
-  if (!(totalTF > 0 && totalCOD > 0) && Array.isArray(ongkir?._allQtyRates)) {
+  let totalTF  = qtySama ? num(ongkir?.totalTransfer) : 0;
+  let totalCOD = qtySama && !codOff ? num(ongkir?.totalCOD) : 0;
+
+  if (!(totalTF > 0 && (totalCOD > 0 || codOff)) && Array.isArray(ongkir?._allQtyRates)) {
     const r = ongkir._allQtyRates.find(x => num(x.qty) === qty);
     if (r) {
       if (!(totalTF > 0))  totalTF  = num(r.totalTF);
-      if (!(totalCOD > 0)) totalCOD = num(r.totalCOD);
+      if (!(totalCOD > 0) && !codOff) totalCOD = num(r.totalCOD);
     }
   }
 
+  let harga = qtySama ? num(ongkir?.harga) : 0;
+  if (!harga) {
+    let bundling = product?.harga_bundling || [];
+    if (typeof bundling === 'string') { try { bundling = JSON.parse(bundling); } catch { bundling = []; } }
+    const exact = Array.isArray(bundling) && bundling.find(b => num(b.qty) === qty);
+    harga = exact ? num(exact.harga) : num(product?.harga) * qty;
+  }
+
   if (!(totalTF > 0)) {
-    let harga = num(ongkir?.harga);
-    if (!harga) {
-      let bundling = product?.harga_bundling || [];
-      if (typeof bundling === 'string') { try { bundling = JSON.parse(bundling); } catch { bundling = []; } }
-      const exact = Array.isArray(bundling) && bundling.find(b => num(b.qty) === qty);
-      harga = exact ? num(exact.harga) : num(product?.harga) * qty;
-    }
     const ongkirVal = num(ongkir?.ongkirPromo ?? ongkir?.ongkirAsli);
     if (harga > 0 && ongkirVal > 0) totalTF = harga + ongkirVal;
   }
-  if (!(totalCOD > 0) && totalTF > 0 && num(ongkir?.feeCOD) > 0) {
-    totalCOD = totalTF + num(ongkir.feeCOD);
+  if (!(totalCOD > 0) && !codOff && harga > 0) {
+    const codOngkir = num(ongkir?.codOngkirPromo ?? ongkir?.ongkirPromo ?? ongkir?.ongkirAsli);
+    if (codOngkir > 0) {
+      const fee = num(ongkir?.feeCOD) || Math.ceil((harga + codOngkir) * 0.03);
+      totalCOD = harga + codOngkir + fee;
+    }
   }
-  return { totalTF, totalCOD };
+  return { totalTF, totalCOD, codOff };
 }
 
 // ── Kirim follow-up ke satu conversation ─────────────────
@@ -318,8 +330,7 @@ async function kirimFollowup(conv, customer, namaProduk, csNama, schedule, now, 
 
   if (ongkir && !state.metode_bayar && !state.awaiting_order_confirm) {
     const fmt = n => `Rp ${Number(n||0).toLocaleString('id-ID')}`;
-    const { totalTF, totalCOD } = hitungTotalFollowup(ongkir, state, product);
-    const codOff = ongkir.cod_available === false; // area tanpa kurir COD
+    const { totalTF, totalCOD, codOff } = hitungTotalFollowup(ongkir, state, product); // codOff = area tanpa kurir COD
     if (codOff && totalTF > 0) {
       // Area tidak support COD: sebut total transfer saja, jangan tawarkan COD.
       message = hariIni <= 1
