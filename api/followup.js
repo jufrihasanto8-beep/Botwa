@@ -35,6 +35,7 @@ const BAILEYS_URL         = process.env.BAILEYS_URL;
 const WEBHOOK_SECRET      = process.env.WEBHOOK_SECRET;
 const CRON_SECRET         = process.env.CRON_SECRET;
 const ANTHROPIC_KEY       = process.env.ANTHROPIC_KEY;
+const { isNoCOD, cariTawaranCOD, buangTawaranCOD } = require('./_lib/no-cod');
 
 const MAX_PER_PRODUCT = 3;   // max FU per produk per 5 menit
 const MAX_FU_DAYS     = 3;   // stop FU setelah 3 hari tanpa response
@@ -196,12 +197,15 @@ async function generateAIFollowup(messages, namaKak, namaProduk, csNama, isLast 
     if (exact) harga = exact.harga;
     const totalTF  = harga + (ongkir.ongkirPromo ?? ongkir.ongkirAsli ?? 0);
     const totalCOD = totalTF + (ongkir.feeCOD || 0);
+    const codOff   = ongkir.cod_available === false; // wilayah tanpa COD → jangan sebut COD sama sekali
     ongkirInfo = `\n\nDATA ONGKIR AKTUAL (gunakan angka ini, JANGAN mengarang):
 - Produk: ${namaProduk}, qty: ${qty}
 - Harga: ${fmt(harga)}
 - Ongkir via ${ongkir.ekspedisi || 'kurir'}: ${fmt(ongkir.ongkirPromo ?? ongkir.ongkirAsli)}
 - Total Transfer: ${fmt(totalTF)}
-- Total COD: ${fmt(totalCOD)}`;
+${codOff
+  ? '- Wilayah ini TIDAK BISA COD. Pembayaran hanya Transfer. DILARANG menyebut atau menawarkan COD.'
+  : `- Total COD: ${fmt(totalCOD)}`}`;
   }
 
   const prompt = `Kamu ${csNama || 'Sari'}, CS WhatsApp toko ${namaProduk || 'produk kami'}.
@@ -373,6 +377,10 @@ async function kirimFollowup(conv, customer, namaProduk, csNama, schedule, now, 
   if (!isStageHandled) {
     if (tipe === 'ai') {
       message = await generateAIFollowup(recentMsgs, namaKak, namaProduk, csNama, isLastDay, isFormLead, state, product);
+      // Wilayah tanpa COD → buang kalimat yang masih menawarkan COD
+      if (message && isNoCOD(state?.ongkir) && cariTawaranCOD(message).length) {
+        message = buangTawaranCOD(message);
+      }
       if (!message) {
         message = namaKak
           ? `Kak ${namaKak}, masih ada yang bisa aku bantu? 😊`

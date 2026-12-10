@@ -279,7 +279,17 @@ Tulis pesannya langsung, tanpa penjelasan.`;
       : fmt(ongkirPromo);
     const prodNama = product?.nama || 'Produk';
 
-    ongkirContext = `\n\nDATA ONGKIR (sudah dihitung sistem, WAJIB tampilkan di saran):
+    ongkirContext = ongkirState.cod_available === false
+      ? `\n\nDATA ONGKIR (sudah dihitung sistem, WAJIB tampilkan di saran):
+- Wilayah tujuan: ${wilayah}
+- Ekspedisi: ${kurir}
+- Ongkir: ${ongkirDisplay}
+- Transfer: ${prodNama} ${fmt(harga)} + ongkir ${ongkirDisplay} = TOTAL ${fmt(totalTF)}
+- Wilayah ini TIDAK BISA COD. Pembayaran hanya Transfer.
+
+DILARANG menawarkan COD, menulis total COD, atau tanya "COD atau Transfer?". Kalau customer minta COD → bilang COD belum tersedia untuk wilayahnya, ajak lanjut Transfer.
+Format angka: tanpa desimal, pakai titik ribuan.`
+      : `\n\nDATA ONGKIR (sudah dihitung sistem, WAJIB tampilkan di saran):
 - Wilayah tujuan: ${wilayah}
 - Ekspedisi: ${kurir}
 - Ongkir: ${ongkirDisplay}

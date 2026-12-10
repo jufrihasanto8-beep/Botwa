@@ -3,6 +3,7 @@
  */
 
 const { bulatkan } = require('./helpers');
+const { isNoCOD, barisKurirTF } = require('./no-cod');
 
 /* ── BUILD TEMPLATE SYSTEM PROMPT (Blueprint §3) ─────────── */
 function buildTemplatePrompt(product, customer, conversation, sumber, userRekening = null) {
@@ -339,8 +340,12 @@ function buildOngkirInjeksi(hasil, product, konteks = '') {
     ? [hasil.area.kecamatan, hasil.area.kota, hasil.area.provinsi].filter(Boolean).join(', ')
     : '';
 
+  // Wilayah tanpa COD → semua data yang dikirim ke AI cukup Transfer (jangan sebut COD sama sekali)
+  const noCOD = isNoCOD(hasil);
+
   // Tabel semua kurir yang tersedia
   const tabelKurir = (hasil.allRates || []).map(r => {
+    if (noCOD) return barisKurirTF(r, fmt);
     const potongan = r.ongkir !== r.ongkirPromo ? ` (hemat ${fmt(r.ongkir - r.ongkirPromo)})` : '';
     const codLabel = r.cod_supported ? '' : ' [COD ❌]';
     return `- ${r.nama}: ongkir ${fmt(r.ongkir)}${potongan} → TF total ${fmt(r.totalTF)}${r.cod_supported ? ` | COD total ${fmt(r.totalCOD)}` : ''}${codLabel}`;
@@ -496,7 +501,12 @@ ${tabelKurir}
 
 Kalau customer tanya harga kurir lain (misal "kalau JNE berapa?"), jawab langsung dari data di atas. Jangan bilang "sistem pilih otomatis".
 Kalau customer MINTA kurir tertentu (misal "JNE aja", "pakai sicepat dong") → konfirmasi dan tampilkan total baru pakai kurir itu, lalu tulis marker [GANTI_KURIR:nama_kurir] di akhir pesan.
-Contoh: "Oke kak, pakai JNE ya! Total Transfer Rp X / COD Rp Y 😊 [GANTI_KURIR:JNE]"`;
+${noCOD
+  ? `Kalau kurir yang diminta tidak ada di data di atas → bilang kurir itu belum tersedia ke sana, tetap pakai ${hasil.ekspedisi}, tampilkan total Transfer saja.
+Contoh: "Oke kak, pakai JNE ya! Total Transfer Rp X 😊 [GANTI_KURIR:JNE]"
+
+⛔ WILAYAH INI TIDAK BISA COD: di pesan ini dan SEMUA pesan berikutnya DILARANG menawarkan COD, menulis total COD, bertanya "COD atau transfer?", atau bertanya kurir/ekspedisi pilihan customer. Langsung arahkan ke Transfer.`
+  : `Contoh: "Oke kak, pakai JNE ya! Total Transfer Rp X / COD Rp Y 😊 [GANTI_KURIR:JNE]"`}`;
 }
 
 /* ── BUILD CLOSING RECAP MESSAGE ─────────────────────────── */

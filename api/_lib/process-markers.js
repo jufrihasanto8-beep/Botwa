@@ -12,6 +12,7 @@ const { buildOngkirInjeksi } = require('./prompt-builder');
 const { buildCustomerConfirmMsg } = require('./order');
 const { extractProposedWilayah } = require('./media');
 const { applyVoucherToOngkir, applyVoucherToHarga } = require('./voucher');
+const { isNoCOD } = require('./no-cod');
 
 /**
  * Process all AI markers in rawReply and handle order confirmation flow.
@@ -223,7 +224,13 @@ async function processMarkers({
           const ongkirInfo = buildOngkirInjeksi(hasil, product, '');
           let injeksi;
 
-          if (wilayahRisk?.level === 'rawan') {
+          if (isNoCOD(hasil)) {
+            // Wilayah tanpa COD: peringatan rawan COD & pertanyaan ekspedisi tidak relevan
+            // (dan justru memancing tawaran COD) → langsung tampilkan total Transfer saja
+            injeksi = buildOngkirInjeksi(hasil, product, `Ongkir ke ${wilayah}. Lanjutkan balasan di atas dan `)
+              + `\n\nJANGAN tanya ekspedisi/kurir pilihan customer. Setelah tampilkan total Transfer, langsung lanjut minta data yang belum ada (nama, alamat detail).`;
+
+          } else if (wilayahRisk?.level === 'rawan') {
             // Area rawan: warning dulu, ongkir disimpan tapi tidak ditampilkan
             injeksi = `[SISTEM - PERINGATAN WILAYAH RAWAN COD]
 Area customer (kodepos ${kodepos}) memiliki tingkat RTS ${wilayahRisk.pct}% — ${wilayahRisk.retur} dari ${wilayahRisk.total} orderan pernah retur.
@@ -495,14 +502,15 @@ ${ongkirInfo}`;
       const feeCODRaw = Math.ceil((harga + ongkirPromo) * 0.03);
       const totalCODBulat = bulatkan(harga + ongkirPromo + feeCODRaw);
       const feeCODBulat = totalCODBulat - harga - ongkirPromo; // derive dari total agar konsisten
+      const tanpaCOD = isNoCOD(convState.ongkir); // wilayah tanpa COD → jangan munculkan angka COD lagi
       const newOngkir = {
         ...convState.ongkir,
         ekspedisi:     match.nama,
         ongkirAsli:    match.ongkir,
         ongkirPromo:   ongkirPromo,
         totalTransfer: totalTransferBulat,
-        totalCOD:      totalCODBulat,
-        feeCOD:        feeCODBulat,
+        totalCOD:      tanpaCOD ? 0 : totalCODBulat,
+        feeCOD:        tanpaCOD ? 0 : feeCODBulat,
       };
       await updateConvState(conversation.id, { ongkir: newOngkir });
       convState.ongkir = newOngkir;
@@ -515,7 +523,7 @@ ${ongkirInfo}`;
           ekspedisi:   match.nama,
           ongkirAsli:  match.ongkir,
           ongkirPromo: ongkirPromo,
-          feeCOD:      feeCODBulat,
+          feeCOD:      tanpaCOD ? 0 : feeCODBulat,
           harga:       harga,
         };
         await sbPatch('customers', `?id=eq.${customer.id}`, { alamat: alamatUpdate })

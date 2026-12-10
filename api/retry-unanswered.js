@@ -14,6 +14,7 @@
 
 const { sbGet, sbPatch } = require('./_lib/helpers');
 const { resolveAI, callClaude } = require('./_lib/ai');
+const { isNoCOD, buildNoCODRule, cariTawaranCOD, bersihkanTawaranCOD } = require('./_lib/no-cod');
 const { getContextMessages, saveMessage, updateConvState } = require('./_lib/customer');
 const { sendWA } = require('./_lib/send');
 const { buildTemplatePrompt, buildOngkirInjeksi } = require('./_lib/prompt-builder');
@@ -147,6 +148,11 @@ module.exports = async function handler(req, res) {
         systemPrompt += ctx;
       }
 
+      // Wilayah tanpa COD → aturan keras sama seperti webhook-baileys.js
+      if (isNoCOD(convState.ongkir) && !convState.order_placed) {
+        systemPrompt += buildNoCODRule(convState.ongkir);
+      }
+
       // Retry hint — biar Claude tahu ini retry, ga perlu sapa ulang
       systemPrompt += `\n\n[SISTEM] Ini adalah retry otomatis — customer sudah kirim pesan tapi belum mendapat balasan. JANGAN sapa ulang atau bilang "maaf terlambat". Langsung jawab sesuai konteks percakapan terakhir seolah-olah kamu membalas real-time.`;
 
@@ -203,6 +209,11 @@ module.exports = async function handler(req, res) {
         console.log(`[retry] ${customer.wa_number} — reply kosong setelah markers, coba lagi nanti`);
         skipped++;
         continue;
+      }
+
+      // Pengaman terakhir: wilayah tanpa COD → balasan tidak boleh menawarkan COD
+      if (isNoCOD(convState.ongkir) && !convState.order_placed && cariTawaranCOD(reply).length) {
+        reply = await bersihkanTawaranCOD(reply, convState.ongkir, { aiKey: ai.key, aiBase: ai.base, aiFallback: ai.fallback, chatModel });
       }
 
       // Kirim
