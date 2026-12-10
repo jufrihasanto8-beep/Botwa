@@ -517,7 +517,7 @@ async function init() {
   const prodQ = prodFilter ? `&product_id=eq.${prodFilter}` : '';
   const [convs, convsRange, allOrders] = await Promise.all([
     sbGet('conversations', `?user_id=eq.${userId}${prodQ}&select=id,status,customer_id,product_id,state,created_at,last_msg_at`),
-    sbGet('conversations', `?user_id=eq.${userId}${prodQ}&created_at=gte.${sinceISO}&created_at=lte.${rangeEnd.toISOString()}&select=id,status,state,created_at,last_msg_at,product_id`),
+    sbGet('conversations', `?user_id=eq.${userId}${prodQ}&created_at=gte.${sinceISO}&created_at=lte.${rangeEnd.toISOString()}&select=id,status,state,sumber,created_at,last_msg_at,product_id`),
     sbGet('orders_new', `?user_id=eq.${userId}&select=id,qty,product_id,created_at,harga`),
   ]);
 
@@ -529,7 +529,7 @@ async function init() {
   if (prodFilter) ordersInRange = ordersInRange.filter(o => o.product_id === prodFilter);
 
   // Stat kalkulasi dalam range
-  const totalLead      = convsRange.filter(c => c.state?.is_form_lead && !c.state?.skipped).length;
+  const totalLead      = convsRange.filter(c => (c.state?.is_form_lead || c.sumber === 'ctwa') && !c.state?.skipped).length;
   const closingCount   = ordersInRange.length;
   const ordersToday    = ordersInRange.filter(o => new Date(o.created_at) >= today).length;
   const convRate       = totalLead > 0 ? Math.round((closingCount/totalLead)*100) : 0;
@@ -569,7 +569,7 @@ async function init() {
     <div class="stat-box blue">
       <div class="s-lbl">📩 Lead</div>
       <div class="s-num">${totalLead}</div>
-      <div class="s-sub">form lead masuk</div>
+      <div class="s-sub">lead form + ctwa masuk</div>
       <div class="s-spark"><canvas id="spark-conv" height="36"></canvas></div>
     </div>
     <div class="stat-box green">
@@ -599,7 +599,7 @@ async function init() {
 
   // Render sparklines
   const leadSpark = [];
-  for (let i=6;i>=0;i--){const d=new Date(Date.now()-i*864e5);const s=new Date(d);s.setHours(0,0,0,0);const e=new Date(d);e.setHours(23,59,59,999);leadSpark.push(convsRange.filter(c=>c.state?.is_form_lead&&!c.state?.skipped&&new Date(c.created_at)>=s&&new Date(c.created_at)<=e).length);}
+  for (let i=6;i>=0;i--){const d=new Date(Date.now()-i*864e5);const s=new Date(d);s.setHours(0,0,0,0);const e=new Date(d);e.setHours(23,59,59,999);leadSpark.push(convsRange.filter(c=>(c.state?.is_form_lead||c.sumber==='ctwa')&&!c.state?.skipped&&new Date(c.created_at)>=s&&new Date(c.created_at)<=e).length);}
   setTimeout(() => {
     renderSpark('spark-conv',    leadSpark, 'rgb(59,130,246)');
     renderSpark('spark-closing', sparkData, 'rgb(34,197,94)');

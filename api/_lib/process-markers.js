@@ -819,6 +819,21 @@ ${ongkirInfo}`;
     // Kalau Transfer, pakai ekspedisi termurah overall
     let ekspedisi, ongkirAsli, ongkirPromo;
 
+    // Wilayah tidak bisa COD → jangan bikin konfirmasi COD, arahkan Transfer
+    const tolakCOD = async () => {
+      const noCodMsg = `Mohon maaf kak, untuk wilayah kakak belum tersedia pengiriman COD 🙏\n\nKakak bisa order dengan metode *Transfer* ya. Apakah kakak mau lanjut dengan Transfer?`;
+      const { wamid: wamid_nocod } = await sendWA(waSession, reply_jid, noCodMsg).catch(() => ({}));
+      await saveMessage(conversation.id, 'ai', noCodMsg, wamid_nocod);
+      await updateConvState(conversation.id, { metode_bayar: null, cod_not_available: true });
+      return { earlyReturn: { ok: true, action: 'cod_not_available' }, reply };
+    };
+
+    if (isCOD && ongkirData?.cod_available === false) {
+      // codEkspedisi tetap terisi kurir biasa walau tidak ada kurir COD — jadi cek cod_available dulu
+      console.log(`[ORDER_CONFIRMED] ⚠️ COD dipilih tapi wilayah tidak bisa COD (cod_available=false) — arahkan Transfer`);
+      return tolakCOD();
+    }
+
     if (isCOD && ongkirData?.codEkspedisi) {
       // Pakai kurir COD dari hitungOngkir
       ekspedisi   = ongkirData.codEkspedisi;
@@ -843,11 +858,7 @@ ${ongkirInfo}`;
         } else {
           // Tidak ada kurir yang bisa COD → arahkan Transfer
           console.log(`[ORDER_CONFIRMED] ⚠️ Tidak ada kurir yang support COD — arahkan Transfer`);
-          const noCodMsg = `Mohon maaf kak, untuk wilayah kakak belum tersedia pengiriman COD 🙏\n\nKakak bisa order dengan metode *Transfer* ya. Apakah kakak mau lanjut dengan Transfer?`;
-          const { wamid: wamid_nocod } = await sendWA(waSession, reply_jid, noCodMsg).catch(() => ({}));
-          await saveMessage(conversation.id, 'ai', noCodMsg, wamid_nocod);
-          await updateConvState(conversation.id, { metode_bayar: null, cod_not_available: true });
-          return { earlyReturn: { ok: true, action: 'cod_not_available' }, reply };
+          return tolakCOD();
         }
       }
     } else {
