@@ -1857,12 +1857,18 @@ async function searchOngkir() {
     // Simpan semua qty rates + kurir, nanti process-markers tinggal pick sesuai qty confirmed
     if (activeConvId) {
       const baseRate = data.results[0]; // qty=1 sebagai base
+      const codOk = baseRate.cod_available !== false;
       const ongkirState = {
         ekspedisi: data.kurir,
         ongkirAsli: baseRate.ongkirAsli,
         ongkirPromo: baseRate.ongkirPromo,
-        feeCOD: baseRate.feeCOD,
+        feeCOD: codOk ? baseRate.feeCOD : 0,
         harga: baseRate.harga,
+        totalTransfer: baseRate.totalTF,
+        totalCOD: codOk ? baseRate.totalCOD : 0,
+        // false → bot (PR #12/#13) tidak akan menawarkan/menerima COD di chat ini
+        cod_available: codOk,
+        ...(codOk && baseRate.codKurir ? { codEkspedisi: baseRate.codKurir, codOngkirPromo: baseRate.codOngkirPromo } : {}),
         _ongkirQty: baseRate.qty,
         _allQtyRates: data.results, // semua qty buat recalc
       };
@@ -1880,6 +1886,9 @@ async function searchOngkir() {
     let html = `<div style="margin-bottom:8px;font-size:11px;color:#94a3b8">
       📍 ${esc(data.wilayah)} &nbsp;🚚 ${esc(data.kurir)}
     </div>`;
+    if (data.cod_available === false) {
+      html += `<div style="margin-bottom:8px;font-size:11px;color:#fca5a5">⚠️ COD tidak tersedia ke wilayah ini — tawarkan Transfer saja</div>`;
+    }
 
     html += `<div class="ongkir-row header">
       <span class="ongkir-qty">Qty</span>
@@ -1893,7 +1902,7 @@ async function searchOngkir() {
       html += `<div class="ongkir-row selectable" onclick="selectOngkirRow(${i})">
         <span class="ongkir-qty">${esc(r.label)}</span>
         <span class="ongkir-tf">${fmt(r.totalTF)}</span>
-        <span class="ongkir-cod">${fmt(r.totalCOD)}</span>
+        <span class="ongkir-cod">${r.cod_available === false ? '<span style="color:#fca5a5;font-size:10px">COD tidak tersedia</span>' : fmt(r.totalCOD)}</span>
         <span style="min-width:30px;text-align:center;font-size:11px;color:#6ee7b7">📋</span>
       </div>`;
     }
@@ -1913,15 +1922,29 @@ function selectOngkirRow(idx) {
   const fmt = n => 'Rp ' + (n||0).toLocaleString('id-ID');
   const namaCustomer = activeCustomer?.nama || 'kak';
 
-  // Hitung ongkir COD (ongkir + fee COD)
-  const ongkirCOD = r.ongkirPromo + r.feeCOD;
+  const codOk = r.cod_available !== false;
 
-  const teks = `Oke kak, ongkir ke ${d.wilayah} ya 😊\n\n`
-    + `Paket ${r.qty} box ${d.prodNama}:\n`
-    + `💳 Transfer: ${fmt(r.harga)} + ongkir ${fmt(r.ongkirPromo)} = TOTAL ${fmt(r.totalTF)}\n`
-    + `📦 COD: ${fmt(r.harga)} + ongkir ${fmt(ongkirCOD)} = TOTAL ${fmt(r.totalCOD)}\n\n`
-    + `Via ${r.kurir} ya kak 🚚\n`
-    + `Kakak enaknya COD atau Transfer? 😊`;
+  let teks;
+  if (codOk) {
+    // Hitung ongkir COD (ongkir kurir COD + fee COD)
+    const ongkirCOD = (r.codOngkirPromo ?? r.ongkirPromo) + r.feeCOD;
+    const viaInfo = r.codKurir && r.codKurir !== r.kurir
+      ? `Transfer via ${r.kurir}, COD via ${r.codKurir} ya kak 🚚`
+      : `Via ${r.kurir} ya kak 🚚`;
+    teks = `Oke kak, ongkir ke ${d.wilayah} ya 😊\n\n`
+      + `Paket ${r.qty} box ${d.prodNama}:\n`
+      + `💳 Transfer: ${fmt(r.harga)} + ongkir ${fmt(r.ongkirPromo)} = TOTAL ${fmt(r.totalTF)}\n`
+      + `📦 COD: ${fmt(r.harga)} + ongkir ${fmt(ongkirCOD)} = TOTAL ${fmt(r.totalCOD)}\n\n`
+      + `${viaInfo}\n`
+      + `Kakak enaknya COD atau Transfer? 😊`;
+  } else {
+    // Wilayah tanpa COD → teks hanya Transfer, tanpa pilihan COD
+    teks = `Oke kak, ongkir ke ${d.wilayah} ya 😊\n\n`
+      + `Paket ${r.qty} box ${d.prodNama}:\n`
+      + `💳 Transfer: ${fmt(r.harga)} + ongkir ${fmt(r.ongkirPromo)} = TOTAL ${fmt(r.totalTF)}\n\n`
+      + `Via ${r.kurir} ya kak 🚚\n`
+      + `Untuk wilayah kakak pembayarannya via Transfer ya kak 🙏 Lanjut kita proses? 😊`;
+  }
 
   // Copy ke clipboard + isi ke input
   navigator.clipboard.writeText(teks).then(() => showToast('Teks ongkir disalin!'));
@@ -1935,10 +1958,15 @@ function selectOngkirRow(idx) {
       ...activeConv.state.ongkir,
       ongkirAsli: r.ongkirAsli,
       ongkirPromo: r.ongkirPromo,
-      feeCOD: r.feeCOD,
+      feeCOD: codOk ? r.feeCOD : 0,
       harga: r.harga,
+      totalTransfer: r.totalTF,
+      totalCOD: codOk ? r.totalCOD : 0,
+      cod_available: codOk,
       _ongkirQty: r.qty,
     };
+    if (codOk && r.codKurir) { ongkirUpdate.codEkspedisi = r.codKurir; ongkirUpdate.codOngkirPromo = r.codOngkirPromo; }
+    else { delete ongkirUpdate.codEkspedisi; delete ongkirUpdate.codOngkirPromo; }
     activeConv.state.ongkir = ongkirUpdate;
     sbPatch('conversations', `?id=eq.${activeConvId}`, {
       state: { ...activeConv.state, ongkir: ongkirUpdate }

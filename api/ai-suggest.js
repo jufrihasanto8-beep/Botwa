@@ -86,7 +86,7 @@ async function hitungOngkirByWilayah(wilayah, product, userId, qty = 1) {
 
     let rates = Object.entries(ratesRes.data)
       .filter(([name, info]) => !name.toLowerCase().includes('cargo') && !info.unsupported && (info.price || 0) > 0)
-      .map(([name, info]) => ({ courier_name: name, price: info.price }));
+      .map(([name, info]) => ({ courier_name: name, price: info.price, cod_supported: !info.unsupported_cod }));
     if (!rates.length) return null;
 
     // Filter whitelist
@@ -114,10 +114,21 @@ async function hitungOngkirByWilayah(wilayah, product, userId, qty = 1) {
     const exact = Array.isArray(bundling) && bundling.find(b => b.qty == qty);
     if (exact) harga = exact.harga;
 
-    const feeCOD = Math.ceil((harga + ongkirPromo) * 0.03);
     const ongkirDisplay = best.price !== ongkirPromo
       ? `~${fmt(best.price)}~ ${fmt(ongkirPromo)}`
       : fmt(ongkirPromo);
+
+    // COD: pakai kurir termurah yang support COD (sama seperti hitungOngkir di wilayah.js).
+    // Kalau tidak ada satupun → wilayah tanpa COD: totalCOD & feeCOD = 0, cod_available = false.
+    const bestCod = rates.filter(r => r.cod_supported).sort((a, b) => a.price - b.price)[0] || null;
+    const codAvailable = !!bestCod;
+    let codOngkirPromo = 0;
+    if (bestCod) {
+      codOngkirPromo = bestCod.price;
+      if (promo.tipe === 'gratis_penuh') codOngkirPromo = 0;
+      else if (promo.tipe === 'potong' || promo.tipe === 'gratis_sd') codOngkirPromo = Math.max(0, bestCod.price - (promo.nilai || 0));
+    }
+    const feeCOD = codAvailable ? Math.ceil((harga + codOngkirPromo) * 0.03) : 0;
 
     return {
       kurir: best.courier_name,
@@ -127,7 +138,10 @@ async function hitungOngkirByWilayah(wilayah, product, userId, qty = 1) {
       feeCOD,
       harga,
       totalTF: harga + ongkirPromo,
-      totalCOD: harga + ongkirPromo + feeCOD,
+      totalCOD: codAvailable ? harga + codOngkirPromo + feeCOD : 0,
+      cod_available: codAvailable,
+      codKurir: bestCod?.courier_name || null,
+      codOngkirPromo,
     };
   } catch(e) {
     console.error('[ai-suggest] hitungOngkirByWilayah error:', e.message);
@@ -313,9 +327,13 @@ Format angka: tanpa desimal, pakai titik ribuan.`;
 - Ekspedisi: ${hasilOngkir.kurir}
 - Ongkir: ${hasilOngkir.ongkirDisplay}
 - Transfer: ${prodNama} ${fmt(hasilOngkir.harga)} + ongkir ${hasilOngkir.ongkirDisplay} = TOTAL ${fmt(hasilOngkir.totalTF)}
-- COD: ${prodNama} ${fmt(hasilOngkir.harga)} + ongkir ${hasilOngkir.ongkirDisplay} + admin ${fmt(hasilOngkir.feeCOD)} = TOTAL ${fmt(hasilOngkir.totalCOD)}
+${hasilOngkir.cod_available
+  ? `- COD${hasilOngkir.codKurir && hasilOngkir.codKurir !== hasilOngkir.kurir ? ` (via ${hasilOngkir.codKurir})` : ''}: ${prodNama} ${fmt(hasilOngkir.harga)} + ongkir ${fmt(hasilOngkir.codOngkirPromo)} + admin ${fmt(hasilOngkir.feeCOD)} = TOTAL ${fmt(hasilOngkir.totalCOD)}
 
-Kalau customer belum pilih metode bayar → tampilkan total keduanya + tanya "Mau COD atau Transfer kak? 😊"
+Kalau customer belum pilih metode bayar → tampilkan total keduanya + tanya "Mau COD atau Transfer kak? 😊"`
+  : `- Wilayah ini TIDAK BISA COD. Pembayaran hanya Transfer.
+
+DILARANG menawarkan COD, menulis total COD, atau tanya "COD atau Transfer?". Kalau customer minta COD → bilang COD belum tersedia untuk wilayahnya, ajak lanjut Transfer.`}
 Format angka: tanpa desimal, pakai titik ribuan.`;
     } else {
       ongkirContext = `\n\nSITUASI: Wilayah customer (${wilayahState}) diketahui tapi ongkir gagal dihitung.
@@ -566,11 +584,14 @@ async function handleCekOngkir(req, res) {
           feeCOD: hasil.feeCOD,
           totalTF: hasil.totalTF,
           totalCOD: hasil.totalCOD,
+          cod_available: hasil.cod_available,
+          codKurir: hasil.codKurir,
+          codOngkirPromo: hasil.codOngkirPromo,
         });
       }
     }
 
-    return res.status(200).json({ ok: true, wilayah, kurir: base.kurir, results });
+    return res.status(200).json({ ok: true, wilayah, kurir: base.kurir, cod_available: base.cod_available, codKurir: base.codKurir, results });
   } catch (e) {
     console.error('[cek-ongkir] Error:', e.message);
     return res.status(500).json({ error: e.message });
