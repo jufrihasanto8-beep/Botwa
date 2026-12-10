@@ -564,16 +564,25 @@ rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null j
         ? (snap.harga || 0) + (snap.ongkirPromo || 0) + (snap.feeCOD || 0)
         : (snap.harga || 0) + (snap.ongkirPromo || 0);
 
-      if (convState.awaiting_order_correction) {
-        // ── Cek dulu: apakah ini pertanyaan atau koreksi order? ──
-        const isQuestionInCorr = message.includes('?') || /^(apa|gimana|berapa|kapan|kenapa|bagaimana|apakah|udah|sudah|ada|bisa|boleh|kalau)/i.test(msgLower);
-        const hasOrderCorrKeyword = /\b(nama|alamat|jalan|kecamatan|kota|provinsi|kodepos|kode pos|qty|jumlah|kurir|ekspedisi|ongkir|transfer|cod|ganti|ubah|koreksi|ralat|perbaiki|salah)\b/i.test(msgLower);
+      // ── Helper koreksi order ──────────────────────────────────
+      // Ekstrak koreksi dari pesan customer (Claude Haiku) lalu terapkan ke snap/area/customer.
+      // Dipakai di cabang awaiting_order_correction DAN langsung di pesan "salah/ganti/ralat..."
+      // (atau hasil klasifikasi KOREKSI), supaya pembenaran yang ditulis di pesan yang sama
+      // tidak kebuang. Return true kalau ada data yang berubah.
+      const terapkanKoreksi = async () => {
+        // Konteks: pesan customer sebelumnya sejak konfirmasi dikirim (misal "Ini alamat yg benarnya kk"),
+        // supaya pesan pendek seperti "Jln cipta karya yg benar" tetap kebaca maksudnya
+        let konteksKoreksi = '';
+        try {
+          if (convState.order_confirmed_at) {
+            const prevMsgs = await sbGet('conv_messages',
+              `?conversation_id=eq.${conversation.id}&role=eq.customer&created_at=gte.${encodeURIComponent(convState.order_confirmed_at)}&order=created_at.desc&limit=4&select=id,isi`);
+            const lines = (prevMsgs || []).filter(m => m.id !== savedMsgId && m.isi).reverse().map(m => `- "${m.isi}"`);
+            if (lines.length) konteksKoreksi = `Pesan customer sebelumnya (sejak ringkasan pesanan dikirim):\n${lines.join('\n')}\n\n`;
+          }
+        } catch(_) {}
 
-        if (isQuestionInCorr && !hasOrderCorrKeyword) {
-          // Customer nanya hal lain, bukan koreksi order → jawab via Claude, state tetap awaiting_order_correction
-          // Fall through ke Claude di bawah
-        } else {
-        // ── Customer kirim koreksi — extract via Claude Haiku ──
+        let adaPerubahan = false;
         try {
           const extractRes = await fetchWithTimeout(`${aiBase}/v1/messages`, {
             method: 'POST',
@@ -584,7 +593,7 @@ rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null j
               messages: [{ role: 'user', content:
                 `Dari pesan koreksi berikut, extract perubahan data pesanan. Jawab JSON saja, tanpa penjelasan.
 
-Pesan customer: "${message}"
+${konteksKoreksi}Pesan customer terbaru: "${message}"
 
 Data saat ini:
 - Nama: ${customer?.nama || '-'}
@@ -599,7 +608,9 @@ Data saat ini:
 Format JSON:
 {"nama":null,"alamat":null,"kelurahan":null,"kecamatan":null,"kota":null,"provinsi":null,"kodePos":null,"qty":null}
 
-Isi field yang berubah saja, sisanya null.` }],
+Isi field yang berubah saja, sisanya null.
+Kalau customer cuma membetulkan sebagian alamat (misal salah ketik nama jalan), isi "alamat" dengan alamat LENGKAP versi yang sudah dibetulkan: ganti bagian yang salah saja, sisanya tetap sama seperti Data saat ini.
+Kalau pesan customer tidak menyebut data pengganti (misal cuma "salah kak" atau "ada yang salah"), semua field null.` }],
             }),
           }, 15000);
           const extractData = await extractRes.json();
@@ -607,6 +618,13 @@ Isi field yang berubah saja, sisanya null.` }],
           const jsonMatch = raw.match(/\{[\s\S]*\}/);
           if (jsonMatch) {
             const koreksi = JSON.parse(jsonMatch[0]);
+            // Ada perubahan nyata? (field terisi & beda dari data saat ini)
+            const beda = (baru, lama) => baru !== null && baru !== undefined && String(baru).trim() !== ''
+              && String(baru).trim().toLowerCase() !== String(lama ?? '').trim().toLowerCase();
+            adaPerubahan = beda(koreksi.nama, customer?.nama) || beda(koreksi.alamat, snap.alamat)
+              || beda(koreksi.kelurahan, area.kelurahan) || beda(koreksi.kecamatan, area.kecamatan)
+              || beda(koreksi.kota, area.kota) || beda(koreksi.provinsi, area.provinsi)
+              || beda(koreksi.kodePos, area.kodePos) || beda(koreksi.qty, snap.qty || 1);
             // Update order_snapshot
             if (koreksi.alamat)    snap.alamat          = koreksi.alamat;
             if (koreksi.qty)       snap.qty             = koreksi.qty;
@@ -656,8 +674,11 @@ Isi field yang berubah saja, sisanya null.` }],
         } catch(e) {
           console.error('Koreksi extract error:', e.message);
         }
+        return adaPerubahan;
+      };
 
-        // Kirim ulang konfirmasi dengan data yang sudah dikoreksi
+      // Kirim ulang konfirmasi dengan data yang sudah dikoreksi
+      const kirimUlangKonfirmasi = async (action) => {
         const confirmUlang = buildCustomerConfirmMsg({
           customer, alamat: snap.alamat, area, qty: snap.qty || 1,
           productNama: product?.nama,
@@ -679,7 +700,39 @@ Isi field yang berubah saja, sisanya null.` }],
         });
         const { wamid: wamid_cu } = await sendWA(waSession, reply_jid, confirmUlang).catch(()=>({}));
         await saveMessage(conversation.id, 'ai', confirmUlang, wamid_cu);
-        return res.status(200).json({ ok: true, action: 'confirm_resent' });
+        return res.status(200).json({ ok: true, action });
+      };
+
+      // Pesan "salah/ganti/..." (atau klasifikasi KOREKSI) saat awaiting_order_confirm:
+      // kalau pesannya sudah berisi pembenaran → langsung terapkan + kirim konfirmasi baru.
+      // Kalau belum ada data pengganti yang kebaca → baru tanya "Bagian mana...".
+      const tanganiKoreksi = async (actionTanya) => {
+        if (await terapkanKoreksi()) {
+          console.log(`[koreksi] Pembenaran ada di pesan yang sama → kirim konfirmasi baru`);
+          return kirimUlangKonfirmasi(`${actionTanya}_resent`);
+        }
+        await updateConvState(conversation.id, {
+          awaiting_order_confirm: false,
+          awaiting_order_correction: true,
+        });
+        const tanyaKoreksi = `Maaf kak! 🙏 Bagian mana yang perlu diperbaiki?\nSilakan sebutkan ya kak (misal: alamatnya, nama, jumlah pesanan, dll).`;
+        const { wamid: wamid_tk } = await sendWA(waSession, reply_jid, tanyaKoreksi).catch(()=>({}));
+        await saveMessage(conversation.id, 'ai', tanyaKoreksi, wamid_tk);
+        return res.status(200).json({ ok: true, action: actionTanya });
+      };
+
+      if (convState.awaiting_order_correction) {
+        // ── Cek dulu: apakah ini pertanyaan atau koreksi order? ──
+        const isQuestionInCorr = message.includes('?') || /^(apa|gimana|berapa|kapan|kenapa|bagaimana|apakah|udah|sudah|ada|bisa|boleh|kalau)/i.test(msgLower);
+        const hasOrderCorrKeyword = /\b(nama|alamat|jalan|kecamatan|kota|provinsi|kodepos|kode pos|qty|jumlah|kurir|ekspedisi|ongkir|transfer|cod|ganti|ubah|koreksi|ralat|perbaiki|salah)\b/i.test(msgLower);
+
+        if (isQuestionInCorr && !hasOrderCorrKeyword) {
+          // Customer nanya hal lain, bukan koreksi order → jawab via Claude, state tetap awaiting_order_correction
+          // Fall through ke Claude di bawah
+        } else {
+        // ── Customer kirim koreksi — extract via Claude Haiku ──
+        await terapkanKoreksi();
+        return kirimUlangKonfirmasi('confirm_resent');
 
         } // end else (bukan pertanyaan biasa)
         // Kalau pertanyaan biasa → fall through ke Claude di bawah
@@ -752,15 +805,8 @@ Isi field yang berubah saja, sisanya null.` }],
             console.log(`[confirm] Customer cancel order di awaiting_order_confirm`);
             // Fall through ke Claude di bawah — bot akan respon "baik kak, tidak apa-apa" dll
           } else {
-            // ❌ Ada yang salah — minta koreksi
-            await updateConvState(conversation.id, {
-              awaiting_order_confirm: false,
-              awaiting_order_correction: true,
-            });
-            const tanyaKoreksi = `Maaf kak! 🙏 Bagian mana yang perlu diperbaiki?\nSilakan sebutkan ya kak (misal: alamatnya, nama, jumlah pesanan, dll).`;
-            const { wamid: wamid_tk } = await sendWA(waSession, reply_jid, tanyaKoreksi).catch(()=>({}));
-            await saveMessage(conversation.id, 'ai', tanyaKoreksi, wamid_tk);
-            return res.status(200).json({ ok: true, action: 'awaiting_correction' });
+            // ❌ Ada yang salah — proses pembenarannya kalau sudah disebut, kalau belum tanya
+            return await tanganiKoreksi('awaiting_correction');
           }
         } else {
           // ── Ambigu: regex ga match → Sonnet klasifikasi ──
@@ -811,14 +857,7 @@ Jawab SATU KATA saja.` }],
               console.log(`[confirm-classify] Sonnet KONFIRMASI COD closing: ${closingResult.action}`);
               return res.status(200).json({ ok: true, action: `sonnet_${closingResult.action}`, orderId: closingResult.orderId });
             } else if (cls.includes('KOREKSI')) {
-              await updateConvState(conversation.id, {
-                awaiting_order_confirm: false,
-                awaiting_order_correction: true,
-              });
-              const tanyaKoreksi = `Maaf kak! 🙏 Bagian mana yang perlu diperbaiki?\nSilakan sebutkan ya kak (misal: alamatnya, nama, jumlah pesanan, dll).`;
-              const { wamid: wamid_tk } = await sendWA(waSession, reply_jid, tanyaKoreksi).catch(()=>({}));
-              await saveMessage(conversation.id, 'ai', tanyaKoreksi, wamid_tk);
-              return res.status(200).json({ ok: true, action: 'sonnet_correction' });
+              return await tanganiKoreksi('sonnet_correction');
             } else if (cls.includes('CANCEL')) {
               await updateConvState(conversation.id, {
                 awaiting_order_confirm: false,
