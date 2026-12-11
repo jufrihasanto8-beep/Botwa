@@ -146,6 +146,39 @@ Isi field yang ada saja, kosongkan yang tidak disebutkan. Jangan mengarang.`;
   } catch { return null; }
 }
 
+/* ── BACA ALAMAT DETAIL PAKAI HAIKU 4.5 (jalan/RT/dusun/patokan dari balasan customer) ──
+ * Dipanggil hanya saat bot lagi nunggu alamat detail (hemat token).
+ * Return { is_alamat: boolean, detail: string } atau null kalau gagal (caller fallback ke regex).
+ */
+const HAIKU_ALAMAT_MODEL = 'claude-haiku-4-5-20251001';
+async function bacaAlamatDetailHaiku(text, { wilayah = '' } = {}, apiKey, baseUrl = null) {
+  if (!apiKey || !text) return null;
+  const base = baseUrl || ANTHROPIC_BASE;
+  const prompt = `Kamu membaca balasan customer WhatsApp toko online. Bot baru saja menanyakan alamat detail pengiriman (nama jalan, RT/RW, dusun, nomor rumah, atau patokan rumah).
+${wilayah ? `Wilayah customer yang sudah diketahui: ${wilayah}.\n` : ''}Balasan customer: "${String(text).slice(0, 500)}"
+
+Apakah balasan ini berisi alamat detail atau patokan rumah (contoh: "Jl. Melati no 5", "Dusun 1", "RT 2 RW 3", "50m di belakang gereja HKBP", "depan SD Negeri 3")?
+- Jawaban setuju saja (ok, iya, siap), pertanyaan, atau cuma nama desa/kecamatan/kabupaten TANPA jalan/dusun/RT/patokan = BUKAN alamat detail.
+- Kalau iya, salin bagian alamat detail/patokannya apa adanya dari teks customer (boleh rapikan spasi), tanpa nama desa/kecamatan/kabupaten/provinsi kalau bisa dipisah. Jangan mengarang.
+Jawab JSON saja tanpa penjelasan: {"is_alamat":true,"detail":"..."} atau {"is_alamat":false,"detail":""}`;
+  try {
+    const res = await fetchWithTimeout(`${base}/v1/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify({ model: HAIKU_ALAMAT_MODEL, max_tokens: 200, messages: [{ role: 'user', content: prompt }] }),
+    }, 10000);
+    if (!res.ok) { console.error(`[bacaAlamat] HTTP ${res.status}`); return null; }
+    const data = await res.json();
+    const raw = (data.content?.find(b => b.type === 'text')?.text || '').trim();
+    const jsonStr = raw.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').match(/\{[\s\S]*\}/)?.[0];
+    if (!jsonStr) return null;
+    const parsed = JSON.parse(jsonStr);
+    if (typeof parsed.is_alamat !== 'boolean') return null;
+    const detail = String(parsed.detail || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+    return { is_alamat: parsed.is_alamat && detail.length >= 3, detail };
+  } catch (e) { console.error('[bacaAlamat] Error:', e.message); return null; }
+}
+
 /* ── AI MATCH KELURAHAN — pakai Haiku untuk analisis jawaban customer ── */
 async function aiMatchKelurahan(customerMsg, candidates, kecamatan, kabupaten, apiKey, baseUrl = null) {
   if (!apiKey || !candidates?.length) return null;
@@ -233,5 +266,6 @@ module.exports = {
   callClaude,
   extractLokasiHaiku,
   aiMatchKelurahan,
+  bacaAlamatDetailHaiku,
   updateRingkasan,
 };

@@ -214,19 +214,23 @@ async function cariWilayah(keyword, limit = 50) {
   }
 }
 
-// Cek apakah alamat jalan sudah cukup detail (ada RT/RW ATAU > 10 karakter)
+// Kata detail alamat: jalan/RT/RW/dusun dsb + kata patokan (belakang gereja, dekat masjid, dst)
+const ALAMAT_DETAIL_RE = /\b(RT|RW|Jl\.?|Jln\.?|Jalan|No\.?|Nomor|Gang|Gg\.?|Lorong|Lr\.?|Blok|Perum|Perumahan|Dusun|Dsn\.?|Kampung|Kp\.?|Komplek|Komp\.?|Lingkungan|Lingk\.?|Asrama|Huta|Jorong|Banjar)\b/i;
+const PATOKAN_RE = /\b(belakang|depan|dekat|dkt|samping|sebelah|seberang|sebrang|pinggir|ujung|simpang|persimpangan|patokan|gereja|masjid|mesjid|musholla|mushola|surau|langgar|sekolah|SD|SMP|SMA|pasar|puskesmas|kantor|toko|warung|balai|lapangan|pertigaan|perempatan|jembatan|gapura|tugu|rumah\s+(?:pak|bu|ibu|bapak|cat|warna))\b/i;
+
+// Cek apakah alamat jalan sudah cukup detail (jalan/RT/RW/dusun ATAU patokan rumah)
 // Mencegah RTS karena alamat cuma kelurahan/kecamatan tanpa detail jalan
 function isAlamatLengkap(alamatObj, alamatStr) {
-  // Cek dari customers.alamat.jalan (object)
+  // Cek dari customers.alamat.jalan (object) — detail yang sudah disimpan (termasuk patokan)
   const jalan = (alamatObj?.jalan || '').trim();
   if (jalan.length > 10) return true;
-  if (/\b(RT|RW)\b/i.test(jalan)) return true;
+  if (jalan.length >= 4 && (ALAMAT_DETAIL_RE.test(jalan) || PATOKAN_RE.test(jalan))) return true;
 
   // Cek dari convState.alamat / ORDER_DATA alamat (string)
   const str = (alamatStr || '').trim();
-  if (/\b(RT|RW)\b/i.test(str)) return true;
-  // Kalau string punya detail di luar wilayah admin (Jl, No, Gang, Blok, Dusun, Perum, dsb)
-  if (/\b(Jl\.?|Jln\.?|Jalan|No\.?|Gang|Gg\.?|Lorong|Lr\.?|Blok|Perum|Dusun|Dsn\.?|Kampung|Kp\.?|Komplek|Komp\.?)\b/i.test(str)) return true;
+  // Kalau string punya detail di luar wilayah admin (Jl, RT, Gang, Blok, Dusun, Perum, dsb) atau patokan
+  if (ALAMAT_DETAIL_RE.test(str)) return true;
+  if (PATOKAN_RE.test(str)) return true;
 
   return false;
 }
@@ -666,6 +670,8 @@ module.exports = {
   validateWilayahDB,
   cariWilayah,
   isAlamatLengkap,
+  ALAMAT_DETAIL_RE,
+  PATOKAN_RE,
   formatWilayah,
   formatWilayahMengantar,
   getKelurahanByKecamatan,

@@ -15,7 +15,7 @@ const { buildTemplatePrompt, buildOngkirInjeksi } = require('./_lib/prompt-build
 const { buildCustomerConfirmMsg, handleCODClosing } = require('./_lib/order');
 const { processMarkers } = require('./_lib/process-markers');
 const { getChatModel } = require('./_lib/source-config');
-const { resolveWilayahPreClaude } = require('./_lib/auto-wilayah');
+const { resolveWilayahPreClaude, bacaAlamatDetail } = require('./_lib/auto-wilayah');
 const { isNoCOD, buildNoCODRule, cariTawaranCOD, bersihkanTawaranCOD, barisKurirTF } = require('./_lib/no-cod');
 const { BUKTI_TF_MSG_PREFIX, rekeningStatusLabel, needsFallbackQC, submitBuktiTfQC, submitBuktiTfFallbackQC } = require('./_lib/bukti-tf-qc');
 const { detectVoucher, validateVoucher, parseVoucherDiscount, getActiveVoucher, redeemVoucher, applyVoucherToOngkir, applyVoucherToHarga, isManualVoucher } = require('./_lib/voucher');
@@ -972,6 +972,9 @@ Kata seperti "tidak", "bukan", "salah" belum tentu KOREKSI — lihat maksudnya. 
         lokasi = await extractLokasiHaiku(convState.form_alamat, aiKey, aiBase).catch(() => null);
         console.log(`[auto-load] Haiku extract form_alamat: "${convState.form_alamat}" →`, lokasi);
         sumber = 'form_alamat';
+        // Simpan juga detail jalan/dusun/RT/patokan dari form (dulu terbuang, cuma wilayah admin yang disimpan)
+        await bacaAlamatDetail({ message: convState.form_alamat, convState, conversation, customer, aiKey, aiBase, sumber: 'form' })
+          .catch(e => console.error('[auto-load] bacaAlamat form error:', e.message));
       }
 
       // Prioritas 2: customer.alamat — hanya untuk inbound baru
@@ -1067,6 +1070,11 @@ Kata seperti "tidak", "bukan", "salah" belum tentu KOREKSI — lihat maksudnya. 
         console.error('Refresh ongkir error:', e.message);
       }
     }
+
+    // ── Baca alamat detail (jalan/RT/dusun/patokan) dari balasan customer → simpan sebelum prompt dibangun ──
+    // Haiku 4.5 hanya dipanggil saat bot nunggu alamat detail / pesan jelas berisi alamat (hemat token)
+    await bacaAlamatDetail({ message, convState, conversation, customer, aiKey, aiBase, sumber: 'chat' })
+      .catch(e => console.error('[bacaAlamat] error:', e.message));
 
     // ── Build system prompt + inject ringkasan ────────────────
     let systemPrompt = buildTemplatePrompt(product, customer, conversation, sumber, userRekening);
@@ -1566,6 +1574,18 @@ JANGAN bilang sudah dicek / sedang dicek tim finance, JANGAN bilang pesanan seda
       if (aiNanyaLokasi) {
         await updateConvState(conversation.id, { waiting_for_location: true });
         console.log(`[location] Flag waiting_for_location di-set`);
+      }
+    }
+
+    // ── Set flag waiting_for_alamat_detail kalau AI nanya alamat detail/patokan (wilayah sudah ada) ──
+    // Balasan customer berikutnya dibaca Haiku 4.5 dan disimpan ke customers.alamat.jalan
+    if ((convState.ongkir || convState.wilayah_data) && !convState.waiting_for_alamat_detail && !convState.order_placed
+        && !isAlamatLengkap(customer?.alamat, convState.alamat)) {
+      const aiNanyaAlamatDetail = /\b(alamat|jalan|jln|rt|rw|patokan|dusun|gang|gg|nomor rumah|no rumah|blok|detail)\b/i.test(reply) && /\?/.test(reply);
+      if (aiNanyaAlamatDetail) {
+        await updateConvState(conversation.id, { waiting_for_alamat_detail: true, alamat_detail_tries: 0 });
+        convState.waiting_for_alamat_detail = true;
+        console.log(`[alamat] Flag waiting_for_alamat_detail di-set`);
       }
     }
 
