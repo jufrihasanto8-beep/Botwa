@@ -17,7 +17,7 @@ const { processMarkers } = require('./_lib/process-markers');
 const { getChatModel } = require('./_lib/source-config');
 const { resolveWilayahPreClaude, bacaAlamatDetail } = require('./_lib/auto-wilayah');
 const { isNoCOD, buildNoCODRule, cariTawaranCOD, bersihkanTawaranCOD, barisKurirTF } = require('./_lib/no-cod');
-const { BUKTI_TF_MSG_PREFIX, rekeningStatusLabel, needsFallbackQC, pesananSudahLunas, submitBuktiTfQC, submitBuktiTfFallbackQC } = require('./_lib/bukti-tf-qc');
+const { BUKTI_TF_MSG_PREFIX, rekeningStatusLabel, isTransferMetode, metodeBayarAktif, needsFallbackQC, pesananSudahLunas, submitBuktiTfQC, submitBuktiTfFallbackQC } = require('./_lib/bukti-tf-qc');
 const { detectVoucher, validateVoucher, parseVoucherDiscount, getActiveVoucher, redeemVoucher, applyVoucherToOngkir, applyVoucherToHarga, isManualVoucher } = require('./_lib/voucher');
 
 const WEBHOOK_SECRET     = process.env.WEBHOOK_SECRET;
@@ -879,7 +879,14 @@ Kata seperti "tidak", "bukan", "salah" belum tentu KOREKSI — lihat maksudnya. 
         && !/\d/.test(msgLower)
         && !/\b(cod|transfer|tf|box|pcs|salah|ganti|ubah|bukan|koreksi|ralat|perbaiki|tapi|tp|tpi|cuma|cm|kalau|klw|kalo|takut|mahal|kurang|tidak|tdk|gak|ga|gk|nggak|ngga|enggak|belum|blm|batal|cancel|jangan)\b/i.test(msgLower);
 
-      if (convState.awaiting_order_correction) {
+      if (imageDownloadFailed) {
+        // ── Gambar tidak terbaca saat konfirmasi (mis. foto alamat di pesanan COD) ──
+        // Isinya tidak diketahui → jangan diklasifikasi SETUJU/KOREKSI dari caption saja
+        // (bisa ke-closing pakai alamat lama). Konfirmasi tetap pending, Claude minta
+        // customer ketik ulang isinya (lihat hint gambar gagal di bawah).
+        console.log(`[confirm] Gambar tidak terbaca saat konfirmasi order → skip klasifikasi, konfirmasi tetap pending`);
+        await lanjutTanya();
+      } else if (convState.awaiting_order_correction) {
         // ── Customer sedang diminta menyebut koreksi ──
         let jenis = 'KOREKSI';
         try { jenis = await klasifikasiJawaban(); } catch(e) { console.error('[koreksi-classify] error:', e.message); }
@@ -1500,8 +1507,13 @@ Balas singkat dan sopan: terima kasih, bukti transfernya sudah kami terima dan a
 JANGAN bilang sudah dicek / sedang dicek tim finance, JANGAN bilang pesanan sedang atau akan segera diproses/dikirim, dan JANGAN minta customer kirim ulang bukti.` });
         }
       } else {
-        // Bukan awaiting_bukti_tf → general fallback, minta kirim ulang secara halus
-        history.push({ role: 'user', content: `[SISTEM] Customer kirim gambar tapi gagal diproses. Minta customer kirim ulang gambarnya dengan sopan, tanpa bilang error teknis.` });
+        // Bukan sedang menunggu bukti TF (mis. pesanan COD) → gambar TIDAK masuk QC.
+        // Jangan sampai bot bilang bukti TF diterima; minta customer jelaskan / ketik ulang isinya.
+        const metodeNow = metodeBayarAktif(convState);
+        const isCODNow  = !!metodeNow && !isTransferMetode(metodeNow);
+        history.push({ role: 'user', content: `[SISTEM] Customer kirim gambar, tapi isi gambarnya tidak bisa dibaca sistem.${isCODNow ? ' Pesanan customer ini bayar COD, jadi gambar ini BUKAN bukti transfer.' : ''}
+JANGAN bilang bukti transfer sudah diterima atau sedang dicek tim finance, dan jangan sebut error teknis.
+Kalau pesan customer menjelaskan isi gambarnya (mis. "alamatnya yang ini"), minta customer dengan sopan mengetik ulang isinya (mis. alamat lengkap: nama jalan/dusun, desa, kecamatan, kota) karena gambarnya kurang jelas terbaca. Kalau maksud gambarnya tidak jelas, tanya dengan sopan gambar itu untuk apa, atau minta kirim ulang gambarnya.${convState.awaiting_order_confirm || convState.awaiting_order_correction ? ' Pesanan masih menunggu konfirmasi customer — JANGAN generate [ORDER_CONFIRMED] dan jangan anggap pesanan sudah dicatat.' : ''}` });
       }
     }
 
