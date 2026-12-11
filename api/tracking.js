@@ -443,6 +443,55 @@ async function getTimeSlot(mngKey, originId) {
   }
 }
 
+/* ── SKOR DUPLIKAT ───────────────────────────────────────────
+ * Skor dihitung di Supabase (sql/2026-12-11-skor-duplikat.sql, fungsi botwa_dup_check).
+ * >= 80 → resi ditahan sampai CS centang manual di popup preview.
+ * >= 60 → cuma label peringatan.
+ * Kalau fungsi belum ada (SQL belum dijalankan) → dianggap aman, booking jalan seperti biasa.
+ */
+const DUP_HOLD = 80;
+const DUP_FLAG = 60;
+const BULAN_ID = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
+
+async function dupCheck(orderIds) {
+  if (!orderIds?.length) return {};
+  try {
+    const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/botwa_dup_check`, {
+      method: 'POST',
+      headers: sbH(),
+      body: JSON.stringify({ p_order_ids: orderIds }),
+    });
+    if (!r.ok) throw new Error(await r.text());
+    const rows = await r.json();
+    const map = {};
+    for (const d of rows || []) {
+      const score = d.score || 0;
+      let tanggal = '';
+      if (d.match_created_at) {
+        const t = new Date(new Date(d.match_created_at).getTime() + 7 * 3600 * 1000); // WIB
+        tanggal = `${t.getUTCDate()} ${BULAN_ID[t.getUTCMonth()]}`;
+      }
+      map[d.order_id] = {
+        score,
+        hold:        score >= DUP_HOLD && !d.override_at,
+        flag:        score >= DUP_FLAG,
+        note:        score >= DUP_FLAG ? (d.note || '') : '',
+        matchId:     score >= DUP_FLAG ? d.match_id : null,
+        matchNama:   d.match_nama || '',
+        matchTanggal: tanggal,
+        matchResi:   d.match_resi || '',
+        matchConvId: d.match_conv_id || null,
+        convId:      d.conv_id || null,
+        overrideAt:  d.override_at || null,
+      };
+    }
+    return map;
+  } catch (e) {
+    console.warn('[dupCheck] skip (fungsi belum siap?):', e.message);
+    return {};
+  }
+}
+
 /* ── PREVIEW: lookup area Mengantar untuk verifikasi ────────── */
 async function handlePreviewMengantar(req, res) {
   const { order_ids, user_id } = req.body || {};
@@ -462,6 +511,8 @@ async function handlePreviewMengantar(req, res) {
     ]);
     const custMap = Object.fromEntries(customers.map(c => [c.id, c]));
     const prodMap = Object.fromEntries(products.map(p => [p.id, p]));
+
+    const dupMap = await dupCheck(orders.map(o => o.id));
 
     // Lookup area untuk setiap order
     const previews = [];
@@ -502,8 +553,12 @@ async function handlePreviewMengantar(req, res) {
           kodepos:   dest.kodepos || '',
           score:     dest.score ?? 0,
         } : null,
+        dup: dupMap[o.id]?.flag ? dupMap[o.id] : null,
       });
     }
+
+    // Order yang kemungkinan dobel ditaruh paling atas
+    previews.sort((a, b) => (b.dup?.score || 0) - (a.dup?.score || 0));
 
     return res.status(200).json({ ok: true, previews });
   } catch(e) {
@@ -514,8 +569,9 @@ async function handlePreviewMengantar(req, res) {
 
 /* ── CREATE ORDER ke Mengantar ───────────────────────────────── */
 async function handleCreateMengantar(req, res) {
-  const { order_ids, user_id, dest_overrides } = req.body || {};
+  const { order_ids, user_id, dest_overrides, dup_overrides } = req.body || {};
   // dest_overrides = { orderId: destId, ... } — dari preview jika user memilih area berbeda
+  // dup_overrides  = [orderId, ...] — order skor dobel tinggi yang sudah dicek & dicentang CS
   if (!order_ids?.length || !user_id) return res.status(400).json({ error: 'order_ids dan user_id wajib' });
 
   try {
@@ -549,6 +605,8 @@ async function handleCreateMengantar(req, res) {
     if (!timeId) return res.status(400).json({ error: 'Gagal membuat jadwal pickup di Mengantar. Cek konfigurasi Mengantar.' });
 
     const results = [];
+    const dupMap = await dupCheck(orders.map(o => o.id));
+    const dupOk  = new Set(Array.isArray(dup_overrides) ? dup_overrides : []);
 
     // 3. Proses tiap order SATU PER SATU ke Mengantar
     // Tidak batch — cegah resi ketuker karena urutan response Mengantar tidak dijamin
@@ -557,6 +615,17 @@ async function handleCreateMengantar(req, res) {
       if (o.mengantar_status === 'sent' && o.no_resi) {
         results.push({ orderId: o.id, kurir: o.ekspedisi || '-', success: false, error: `Sudah terkirim (resi: ${o.no_resi})`, skipped: true });
         continue;
+      }
+      // Guard: tahan resi order yang kemungkinan dobel, kecuali CS sudah cek & centang
+      const dup = dupMap[o.id];
+      if (dup?.hold) {
+        if (!dupOk.has(o.id)) {
+          results.push({ orderId: o.id, kurir: o.ekspedisi || '-', success: false, skipped: true, dup_hold: true,
+            error: `Ditahan, ${dup.note || 'kemungkinan dobel'}. Cek dulu, lalu centang manual kalau bukan dobel.` });
+          continue;
+        }
+        await sbPatch('orders_new', `?id=eq.${o.id}`, { dup_override_at: new Date().toISOString() }).catch(() => {});
+        console.log(`[createMengantar] Dobel di-override CS: ${o.id} (skor ${dup.score})`);
       }
       const kurir = kurirCreate(o.ekspedisi) || 'JNE';
       const cu   = custMap[o.customer_id] || {};
