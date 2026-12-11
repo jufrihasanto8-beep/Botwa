@@ -24,12 +24,21 @@ function isTransferMetode(m) {
   return v === 'tf' || v.startsWith('transfer');
 }
 
+// Metode bayar pesanan yang sedang berjalan: ringkasan order (order_snapshot) lebih baru dari
+// metode_bayar (metode_bayar hanya diisi sekali, tidak ikut berubah kalau customer ganti metode).
+function metodeBayarAktif(convState) {
+  const s = convState || {};
+  return s.order_snapshot?.metode || s.metode_bayar || '';
+}
+
 // Gambar gagal download / gagal dibaca → hanya masuk QC kalau memang sedang menunggu bukti TF,
-// ada order, atau customer sudah pilih bayar Transfer (bot bisa kasih rekening di obrolan biasa
-// tanpa lewat konfirmasi order, jadi awaiting_bukti_tf belum terpasang).
+// atau pesanannya bayar Transfer (bot bisa kasih rekening di obrolan biasa tanpa lewat
+// konfirmasi order, jadi awaiting_bukti_tf belum terpasang).
+// Pesanan COD TIDAK masuk QC: foto di chat COD biasanya foto alamat/KTP/produk, bukan bukti TF.
 function needsFallbackQC(convState) {
   if (!convState) return false;
-  if (convState.awaiting_bukti_tf || convState.order_snapshot) return true;
+  if (convState.awaiting_bukti_tf) return true;
+  if (convState.order_snapshot) return isTransferMetode(metodeBayarAktif(convState));
   return isTransferMetode(convState.metode_bayar) && !convState.closed_order_id;
 }
 
@@ -372,6 +381,7 @@ module.exports = {
   BUKTI_TF_MSG_PREFIX,
   rekeningStatusLabel,
   isTransferMetode,
+  metodeBayarAktif,
   needsFallbackQC,
   pesananSudahLunas,
   findPembayaranSudahAcc,
