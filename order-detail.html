@@ -143,6 +143,15 @@ body.light .chat-row.from-bot .chat-bubble{background:#2563eb}
 .mng-pv-ok{background:rgba(34,197,94,.08);border:1px solid rgba(34,197,94,.2)}
 .mng-pv-warn{background:rgba(234,179,8,.08);border:1px solid rgba(234,179,8,.2)}
 .mng-pv-fail{background:rgba(239,68,68,.08);border:1px solid rgba(239,68,68,.2)}
+.mng-preview-item.mng-dup-hold{background:rgba(220,38,38,.06);border:1px solid rgba(220,38,38,.35);border-radius:10px;padding:12px;margin-bottom:10px}
+.mng-dup{margin-top:8px;padding:8px 10px;border-radius:8px;font-size:12px;line-height:1.5}
+.mng-dup-red{background:rgba(220,38,38,.1);border:1px solid rgba(220,38,38,.3);color:#b91c1c}
+.mng-dup-yel{background:rgba(234,179,8,.08);border:1px solid rgba(234,179,8,.25);color:#a16207}
+.mng-dup a{color:inherit;font-weight:600;text-decoration:underline;margin-right:10px}
+.mng-dup label{display:flex;align-items:center;gap:6px;margin-top:6px;font-weight:600;cursor:pointer}
+.dup-tag{display:inline-block;margin-top:3px;font-size:10px;border-radius:4px;padding:1px 5px;font-weight:600;cursor:help}
+.dup-tag-red{background:rgba(220,38,38,.1);color:#dc2626;border:1px solid rgba(220,38,38,.3)}
+.dup-tag-yel{background:rgba(234,179,8,.1);color:#a16207;border:1px solid rgba(234,179,8,.3)}
 
 /* Date range picker */
 .drp-trigger{display:flex;align-items:center;gap:7px;padding:7px 14px;border-radius:8px;border:1px solid var(--border);background:var(--white);color:var(--text);font-size:12px;font-weight:500;cursor:pointer;transition:all .15s;white-space:nowrap}
@@ -664,7 +673,7 @@ function sbFetch(table, query) {
 }
 
 // ── DATA ──────────────────────────────────────────────────
-let allOrders = [], prodMap = {}, custMap = {};
+let allOrders = [], prodMap = {}, custMap = {}, dupMap = {};
 
 function filterByRange(list) {
   return list.filter(c => {
@@ -684,6 +693,12 @@ async function init() {
   prods.forEach(p => { prodMap[p.id] = p; });
 
   allOrders = orders || [];
+
+  // Label dobel — query terpisah supaya halaman tetap jalan walau kolom dup_* belum dibuat
+  const dups = await sbFetch('orders_new', `?user_id=eq.${uid}&dup_score=gte.60&select=id,dup_score,dup_note,dup_override_at&order=created_at.desc&limit=500`);
+  dupMap = {};
+  if (Array.isArray(dups)) dups.forEach(d => { dupMap[d.id] = d; });
+
   render();
 }
 
@@ -749,6 +764,7 @@ function getOrderRow(c, idx) {
     qty, metode, total, instruksi, keterangan, rincian, keluhan,
     isCOD, sudahDikirim, queueFailed, noResi, errorMsg,
     validasi, validasiNote, validasiFixes,
+    dup: dupMap[c.id] || null,
     _raw: c, _cu: cu
   };
 }
@@ -835,7 +851,7 @@ function renderTable(rows) {
     <td style="text-align:center"><button onclick="openEdit('${escH(r.id)}')" style="background:none;border:none;cursor:pointer;padding:4px 6px;border-radius:6px;color:#64748b;font-size:14px" title="Edit order">✏️</button></td>
     <td class="td-no">${fmtDt(r.tanggal)}</td>
     <td><div class="td-wrap-sm td-bold" title="${escH(r.produkNama)}">${escH(r.produkNama)||'—'}</div></td>
-    <td><div class="td-name ${r.conversation_id ? 'td-name-link' : ''}" title="${escH(r.nama)}${r.conversation_id ? ' · Klik untuk lihat percakapan' : ''}" ${r.conversation_id ? `onclick="openChatPreview('${escH(r.conversation_id)}','${escH(r.nama)}')"` : ''}>${escH(r.nama)}</div></td>
+    <td><div class="td-name ${r.conversation_id ? 'td-name-link' : ''}" title="${escH(r.nama)}${r.conversation_id ? ' · Klik untuk lihat percakapan' : ''}" ${r.conversation_id ? `onclick="openChatPreview('${escH(r.conversation_id)}','${escH(r.nama)}')"` : ''}>${escH(r.nama)}</div>${r.dup ? `<span class="dup-tag ${r.dup.dup_score >= 80 && !r.dup.dup_override_at ? 'dup-tag-red' : 'dup-tag-yel'}" title="${escH(r.dup.dup_note || '').replace(/"/g, '&quot;')}">${r.dup.dup_score >= 80 && !r.dup.dup_override_at ? '🔴 Kemungkinan dobel' : r.dup.dup_override_at ? '✓ Dobel dicek CS' : '⚠️ Mirip order lain'}</span>` : ''}</td>
     <td class="td-phone">${r.conversation_id ? `<span class="td-phone-link" title="Klik untuk lihat percakapan" onclick="openChatPreview('${escH(r.conversation_id)}','${escH(r.nama)}')">${fmtWA(r.notelp)}</span>` : fmtWA(r.notelp)}</td>
     <td><div class="td-wrap" title="${escH(r.alamat)}">${escH(r.alamat)||'—'}</div></td>
     <td><div class="td-wrap-sm">${escH(r.kelurahan)||'—'}</div></td>
@@ -1028,6 +1044,7 @@ init();
 let mngProcessing = false;
 let mngSelectedIds = [];
 let mngDestOverrides = {}; // { orderId: destId } — dari preview jika user pilih area berbeda
+let mngDupHoldIds = [];    // order skor dobel >= 80 di preview (resi ditahan kalau tidak dicentang)
 
 async function openMengantar() {
   // Kalau belum di-set (dari tombol batch), ambil dari checkbox
@@ -1065,6 +1082,8 @@ async function openMengantar() {
 
     const previews = json.previews || [];
     let warnCount = 0, failCount = 0;
+    mngDupHoldIds = previews.filter(p => p.dup?.hold).map(p => p.orderId);
+    const dupHoldCount = mngDupHoldIds.length;
 
     const previewHtml = previews.map(p => {
       const al = p.alamatOrder;
@@ -1093,7 +1112,17 @@ async function openMengantar() {
         statusText = m.label + ' (score rendah)';
       }
 
-      return `<div class="mng-preview-item" data-order-id="${p.orderId}">
+      const d = p.dup;
+      const chatLink = (conv, label) => conv ? `<a href="/chat-share?conv=${encodeURIComponent(conv)}" target="_blank" rel="noopener">${label}</a>` : '';
+      const dupHtml = !d ? '' : `
+        <div class="mng-dup ${d.hold || d.overrideAt ? 'mng-dup-red' : 'mng-dup-yel'}">
+          <div>${d.hold || d.overrideAt ? '🔴' : '⚠️'} <b>Kemungkinan dobel</b> dengan order ${escH(d.matchNama || '-')}${d.matchTanggal ? ', ' + escH(d.matchTanggal) : ''}${d.matchResi ? ', resi ' + escH(d.matchResi) : ''} <span style="opacity:.7">(skor ${d.score})</span></div>
+          <div style="margin-top:4px">${chatLink(d.convId, 'Chat order ini')}${chatLink(d.matchConvId, 'Chat order sebelumnya')}</div>
+          ${d.hold || d.overrideAt ? `<label><input type="checkbox" class="mng-dup-cb" value="${escH(p.orderId)}" ${d.overrideAt ? 'checked' : ''}> Sudah dicek, bukan dobel. Tetap bikin resi</label>
+          ${d.hold ? `<div style="font-size:11px;opacity:.8;margin-top:2px">Kalau nggak dicentang, order ini dilewati dan resinya nggak dibikin.</div>` : ''}` : ''}
+        </div>`;
+
+      return `<div class="mng-preview-item${d && (d.hold || d.overrideAt) ? ' mng-dup-hold' : ''}" data-order-id="${p.orderId}">
         <div class="mng-pv-head">
           <span style="font-size:15px">${p.metode?.toLowerCase() === 'cod' ? '📦' : '💳'}</span>
           <span class="mng-pv-name">${escH(p.nama)}</span>
@@ -1120,6 +1149,7 @@ async function openMengantar() {
             <div id="dest-results-${p.orderId}" style="margin-top:6px;max-height:150px;overflow-y:auto"></div>
           </div>
         </div>
+        ${dupHtml}
       </div>`;
     }).join('');
 
@@ -1131,6 +1161,7 @@ async function openMengantar() {
         <b>${mngSelectedIds.length} order</b> — verifikasi alamat tujuan sebelum kirim ke Mengantar.
         ${failCount ? `<br>❌ <b>${failCount} order</b> area tidak ditemukan` : ''}
         ${warnCount ? `<br>⚠️ <b>${warnCount} order</b> perlu dicek` : ''}
+        ${dupHoldCount ? `<br>🔴 <b>${dupHoldCount} order</b> kemungkinan dobel, resinya ditahan kecuali dicentang` : ''}
         ${!failCount && !warnCount ? '<br>✅ Semua area terverifikasi' : ''}
       </div>
       ${previewHtml}
@@ -1225,6 +1256,8 @@ function closeMengantar() {
 
 async function submitMengantar() {
   if (!mngSelectedIds.length || mngProcessing) return;
+  // Order dobel yang dicentang CS (dibaca sebelum isi popup diganti loading)
+  const dupOverrides = Array.from(document.querySelectorAll('.mng-dup-cb:checked')).map(el => el.value);
   mngProcessing = true;
 
   const btn = document.getElementById('mng-btn-submit');
@@ -1250,6 +1283,7 @@ async function submitMengantar() {
         order_ids: mngSelectedIds,
         user_id: uid,
         dest_overrides: Object.keys(mngDestOverrides).length ? mngDestOverrides : undefined,
+        dup_overrides: dupOverrides.length ? dupOverrides : undefined,
       }),
     });
     const json = await resp.json();
@@ -1258,7 +1292,8 @@ async function submitMengantar() {
 
     const results = json.results || [];
     const sukses  = results.filter(r => r.success);
-    const gagal   = results.filter(r => !r.success);
+    const ditahan = results.filter(r => r.dup_hold);
+    const gagal   = results.filter(r => !r.success && !r.dup_hold);
 
     // Ambil nama customer untuk tiap orderId
     const list = filterByRange(allOrders);
@@ -1268,13 +1303,15 @@ async function submitMengantar() {
     const resultHtml = results.map(r => {
       const row = rowMap[r.orderId] || {};
       return `<div class="mng-result-item">
-        <span class="mng-icon">${r.success ? '✅' : '❌'}</span>
+        <span class="mng-icon">${r.success ? '✅' : r.dup_hold ? '⏸️' : '❌'}</span>
         <div>
           <div class="mng-result-name">${escH(row.nama || r.orderId || '-')}</div>
           <div class="mng-result-sub">${r.kurir} · ${escH(row.kecamatan || '')}${row.kabupaten ? ', ' + escH(row.kabupaten) : ''}</div>
           ${r.success
             ? `<div class="mng-resi">${r.cnote_no ? 'Resi: ' + r.cnote_no : 'Order dibuat (resi menyusul)'}${r.unpaid ? ' · ⚠️ Unpaid (saldo kurang)' : ''}</div>`
-            : `<div class="mng-error">Gagal: ${escH(r.error || '-')}</div>`
+            : r.dup_hold
+              ? `<div class="mng-error">${escH(r.error || 'Ditahan, kemungkinan dobel')}</div>`
+              : `<div class="mng-error">Gagal: ${escH(r.error || '-')}</div>`
           }
         </div>
       </div>`;
@@ -1282,7 +1319,7 @@ async function submitMengantar() {
 
     document.getElementById('mng-modal-body').innerHTML = `
       <div class="mng-summary" style="${gagal.length ? 'border-color:rgba(220,38,38,.3);background:rgba(220,38,38,.04)' : ''}">
-        ✅ <b>${sukses.length} order berhasil</b>${gagal.length ? ` · ❌ <b>${gagal.length} gagal</b>` : ''} dikirim ke Mengantar
+        ✅ <b>${sukses.length} order berhasil</b>${gagal.length ? ` · ❌ <b>${gagal.length} gagal</b>` : ''} dikirim ke Mengantar${ditahan.length ? ` · ⏸️ <b>${ditahan.length} ditahan</b> (kemungkinan dobel)` : ''}
       </div>
       ${resultHtml}
     `;
