@@ -108,6 +108,15 @@ async function findOrCreateConversation(userId, customerId, sumber, productId) {
         awaiting_order_confirm: false,
         awaiting_order_correction: false,
         foto_terkirim:          false,
+        // PERTAHANKAN status batal & konfirmasi batal yang lagi ditunggu (cek maksud batal)
+        ...(prevState.is_cancelled ? { is_cancelled: true, cancelled_at: prevState.cancelled_at || null } : {}),
+        ...(prevState.cancel_count ? { cancel_count: prevState.cancel_count } : {}),
+        ...(prevState.awaiting_cancel_confirm ? {
+          awaiting_cancel_confirm: true,
+          cancel_order_id:         prevState.cancel_order_id || null,
+          cancel_alasan:           prevState.cancel_alasan || null,
+          cancel_confirm_tries:    prevState.cancel_confirm_tries || 0,
+        } : {}),
         // PERTAHANKAN delivery_issue fields — jangan sampai hilang saat re-open
         ...(prevState.delivery_issue ? {
           delivery_issue:        prevState.delivery_issue,
