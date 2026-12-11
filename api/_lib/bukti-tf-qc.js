@@ -33,6 +33,75 @@ function needsFallbackQC(convState) {
   return isTransferMetode(convState.metode_bayar) && !convState.closed_order_id;
 }
 
+// ── Bukti TF ulang setelah pembayaran di-ACC ─────────────────────────────
+// Aturan: 1 notif grup QC per pembayaran. Kalau pembayaran conversation ini sudah di-ACC
+// (atau sudah ada order Transfer aktif), bukti TF berikutnya TIDAK bikin QC baru dan TIDAK
+// notif grup lagi; fotonya disimpan sebagai bukti tambahan di QC yang sudah di-ACC.
+// Pengecualian: chat sedang menunggu bukti TF untuk pesanan baru (awaiting_bukti_tf,
+// konfirmasi order, closing manual yang ditahan) → tetap QC baru seperti biasa.
+// QC ditolak tidak dihitung: bukti setelah ditolak = bukti perbaikan → QC baru + notif.
+const BUKTI_ULANG_WINDOW_DAYS = 7;
+const MAX_BUKTI_TAMBAHAN = 10;
+
+function sedangTungguBuktiBaru(convState) {
+  const s = convState || {};
+  return !!(s.awaiting_bukti_tf || s.awaiting_order_confirm || s.awaiting_order_correction || s.manual_order_pending);
+}
+
+// Pesanan di chat ini sudah closing & tidak sedang menunggu bukti TF baru (dipakai untuk hint AI)
+function pesananSudahLunas(convState) {
+  const s = convState || {};
+  return !!(s.order_placed || s.closed_order_id) && !s.awaiting_qc_tf && !sedangTungguBuktiBaru(s);
+}
+
+/**
+ * Cari pembayaran Transfer yang sudah di-ACC untuk conversation ini (7 hari terakhir).
+ * @returns {Promise<null | {qc: object|null, orderId: string|null}>} null = belum ada → QC baru
+ */
+async function findPembayaranSudahAcc(conversationId, convState) {
+  if (!conversationId || sedangTungguBuktiBaru(convState)) return null;
+  const since = new Date(Date.now() - BUKTI_ULANG_WINDOW_DAYS * 864e5).toISOString();
+  const qcRows = await sbGet('transfer_qc',
+    `?conversation_id=eq.${conversationId}&qc_status=eq.approved&qc_at=gte.${since}&order=qc_at.desc&limit=1`
+  ).catch(() => []);
+  if (qcRows.length) return { qc: qcRows[0], orderId: convState?.closed_order_id || null };
+
+  // Order Transfer yang dibuat tanpa QC (mis. diinput manual CS)
+  const orders = await sbGet('orders_new',
+    `?conversation_id=eq.${conversationId}&created_at=gte.${since}&order=created_at.desc&limit=5&select=id,metode,status`
+  ).catch(() => []);
+  const tf = orders.find(o => isTransferMetode(o.metode)
+    && !['cancelled', 'canceled', 'batal', 'retur'].includes(String(o.status || '').toLowerCase()));
+  return tf ? { qc: null, orderId: tf.id } : null;
+}
+
+/**
+ * Simpan bukti TF ulang sebagai bukti tambahan (tanpa QC baru, tanpa notif grup).
+ * QC approved → transfer_qc.order_snapshot.bukti_tambahan; kalau cuma ada order →
+ * conversations.state.bukti_tf_tambahan. Gagal simpan tidak dianggap error (foto tetap ada di chat).
+ */
+async function simpanBuktiTambahan({ paid, conversation, entry }) {
+  try {
+    if (paid.qc) {
+      const fresh = await sbGet('transfer_qc', `?id=eq.${paid.qc.id}&select=order_snapshot&limit=1`).catch(() => []);
+      const snap = (fresh[0] || paid.qc).order_snapshot || {};
+      const list = Array.isArray(snap.bukti_tambahan) ? snap.bukti_tambahan : [];
+      await sbPatch('transfer_qc', `?id=eq.${paid.qc.id}`, {
+        order_snapshot: { ...snap, bukti_tambahan: [...list, entry].slice(-MAX_BUKTI_TAMBAHAN) },
+      });
+      console.log(`[qc-tf] Bukti TF ulang → bukti tambahan di QC ${paid.qc.id} (sudah ACC), tanpa QC baru & tanpa notif grup`);
+    } else {
+      const fresh = await sbGet('conversations', `?id=eq.${conversation.id}&select=state&limit=1`).catch(() => []);
+      const st = fresh[0]?.state || {};
+      const list = Array.isArray(st.bukti_tf_tambahan) ? st.bukti_tf_tambahan : [];
+      await updateConvState(conversation.id, { bukti_tf_tambahan: [...list, entry].slice(-MAX_BUKTI_TAMBAHAN) });
+      console.log(`[qc-tf] Bukti TF ulang → state.bukti_tf_tambahan (order ${paid.orderId} sudah ada), tanpa QC baru & tanpa notif grup`);
+    }
+  } catch (e) {
+    console.error('[qc-tf] Gagal simpan bukti tambahan:', e.message);
+  }
+}
+
 /**
  * Simpan QC gagal → kirim peringatan ke grup QC supaya CS proses manual.
  * Tidak pernah throw.
@@ -67,7 +136,7 @@ async function notifyQCFailed({ customer, product, conversation, imageAnalysis, 
  * Bukti TF terbaca (imageAnalysis.is_bukti_tf). Upload gambar, insert/replace pending
  * transfer_qc, set state awaiting_qc_tf, notif grup QC hanya untuk QC baru.
  * Kalau gagal tersimpan: kirim peringatan ke grup QC (notifyQCFailed), return ok:false.
- * @returns {Promise<{ok: boolean, isNewQC?: boolean, alerted?: boolean}>}
+ * @returns {Promise<{ok: boolean, isNewQC?: boolean, sudahAcc?: boolean, orderId?: string|null, alerted?: boolean}>}
  */
 async function submitBuktiTfQC({ userId, customer, conversation, product, convState, imageAnalysis, mediaUrl, waSession, qcGroupJid }) {
   const rekStatus = rekeningStatusLabel(imageAnalysis);
@@ -94,6 +163,24 @@ async function submitBuktiTfQC({ userId, customer, conversation, product, convSt
         console.log(`[qc-tf] Bukti TF uploaded: ${buktiUrl}`);
       } else {
         console.error(`[qc-tf] Upload gagal: ${await uploadRes.text()}`);
+      }
+    }
+
+    // Pembayaran chat ini sudah di-ACC → bukti ulang cukup disimpan, tanpa QC baru & tanpa notif grup.
+    // QC pending tetap diutamakan (di-update seperti biasa di bawah).
+    const pendingQC = await sbGet('transfer_qc', `?conversation_id=eq.${conversation.id}&qc_status=eq.pending&limit=1`).catch(() => []);
+    if (!pendingQC.length) {
+      const paid = await findPembayaranSudahAcc(conversation.id, convState);
+      if (paid) {
+        await simpanBuktiTambahan({ paid, conversation, entry: {
+          bukti_url: buktiUrl,
+          nominal: imageAnalysis.nominal || null,
+          bank: imageAnalysis.bank || null,
+          tanggal_tf: imageAnalysis.tanggal || null,
+          rekening_cocok: imageAnalysis.rekening_cocok ?? null,
+          at: new Date().toISOString(),
+        } });
+        return { ok: true, isNewQC: false, sudahAcc: true, orderId: paid.orderId };
       }
     }
 
@@ -137,7 +224,7 @@ async function submitBuktiTfQC({ userId, customer, conversation, product, convSt
     };
 
     // Cek apakah sudah ada pending QC untuk conversation ini → replace
-    const existingQC = await sbGet('transfer_qc', `?conversation_id=eq.${conversation.id}&qc_status=eq.pending&limit=1`).catch(() => []);
+    const existingQC = pendingQC;
     const isNewQC = !existingQC.length;
 
     if (existingQC.length) {
@@ -179,12 +266,25 @@ async function submitBuktiTfQC({ userId, customer, conversation, product, convSt
  * (lihat needsFallbackQC) → masuk QC. Kalau fotonya sempat tersimpan (buktiUrl), foto ikut
  * masuk QC supaya tim bisa cek manual; kalau tidak, QC tanpa gambar.
  * Notif grup QC hanya untuk QC baru; matikan awaiting_order_confirm (order Transfer).
- * @returns {Promise<{ok: boolean, isNewQC?: boolean, alerted?: boolean}>}
+ * @returns {Promise<{ok: boolean, isNewQC?: boolean, sudahAcc?: boolean, orderId?: string|null, alerted?: boolean}>}
  */
 async function submitBuktiTfFallbackQC({ userId, customer, conversation, product, convState, buktiUrl = null, waSession, qcGroupJid }) {
   console.log(`[qc-tf-fallback] Gambar tidak terbaca otomatis → insert QC ${buktiUrl ? 'dengan foto chat' : 'tanpa gambar'}`
     + ` (awaiting_bukti_tf=${!!convState.awaiting_bukti_tf}, snapshot=${!!convState.order_snapshot}, metode=${convState.metode_bayar || '-'})`);
   try {
+    const pendingQC = await sbGet('transfer_qc', `?conversation_id=eq.${conversation.id}&qc_status=eq.pending&limit=1`).catch(() => []);
+    if (!pendingQC.length) {
+      const paid = await findPembayaranSudahAcc(conversation.id, convState);
+      if (paid) {
+        await simpanBuktiTambahan({ paid, conversation, entry: {
+          bukti_url: buktiUrl || null,
+          tidak_terbaca: true,
+          at: new Date().toISOString(),
+        } });
+        return { ok: true, isNewQC: false, sudahAcc: true, orderId: paid.orderId };
+      }
+    }
+
     const snap       = convState.order_snapshot || {};
     const ongkirSnap = convState.ongkir || {};
     const qtySnap    = parseInt(snap.qty || convState.qty || 1) || 1;
@@ -214,7 +314,7 @@ async function submitBuktiTfFallbackQC({ userId, customer, conversation, product
         : 'Bukti TF gagal download — minta customer kirim ulang',
     };
 
-    const existingQC = await sbGet('transfer_qc', `?conversation_id=eq.${conversation.id}&qc_status=eq.pending&limit=1`).catch(() => []);
+    const existingQC = pendingQC;
     const isNewQC = !existingQC.length;
     if (existingQC.length) {
       // Jangan timpa data bukti TF yang sudah ada (foto, nominal, bank, dst.) dengan null.
@@ -273,6 +373,8 @@ module.exports = {
   rekeningStatusLabel,
   isTransferMetode,
   needsFallbackQC,
+  pesananSudahLunas,
+  findPembayaranSudahAcc,
   submitBuktiTfQC,
   submitBuktiTfFallbackQC,
   notifyQCFailed,

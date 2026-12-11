@@ -17,7 +17,7 @@ const { processMarkers } = require('./_lib/process-markers');
 const { getChatModel } = require('./_lib/source-config');
 const { resolveWilayahPreClaude, bacaAlamatDetail } = require('./_lib/auto-wilayah');
 const { isNoCOD, buildNoCODRule, cariTawaranCOD, bersihkanTawaranCOD, barisKurirTF } = require('./_lib/no-cod');
-const { BUKTI_TF_MSG_PREFIX, rekeningStatusLabel, needsFallbackQC, submitBuktiTfQC, submitBuktiTfFallbackQC } = require('./_lib/bukti-tf-qc');
+const { BUKTI_TF_MSG_PREFIX, rekeningStatusLabel, needsFallbackQC, pesananSudahLunas, submitBuktiTfQC, submitBuktiTfFallbackQC } = require('./_lib/bukti-tf-qc');
 const { detectVoucher, validateVoucher, parseVoucherDiscount, getActiveVoucher, redeemVoucher, applyVoucherToOngkir, applyVoucherToHarga, isManualVoucher } = require('./_lib/voucher');
 
 const WEBHOOK_SECRET     = process.env.WEBHOOK_SECRET;
@@ -418,12 +418,13 @@ rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null j
           qcState.awaiting_bukti_tf = true;
         }
         const r = await submitBuktiTfQC({ ...qcCtx, imageAnalysis, mediaUrl });
-        earlyQC = { kind: 'tf', ok: r.ok };
+        earlyQC = { kind: 'tf', ok: r.ok, sudahAcc: !!r.sudahAcc, orderId: r.orderId || null };
       } else if (imageDownloadFailed && !imageAnalysis && needsFallbackQC(qcState)) {
         const r = await submitBuktiTfFallbackQC({ ...qcCtx, buktiUrl: chatImageUrl });
-        earlyQC = { kind: 'fallback', ok: r.ok };
+        earlyQC = { kind: 'fallback', ok: r.ok, sudahAcc: !!r.sudahAcc, orderId: r.orderId || null };
       }
-      if (earlyQC?.ok) qcState.awaiting_qc_tf = true;
+      // Bukti ulang untuk pembayaran yang sudah di-ACC tidak masuk antrian QC → jangan set awaiting_qc_tf
+      if (earlyQC?.ok && !earlyQC.sudahAcc) qcState.awaiting_qc_tf = true;
       conversation.state = qcState;
     }
 
@@ -480,8 +481,9 @@ rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null j
             console.log(`[qc-tf] Bukti TF dari pesan sebelumnya sudah masuk QC → awaiting_qc_tf`);
           }
         }
-        // Hanya untuk chat yang memang menunggu bukti TF / pilih Transfer
-        gambarBelumMasukQC = !convState.awaiting_qc_tf && needsFallbackQC(convState);
+        // Hanya untuk chat yang memang menunggu bukti TF / pilih Transfer.
+        // Pesanan yang sudah closing & lunas: gambar ulang disimpan sebagai bukti tambahan, bukan "belum masuk QC".
+        gambarBelumMasukQC = !convState.awaiting_qc_tf && needsFallbackQC(convState) && !pesananSudahLunas(convState);
       }
     }
 
@@ -1435,14 +1437,20 @@ Data sudah tersimpan. Konfirmasi ke customer bahwa alamat sudah tercatat, lanjut
         // ── QC Transfer: SEMUA bukti TF masuk antrian QC — tanpa syarat state ──
         // Normalnya sudah dikerjakan sebelum debounce (earlyQC). Ini hanya jaga-jaga.
         // Hasil simpan QC dipakai untuk menentukan instruksi ke AI di bawah.
-        const qcOk = earlyQC?.kind === 'tf'
-          ? earlyQC.ok
-          : (await submitBuktiTfQC({
+        const qcRes = earlyQC?.kind === 'tf'
+          ? earlyQC
+          : await submitBuktiTfQC({
               userId, customer, conversation, product, convState,
               imageAnalysis, mediaUrl, waSession, qcGroupJid: QC_GROUP_JID,
-            })).ok;
+            });
+        const qcOk = qcRes.ok;
 
-        if (!qcOk) {
+        if (qcOk && qcRes.sudahAcc) {
+          // Bukti ulang: pembayaran chat ini sudah di-ACC → tidak masuk QC lagi, jangan bilang "sedang dicek"
+          notif = `[SISTEM] Customer kirim bukti transfer LAGI (Bank: ${imageAnalysis.bank || '?'} | Nominal: ${imageAnalysis.nominal || '?'}). Pembayaran pesanan ini SUDAH dikonfirmasi tim finance sebelumnya${qcRes.orderId ? ` dan pesanannya sudah tercatat (Order ID: ${qcRes.orderId})` : ''}. Bukti ini sudah kami simpan.
+Balas singkat dan sopan: terima kasih, transfernya sudah kami terima dan sudah terkonfirmasi, pesanan diproses sesuai jadwal pengiriman. Kalau customer bilang ini transfer untuk pesanan BARU atau tambahan, tanya detailnya dan bilang tim CS akan bantu cek.
+JANGAN bilang bukti sedang dicek tim finance, JANGAN minta kirim bukti lagi, JANGAN generate [ORDER_CONFIRMED].`;
+        } else if (!qcOk) {
           // Simpan QC gagal → jangan bilang "sudah diterima / sedang dicek finance".
           // Grup QC sudah dapat peringatan dari submitBuktiTfQC (notifyQCFailed).
           console.warn(`[qc-tf] Simpan QC gagal (conv ${conversation.id}) → balasan netral, CS proses manual`);
@@ -1472,13 +1480,17 @@ Bukti sudah masuk antrian QC. Beritahu customer bahwa bukti TF sudah diterima da
     if (imageDownloadFailed && !imageAnalysis) {
       if (earlyQC?.kind === 'fallback' || needsFallbackQC(convState)) {
         // Normalnya QC sudah dikerjakan sebelum debounce (earlyQC)
-        const qcOk = earlyQC?.kind === 'fallback'
-          ? earlyQC.ok
-          : (await submitBuktiTfFallbackQC({
+        const qcRes = earlyQC?.kind === 'fallback'
+          ? earlyQC
+          : await submitBuktiTfFallbackQC({
               userId, customer, conversation, product, convState, buktiUrl: chatImageUrl,
               waSession, qcGroupJid: QC_GROUP_JID,
-            })).ok;
-        if (qcOk) {
+            });
+        const qcOk = qcRes.ok;
+        if (qcOk && qcRes.sudahAcc) {
+          // Pembayaran chat ini sudah di-ACC → gambar disimpan sebagai bukti tambahan, tidak masuk QC lagi
+          history.push({ role: 'user', content: `[SISTEM] Customer kirim gambar (tidak terbaca otomatis). Pembayaran pesanan ini SUDAH dikonfirmasi tim finance sebelumnya${qcRes.orderId ? ` (Order ID: ${qcRes.orderId})` : ''}. Kalau gambar itu bukti transfer, bilang singkat sudah kami terima dan pembayarannya sudah terkonfirmasi. JANGAN bilang sedang dicek tim finance, JANGAN minta kirim ulang.` });
+        } else if (qcOk) {
           // Hint ke Claude: bukti sudah diterima, jangan minta kirim ulang
           history.push({ role: 'user', content: `[SISTEM] Customer kirim bukti transfer. Bukti sudah masuk antrian QC dan sedang dicek oleh tim finance. Konfirmasi ke customer bahwa bukti TF sudah diterima dan pesanan sedang diproses.` });
         } else {
