@@ -469,6 +469,9 @@ function renderCards() {
         <div class="qc-row"><span class="qc-label">Total Order</span><span class="qc-val-bold">Rp ${(d.total || 0).toLocaleString('id-ID')}</span></div>
         <div class="qc-row qc-detail"><span class="qc-label">HP Customer</span><span class="qc-val">${d.customer_phone ? `<a class="qc-phone-link" onclick="openChat('${esc(d.conversation_id||'')}','${esc(d.customer_id||'')}','${esc(d.customer_nama||'')}','${esc(d.customer_phone||'')}')" title="Lihat percakapan">${esc(d.customer_phone)}</a>` : '-'}</span></div>
         <div class="qc-row qc-detail"><span class="qc-label">Alamat</span><span class="qc-val" style="max-width:200px;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(snap.alamat || '-')}">${esc(snap.alamat || '-')}</span></div>
+        ${Array.isArray(snap.bukti_tambahan) && snap.bukti_tambahan.length ? `<div class="qc-row qc-detail"><span class="qc-label">Bukti ulang</span><span class="qc-val">${snap.bukti_tambahan.map((b, i) => b.bukti_url
+            ? `<a class="qc-phone-link" onclick="openLightbox('${esc(b.bukti_url)}')" title="${esc((b.nominal || '') + ' ' + (b.at ? formatTime(b.at) : ''))}">foto ${i + 1}</a>`
+            : `foto ${i + 1} (tidak tersimpan)`).join(' · ')}</span></div>` : ''}
         <div class="qc-time">${time}</div>
       </div>
       ${isPending ? `
