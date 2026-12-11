@@ -9,11 +9,116 @@
  */
 
 const { sbGet, sbPatch } = require('./helpers');
-const { extractLokasiHaiku, aiMatchKelurahan } = require('./ai');
+const { extractLokasiHaiku, aiMatchKelurahan, bacaAlamatDetailHaiku } = require('./ai');
 const { updateConvState } = require('./customer');
-const { cariWilayah, hitungOngkir, validateWilayahDB, formatWilayah, getKelurahanByKecamatan, cleanKelInput, isConfirmation, containsConfirmation } = require('./wilayah');
+const { cariWilayah, hitungOngkir, validateWilayahDB, formatWilayah, getKelurahanByKecamatan, cleanKelInput, isConfirmation, containsConfirmation, isAlamatLengkap, ALAMAT_DETAIL_RE, PATOKAN_RE } = require('./wilayah');
 const { extractProposedWilayah } = require('./media');
 const { isNoCOD } = require('./no-cod');
+
+const _normKec = s => String(s || '').toLowerCase().replace(/^(kec\.?|kecamatan)\s*/i, '').replace(/[^a-z0-9]/g, '');
+
+/**
+ * pending_kecamatan dianggap basi kalau kelurahan sudah resolved di ongkir/wilayah_data
+ * untuk kecamatan yang sama (atau pending tanpa kecamatan). Kasus: ongkir resolve lewat
+ * jalur auto-load/refresh yang tidak clear pending_kecamatan → bot tanya desa terus.
+ */
+function isPendingKecStale(convState) {
+  const pk = convState?.pending_kecamatan;
+  if (!pk) return false;
+  const kelResolved = convState.ongkir?.area?.kelurahan || convState.wilayah_data?.kelurahan;
+  if (!kelResolved) return false;
+  const kecResolved = convState.ongkir?.area?.kecamatan || convState.wilayah_data?.kecamatan;
+  if (!pk.kecamatan || !kecResolved) return true;
+  return _normKec(pk.kecamatan) === _normKec(kecResolved);
+}
+
+/** Hapus pending_kecamatan yang basi dari state (mutasi convState + simpan DB). */
+async function clearStalePendingKec(conversation, convState) {
+  if (!isPendingKecStale(convState)) return false;
+  console.log(`[pendingKec] Clear basi: pending=${convState.pending_kecamatan?.kecamatan} kelurahan resolved=${convState.ongkir?.area?.kelurahan || convState.wilayah_data?.kelurahan}`);
+  convState.pending_kecamatan = null;
+  await updateConvState(conversation.id, { pending_kecamatan: null }).catch(e => console.error('[pendingKec] Gagal clear:', e.message));
+  return true;
+}
+
+const ALAMAT_DETAIL_MAX_TRIES = 3; // berhenti baca setelah 3 balasan berturut-turut bukan alamat
+
+/**
+ * Baca alamat detail (jalan/RT/dusun/patokan) dari pesan customer & simpan ke customers.alamat.jalan.
+ * Haiku 4.5 hanya dipanggil kalau:
+ *  (a) bot lagi nunggu alamat detail (state.waiting_for_alamat_detail), ATAU
+ *  (b) jalan belum tersimpan & pesan customer jelas berisi alamat (kata geo + jalan/dusun/RT/patokan)
+ * Kalau Haiku gagal → fallback regex (simpan pesan apa adanya kalau ada kata alamat/patokan).
+ *
+ * Mutates: convState, customer
+ * @returns {Promise<string|null>} detail yang tersimpan, atau null
+ */
+async function bacaAlamatDetail({ message, convState, conversation, customer, aiKey, aiBase, sumber = 'chat' }) {
+  const text = String(message || '').trim();
+  if (!text || text.length < 4 || text.length > 500) return null;
+  if (/^\[SISTEM/i.test(text)) return null;
+  if (convState.order_placed || convState.closed_order_id) return null;
+  if (isConfirmation(text)) return null;
+
+  const sudahAdaJalan = isAlamatLengkap(customer?.alamat, '');
+  const waiting = !!convState.waiting_for_alamat_detail;
+  const adaKataDetail = ALAMAT_DETAIL_RE.test(text) || PATOKAN_RE.test(text);
+  const hasGeoKeyword = /\b(kec\.?|kab\.?|kel\.?|desa|ds\.?|kecamatan|kabupaten|kelurahan|provinsi|kota)\b/i.test(text);
+  // (b) alamat pertama dari customer / form: hanya kalau jelas berisi detail
+  const alamatPertama = !sudahAdaJalan && (sumber === 'form' ? adaKataDetail : (adaKataDetail && hasGeoKeyword));
+
+  if (!waiting && !alamatPertama) return null;
+  if (waiting && sudahAdaJalan && sumber !== 'form') {
+    // Sudah ada detail tersimpan → matikan flag, tidak perlu panggil Haiku
+    convState.waiting_for_alamat_detail = false;
+    await updateConvState(conversation.id, { waiting_for_alamat_detail: false, alamat_detail_tries: 0 }).catch(() => {});
+    return null;
+  }
+
+  const wilayahStr = convState.wilayah
+    || [convState.ongkir?.area?.kelurahan, convState.ongkir?.area?.kecamatan, convState.ongkir?.area?.kota].filter(Boolean).join(', ');
+
+  let detail = null;
+  const hasil = await bacaAlamatDetailHaiku(text, { wilayah: wilayahStr }, aiKey, aiBase).catch(() => null);
+  if (hasil) {
+    console.log(`[bacaAlamat] Haiku (${sumber}) "${text.slice(0, 60)}" →`, JSON.stringify(hasil));
+    if (hasil.is_alamat) detail = hasil.detail;
+  } else if (adaKataDetail && !/\?\s*$/.test(text)) {
+    // Fallback regex: Haiku gagal tapi pesan jelas berisi kata alamat/patokan
+    detail = text.replace(/\s+/g, ' ').slice(0, 200);
+    console.log(`[bacaAlamat] Haiku gagal → fallback regex simpan: "${detail.slice(0, 60)}"`);
+  }
+
+  if (!detail) {
+    if (waiting) {
+      const tries = (parseInt(convState.alamat_detail_tries) || 0) + 1;
+      const upd = tries >= ALAMAT_DETAIL_MAX_TRIES
+        ? { waiting_for_alamat_detail: false, alamat_detail_tries: 0 }
+        : { alamat_detail_tries: tries };
+      Object.assign(convState, upd);
+      await updateConvState(conversation.id, upd).catch(() => {});
+    }
+    return null;
+  }
+
+  // Simpan ke customers.alamat.jalan (merge, tidak hapus wilayah/ongkir)
+  if (customer?.id) {
+    const alamatBaru = { ...(customer.alamat || {}), jalan: detail };
+    await sbPatch('customers', `?id=eq.${customer.id}`, { alamat: alamatBaru })
+      .catch(e => console.error('[bacaAlamat] Gagal save customer.alamat:', e.message));
+    customer.alamat = alamatBaru;
+  }
+  // state.alamat = detail + wilayah (kecuali detail sudah memuat kecamatannya)
+  const kecRef = (convState.ongkir?.area?.kecamatan || wilayahStr.split(',')[1] || '').trim().toLowerCase();
+  const alamatState = wilayahStr && !(kecRef && detail.toLowerCase().includes(kecRef))
+    ? `${detail}, ${wilayahStr}`
+    : detail;
+  const upd = { alamat: alamatState, waiting_for_alamat_detail: false, alamat_detail_tries: 0 };
+  Object.assign(convState, upd);
+  await updateConvState(conversation.id, upd).catch(e => console.error('[bacaAlamat] Gagal save state:', e.message));
+  console.log(`[bacaAlamat] ✅ Alamat detail tersimpan (${sumber}): "${detail}"`);
+  return detail;
+}
 
 /**
  * Pre-Claude wilayah resolution: search wilayah, trigger ongkir, inject hints.
@@ -35,8 +140,12 @@ async function resolveWilayahPreClaude({
   const _defaultPaketPrio = (product?.harga_bundling || []).find(p => p.prioritas);
   const defaultQty = parseInt(convState.qty) || _defaultPaketPrio?.qty || 1;
 
+  // Bersihkan pending_kecamatan basi (kelurahan sudah resolved) — fix chat yang sudah nyangkut
+  await clearStalePendingKec(conversation, convState);
+
   // ── WEBHOOK-LEVEL: Auto-search wilayah via tabel lokal wilayah_id ──
-  const kelurahanBelumTerisi = !convState.ongkir?.area?.kelurahan || convState.pending_kecamatan;
+  // Kelurahan di ongkir sudah terisi → pending_kecamatan tidak dihitung lagi (cegah search ulang tiap pesan)
+  const kelurahanBelumTerisi = !convState.ongkir?.area?.kelurahan || (convState.pending_kecamatan && !isPendingKecStale(convState));
   // Sinyal jelas: pesan customer mengandung kata geo eksplisit (kec, kab, desa, jalan, dll)
   const hasGeoKeyword = /\b(kec\.?|kab\.?|kel\.?|desa|ds\.?|jl\.?|jalan|rt\s*\d|rw\s*\d|kodepos|kode\s*pos|kecamatan|kabupaten|kelurahan|provinsi)\b/i.test(message);
   // Guard: kalau waiting_for_location tapi pesan jelas bukan wilayah, skip search
@@ -581,4 +690,4 @@ async function resolveWilayahPreClaude({
   return { pendingKecResolvedWilayah, precomputedOngkir, precomputedFirst, autoOngkirResult };
 }
 
-module.exports = { resolveWilayahPreClaude };
+module.exports = { resolveWilayahPreClaude, bacaAlamatDetail, isPendingKecStale, clearStalePendingKec };

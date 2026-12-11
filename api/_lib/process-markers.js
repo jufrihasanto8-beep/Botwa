@@ -13,6 +13,7 @@ const { buildCustomerConfirmMsg } = require('./order');
 const { extractProposedWilayah } = require('./media');
 const { applyVoucherToOngkir, applyVoucherToHarga } = require('./voucher');
 const { isNoCOD } = require('./no-cod');
+const { clearStalePendingKec } = require('./auto-wilayah');
 
 /**
  * Process all AI markers in rawReply and handle order confirmation flow.
@@ -572,8 +573,16 @@ ${ongkirInfo}`;
         const { wamid: wamid_ag } = await sendWA(waSession, reply_jid, replyClean).catch(() => ({}));
         await saveMessage(conversation.id, 'ai', replyClean, wamid_ag);
       }
+      // Balasan customer berikutnya dibaca sebagai alamat detail (Haiku 4.5) & disimpan ke customers.alamat.jalan
+      await updateConvState(conversation.id, { waiting_for_alamat_detail: true, alamat_detail_tries: 0 }).catch(() => {});
+      convState.waiting_for_alamat_detail = true;
       return { earlyReturn: { ok: true, action: 'blocked_alamat_belum_lengkap' }, reply };
     }
+  }
+
+  // pending_kecamatan basi (kelurahan sudah resolved di ongkir/wilayah_data) → bersihkan, jangan block order
+  if (orderConfirmed && convState.pending_kecamatan) {
+    await clearStalePendingKec(conversation, convState);
   }
 
   if (orderConfirmed && convState.pending_kecamatan?.kecamatan) {
