@@ -13,6 +13,7 @@ const { transcribeAudio } = require('./_lib/media');
 const { sendWA } = require('./_lib/send');
 const { buildTemplatePrompt, buildOngkirInjeksi } = require('./_lib/prompt-builder');
 const { buildCustomerConfirmMsg, handleCODClosing } = require('./_lib/order');
+const { isSetujuSingkat, isPesanMintaKonfirmasi } = require('./_lib/confirm-fastpath');
 const { processMarkers } = require('./_lib/process-markers');
 const { getChatModel } = require('./_lib/source-config');
 const { resolveWilayahPreClaude, bacaAlamatDetail } = require('./_lib/auto-wilayah');
@@ -844,6 +845,7 @@ Klasifikasi pesan customer terbaru (pakai konteks percakapan):
 - TANYA = bertanya, ragu/khawatir (misal takut tidak original), keberatan harga/ongkir, menawar harga, atau ngobrol — data pesanan tidak diubah
 - BATAL = tidak jadi beli / batal order
 
+PENTING: SETUJU hanya kalau customer menyetujui RINGKASAN PESANAN. Kalau pesan CS terakhir bukan ringkasan/permintaan konfirmasi pesanan tapi pertanyaan atau penjelasan lain (misal CS tanya "sudah berapa lama merasa kondisi ini?" atau "mau dijelaskan cara minumnya?"), jawaban customer atas pertanyaan itu = TANYA, walau diawali "iya", "sudah", "oke" (contoh: "Sudah lama", "iya pernah", "sudah biasa minum kopi").
 Kata seperti "tidak", "bukan", "salah" belum tentu KOREKSI — lihat maksudnya. Jawab SATU KATA saja.` }],
           'claude-haiku-5-5',
           aiKey, aiBase, aiFallback
@@ -865,20 +867,15 @@ Kata seperti "tidak", "bukan", "salah" belum tentu KOREKSI — lihat maksudnya. 
       };
 
       // Konfirmasi singkat yang jelas ("iya", "oke kak", "lanjut") → tanpa AI biar cepat.
-      // Normalize: repeated vowel "yaa"→"ya", repeated consonant akhir "sipp"→"sip", "sdh"→"sudah"
-      const msgNorm = msgLower
-        .replace(/([aeiou])\1+$/g, '$1').replace(/([aeiou])\1+\b/g, '$1')
-        .replace(/([bcdfghjklmnpqrstvwxyz])\1+$/g, '$1').replace(/([bcdfghjklmnpqrstvwxyz])\1+\b/g, '$1');
-      const msgExpand = msgNorm
-        .replace(/\bsdh\b/g, 'sudah').replace(/\budh\b/g, 'udah').replace(/\bdah\b/g, 'udah')
-        .replace(/\bbnr\b/g, 'benar').replace(/\bbner\b/g, 'bener')
-        .replace(/\biy\b/g, 'iya').replace(/\biyah\b/g, 'iya').replace(/\byah\b/g, 'ya')
-        .replace(/\bia\b/g, 'iya').replace(/\biyaa+\b/g, 'iya')
-        .replace(/\blgsg\b/g, 'lanjut');
-      const isConfirmJelas = msgLower.length <= 30 && !message.includes('?')
-        && /^(iya|ia|ya|oke|ok|bener|betul|beres|sudah|suda|udah|uda|siap|sip|fix|setuju|benar|yap|yep|yup|yoi|yes|yess|mantap|mantab|jadi|boleh|lanjut|lanjutkan|lanjutin|gas|gass|okey|baik|deal|acc|done|cus|cuss|amin|iyalah|yalah|okelah|siyap|sikat|hayuk|ayuk|yok|yuk|monggo)\b/i.test(msgExpand)
-        && !/\d/.test(msgLower)
-        && !/\b(cod|transfer|tf|box|pcs|salah|ganti|ubah|bukan|koreksi|ralat|perbaiki|tapi|tp|tpi|cuma|cm|kalau|klw|kalo|takut|mahal|kurang|tidak|tdk|gak|ga|gk|nggak|ngga|enggak|belum|blm|batal|cancel|jangan)\b/i.test(msgLower);
+      // Jalan pintas ini HANYA kalau pesan terakhir toko (ai/cs) adalah ringkasan / permintaan
+      // konfirmasi. Kalau bot terakhir nanya hal lain ("Sudah berapa lama kak merasa kondisi ini?"),
+      // jawaban "Sudah lama" / "iya" itu jawaban pertanyaan, bukan setuju order → dicek AI dulu.
+      let isConfirmJelas = false;
+      if (!imageDownloadFailed && !convState.awaiting_order_correction && isSetujuSingkat(message)) {
+        const [pesanTokoTerakhir] = await ambilRiwayat('&role=neq.customer', 1);
+        isConfirmJelas = isPesanMintaKonfirmasi(pesanTokoTerakhir?.isi);
+        if (!isConfirmJelas) console.log(`[confirm] "${message}" bukan jawaban ringkasan konfirmasi (pesan toko terakhir: "${String(pesanTokoTerakhir?.isi || '').slice(0, 60)}") → cek AI`);
+      }
 
       if (imageDownloadFailed) {
         // ── Gambar tidak terbaca saat konfirmasi (mis. foto alamat di pesanan COD) ──
