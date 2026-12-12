@@ -20,9 +20,6 @@
     { "source": "/chat-share", "destination": "/chat-share.html" }
   ],
   "functions": {
-    "api/tes-wilayah-ai.js": {
-      "maxDuration": 60
-    },
     "api/webhook-baileys.js": {
       "maxDuration": 60
     },
