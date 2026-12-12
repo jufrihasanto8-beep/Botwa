@@ -36,6 +36,7 @@ const WEBHOOK_SECRET      = process.env.WEBHOOK_SECRET;
 const CRON_SECRET         = process.env.CRON_SECRET;
 const ANTHROPIC_KEY       = process.env.ANTHROPIC_KEY;
 const { isNoCOD, cariTawaranCOD, buangTawaranCOD } = require('./_lib/no-cod');
+const { saranStr } = require('./_lib/wilayah-matcher');
 
 const MAX_PER_PRODUCT = 3;   // max FU per produk per 5 menit
 const MAX_FU_DAYS     = 3;   // stop FU setelah 3 hari tanpa response
@@ -304,11 +305,6 @@ function hitungTotalFollowup(ongkir, state, product) {
 async function kirimFollowup(conv, customer, namaProduk, csNama, schedule, now, product = null) {
   const state = conv.state || {};
 
-  if (state.waiting_for_location && !state.ongkir) {
-    console.log(`[SKIP] conv ${conv.id}: waiting_for_location aktif & ongkir belum ada`);
-    return null;
-  }
-
   const isFormLead = conv.sumber === 'form' || state.is_form_lead === true;
   const jid = customer.reply_jid || customer.wa_number;
   const namaKak = customer.nama && customer.nama !== customer.wa_number
@@ -372,6 +368,26 @@ async function kirimFollowup(conv, customer, namaProduk, csNama, schedule, now, 
       : `${panggilan}, boleh info alamat lengkapnya kak? Biar kami cek ongkir dan totalnya ya 😊`;
     isStageHandled = true;
     console.log(`[stage-fu] conv ${conv.id} hari ${hariIni}: wilayah ada, ongkir gagal`);
+
+  } else if (state.waiting_for_location && !ongkir) {
+    // Tahap lokasi: dulu di-skip (tidak ada follow-up sama sekali) → chat nyangkut. Sekarang tanya bagian yang kurang saja.
+    const saran = state.saran_wilayah;
+    const pendKec = state.pending_kecamatan;
+    if (saran?.kecamatan) {
+      message = hariIni <= 1
+        ? `${panggilan}, alamatnya masuk ${saranStr(saran)} ya? Kalau benar, kami langsung hitungkan totalnya 😊`
+        : `${panggilan}, pesanannya masih kami simpan ya 😊 Alamatnya masuk ${saranStr(saran)} kan kak? Biar langsung kami hitung totalnya 🙏`;
+    } else if (pendKec?.kecamatan) {
+      message = hariIni <= 1
+        ? `${panggilan}, boleh info nama desa/kelurahannya di Kecamatan ${pendKec.kecamatan}? Biar kami hitungkan totalnya 😊`
+        : `${panggilan}, pesanannya masih kami simpan ya 😊 Tinggal nama desa/kelurahannya di Kecamatan ${pendKec.kecamatan} kak, biar langsung kami hitung totalnya 🙏`;
+    } else {
+      message = hariIni <= 1
+        ? `${panggilan}, boleh info kecamatan dan kota/kabupatennya? Biar kami hitungkan ongkir dan totalnya 😊`
+        : `${panggilan}, pesanannya masih kami simpan ya 😊 Boleh info kecamatan dan kota/kabupatennya kak? Biar langsung kami hitung totalnya 🙏`;
+    }
+    isStageHandled = true;
+    console.log(`[stage-fu] conv ${conv.id} hari ${hariIni}: tahap lokasi (${saran?.kecamatan ? 'saran' : pendKec?.kecamatan ? 'desa' : 'kecamatan'})`);
   }
 
   if (!isStageHandled) {
