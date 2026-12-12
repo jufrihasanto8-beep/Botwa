@@ -1,5 +1,5 @@
 /**
- * SEMENTARA — endpoint tes langkah AI pencocok alamat (branch tes saja, JANGAN di-merge).
+ * SEMENTARA — endpoint tes langkah AI pencocok alamat (branch tes saja, JANGAN di-merge; hapus setelah tes).
  * Read-only: cuma baca kunci AI dari tabel products (server-side), tidak menulis DB.
  * Butuh header x-tes-token = env TES_WILAYAH_TOKEN (hanya diset untuk Preview branch ini).
  */
