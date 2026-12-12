@@ -16,6 +16,7 @@ const { buildCustomerConfirmMsg, handleCODClosing } = require('./_lib/order');
 const { processMarkers } = require('./_lib/process-markers');
 const { getChatModel } = require('./_lib/source-config');
 const { resolveWilayahPreClaude, bacaAlamatDetail } = require('./_lib/auto-wilayah');
+const { siapkanWilayah, saranStr } = require('./_lib/wilayah-matcher');
 const { isNoCOD, buildNoCODRule, cariTawaranCOD, bersihkanTawaranCOD, barisKurirTF } = require('./_lib/no-cod');
 const { BUKTI_TF_MSG_PREFIX, rekeningStatusLabel, isTransferMetode, metodeBayarAktif, needsFallbackQC, pesananSudahLunas, submitBuktiTfQC, submitBuktiTfFallbackQC } = require('./_lib/bukti-tf-qc');
 const { detectVoucher, validateVoucher, parseVoucherDiscount, getActiveVoucher, redeemVoucher, applyVoucherToOngkir, applyVoucherToHarga, isManualVoucher } = require('./_lib/voucher');
@@ -975,9 +976,34 @@ Kata seperti "tidak", "bukan", "salah" belum tentu KOREKSI — lihat maksudnya. 
       let lokasi = null;
       let sumber = '';
 
-      // Prioritas 1: form_alamat dari form lead — pakai Haiku AI extract
+      // Prioritas 0: pencocok DB (+ AI aturan aman) untuk alamat form — kalau belum dicek saat lead masuk
       const hasFormAlamat = convState.is_form_lead && convState.form_alamat;
-      if (hasFormAlamat) {
+      let terkunciMatcher = false;
+      if (hasFormAlamat && !convState.matcher_cek) {
+        const siap = await siapkanWilayah(convState.form_alamat, {
+          product, qty: parseInt(convState.qty) || 1, userMngAreaId, aiKey, aiBase,
+        }).catch(e => { console.error('[auto-load] matcher error:', e.message); return null; });
+        if (siap?.stateUpdate) {
+          await updateConvState(conversation.id, siap.stateUpdate);
+          Object.assign(convState, siap.stateUpdate);
+          if (siap.hasil.status === 'TERKUNCI') {
+            terkunciMatcher = true;
+            if (siap.ongkir) autoLoadedOngkir = siap.ongkir;
+            console.log(`[auto-load] ✅ Matcher ${siap.hasil.sumber}: ${convState.wilayah}${siap.ongkir ? ' + ongkir' : ''}`);
+            const wd = siap.hasil.wilayah;
+            if (customer?.id) {
+              const alamatBaru = { ...(customer.alamat || {}), kelurahan: wd.kelurahan, kecamatan: wd.kecamatan, kabupaten: wd.kabupaten, provinsi: wd.provinsi };
+              await sbPatch('customers', `?id=eq.${customer.id}`, { alamat: alamatBaru }).catch(() => {});
+              customer.alamat = alamatBaru;
+            }
+            await bacaAlamatDetail({ message: convState.form_alamat, convState, conversation, customer, aiKey, aiBase, sumber: 'form' })
+              .catch(e => console.error('[auto-load] bacaAlamat form error:', e.message));
+          }
+        }
+      }
+
+      // Prioritas 1: form_alamat dari form lead — pakai Haiku AI extract (alur lama, kalau pencocok tidak mengunci)
+      if (hasFormAlamat && !terkunciMatcher) {
         lokasi = await extractLokasiHaiku(convState.form_alamat, aiKey, aiBase).catch(() => null);
         console.log(`[auto-load] Haiku extract form_alamat: "${convState.form_alamat}" →`, lokasi);
         sumber = 'form_alamat';
@@ -1034,7 +1060,7 @@ Kata seperti "tidak", "bukan", "salah" belum tentu KOREKSI — lihat maksudnya. 
     }
 
     // ── Auto hitung ongkir jika wilayah_data valid tapi ongkir belum ada ──
-    if (convState.wilayah_data && !convState.ongkir && product) {
+    if (convState.wilayah_data && !convState.ongkir && !autoLoadedOngkir && product) {
       try {
         const wd = convState.wilayah_data;
         const hasilAuto = await hitungOngkir(wd, product, parseInt(convState.qty) || 1, userMngAreaId);
@@ -1107,7 +1133,12 @@ Kata seperti "tidak", "bukan", "salah" belum tentu KOREKSI — lihat maksudnya. 
       }
       if (convState.wilayah_data) {
         const wd = convState.wilayah_data;
-        ctx += `\n- Wilayah pengiriman: ${wd.kelurahan}, ${wd.kecamatan}, ${wd.kabupaten}, ${wd.provinsi} (SUDAH VALID & DIKETAHUI — JANGAN tanya kelurahan/kecamatan/kabupaten lagi)`;
+        ctx += `\n- Wilayah pengiriman: ${[wd.kelurahan, wd.kecamatan, wd.kabupaten, wd.provinsi].filter(Boolean).join(', ')} (SUDAH VALID & DIKETAHUI — JANGAN tanya kelurahan/kecamatan/kabupaten lagi)`;
+        if (wd.kelurahan_di_luar_db && wd.kelurahan) {
+          ctx += `\n  • Desa "${wd.kelurahan}" ditulis customer sendiri (tidak ada di data sistem). Ongkir sudah dihitung per kecamatan — pakai nama desa ini apa adanya, JANGAN tanya ulang desanya.`;
+        } else if (wd.kelurahan_di_luar_db && !wd.kelurahan) {
+          ctx += `\n  • Nama desa/kelurahan belum diketahui. Ongkir SUDAH BENAR (per kecamatan) dan tidak berubah. Tanyakan nama desanya dengan santai sekali saja sebelum closing, sekalian saat minta detail alamat. JANGAN tahan total/harga karena ini.`;
+        }
       } else if (convState.wilayah_data_partial) {
         const wp = convState.wilayah_data_partial;
         const missing = convState.wilayah_missing || [];
@@ -1139,9 +1170,16 @@ Kata seperti "tidak", "bukan", "salah" belum tentu KOREKSI — lihat maksudnya. 
       if (convState.form_alamat) {
         formCtx += `\n- Alamat dari form: "${convState.form_alamat}"`;
         if (convState.wilayah_data) {
-          formCtx += `\n  → Wilayah SUDAH VALID: ${convState.wilayah_data.kelurahan}, ${convState.wilayah_data.kecamatan}, ${convState.wilayah_data.kabupaten}`;
-          formCtx += `\n  → JANGAN tanya kelurahan/kecamatan/kabupaten lagi. Konfirmasi alamat lalu lanjut ke ongkir/metode bayar.`;
-          formCtx += `\n  → Contoh: "Siap kak! Alamat pengiriman ke 📍 ${convState.form_alamat} ya — sudah benar kak? 🙏"`;
+          const _wdf = convState.wilayah_data;
+          formCtx += `\n  → Wilayah SUDAH VALID: ${[_wdf.kelurahan, _wdf.kecamatan, _wdf.kabupaten].filter(Boolean).join(', ')}`;
+          if (convState.ongkir) {
+            formCtx += `\n  → Ongkir SUDAH DIHITUNG. JANGAN tanya kelurahan/kecamatan/kabupaten lagi dan JANGAN minta konfirmasi alamat — langsung lanjut ke total/metode bayar.`;
+          } else {
+            formCtx += `\n  → JANGAN tanya kelurahan/kecamatan/kabupaten lagi. Konfirmasi alamat lalu lanjut ke ongkir/metode bayar.`;
+            formCtx += `\n  → Contoh: "Siap kak! Alamat pengiriman ke 📍 ${convState.form_alamat} ya — sudah benar kak? 🙏"`;
+          }
+        } else if (convState.saran_wilayah?.kecamatan) {
+          formCtx += `\n  → Sistem menebak alamat ini masuk ${saranStr(convState.saran_wilayah)}, tapi belum pasti. Tanyakan SATU kali dengan santai: "Alamatnya masuk ${saranStr(convState.saran_wilayah)} ya kak?" — JANGAN tanya ulang seluruh alamat. Kalau customer bilang benar, sistem langsung hitung total.`;
         } else if (convState.wilayah_missing?.length && !convState.wilayah_data) {
           const missing = convState.wilayah_missing;
           formCtx += `\n  → Alamat dari form KURANG: ${missing.join(', ')} belum valid.`;
@@ -1522,12 +1560,22 @@ Kalau pesan customer menjelaskan isi gambarnya (mis. "alamatnya yang ini"), mint
       history.push({ role: 'user', content: `[SISTEM] Gambar yang dikirim customer sebelumnya TIDAK masuk antrian pengecekan bukti transfer. JANGAN bilang bukti transfer sudah diterima atau sedang dicek tim finance. Kalau customer tanya soal bukti transfernya, bilang singkat bukti transfernya kami cek dulu ya kak, tanpa bilang sudah masuk atau sedang diproses.` });
     }
 
+    // ── Ongkir sudah dihitung saat lead form masuk, tapi total belum pernah tampil di chat
+    //    (mis. customer chat duluan sebelum greeting terkirim) → tampilkan di balasan pertama ──
+    let ongkirHint = autoLoadedOngkir;
+    if (!ongkirHint && convState.ongkir_dari_form && !convState.total_form_tampil && convState.ongkir && !convState.order_placed) {
+      const sudahTampil = history.some(h => h.role === 'assistant' && typeof h.content === 'string' && /TOTAL/i.test(h.content) && /Rp/.test(h.content));
+      if (!sudahTampil) ongkirHint = convState.ongkir;
+      await updateConvState(conversation.id, { total_form_tampil: true }).catch(() => {});
+      convState.total_form_tampil = true;
+    }
+
     // ── Hint ke Claude jika auto-load ongkir baru berhasil → suruh tampilkan total ──
-    if (autoLoadedOngkir) {
+    if (ongkirHint) {
       history.push({ role: 'user', content:
-        buildOngkirInjeksi(autoLoadedOngkir, product,
+        buildOngkirInjeksi(ongkirHint, product,
           `Wilayah customer sudah diketahui dari data sebelumnya: ${convState.wilayah}. `) +
-        (isNoCOD(autoLoadedOngkir)
+        (isNoCOD(ongkirHint)
           ? `\n\nLangsung tampilkan total Transfer ke customer sekarang (wilayah ini tidak bisa COD — JANGAN tawarkan COD). JANGAN tanya alamat lagi.`
           : `\n\nLangsung tampilkan total harga COD & Transfer ke customer sekarang, lalu tanya metode bayar. JANGAN tanya alamat lagi.`)
       });

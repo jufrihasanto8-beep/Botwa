@@ -95,7 +95,40 @@ async function processMarkers({
 
   // ── Handle [WILAYAH_OK:] → cek spesifisitas dulu, baru hitung ongkir ────────
   // Skip kalau precomputedOngkir sudah handle (supaya tidak proses ulang & strip harga)
+  // ── Wilayah sudah valid + ongkir sudah ada, dan marker menyebut wilayah yang sama → jangan cek ulang ──
+  // Dulu: marker "Jati, Pulogadung, ..." dicari ulang dengan pencarian longgar → ketemu Jati & Jatinegara Kaum
+  // → bot mengganti balasannya dengan pertanyaan kelurahan padahal wilayah sudah benar.
+  let wilayahSudahBeres = false;
   if (wilayahOkMatch && !autoOngkirResult && !precomputedOngkir) {
+    const wdAda = convState.wilayah_data;
+    const nrm = v => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const nMarker = nrm(wilayahOkMatch[1]);
+    const bagian1 = wilayahOkMatch[1].split(',')[0].replace(/^\s*(desa|ds|kelurahan|kel)\.?\s+/i, '').trim();
+    // Marker menyebut desa LAIN dari yang tersimpan (customer koreksi desa) → biarkan alur cek biasa
+    const desaLain = wdAda?.kelurahan && wilayahOkMatch[1].includes(',')
+      && nrm(bagian1) !== nrm(wdAda.kelurahan) && nrm(bagian1) !== nrm(wdAda.kecamatan);
+    if (wdAda?.kecamatan && wdAda?.kabupaten && convState.ongkir && !desaLain
+        && (nMarker.includes(nrm(wdAda.kecamatan)) || (wdAda.kelurahan && nMarker.includes(nrm(wdAda.kelurahan))))) {
+      wilayahSudahBeres = true;
+      console.log(`[WILAYAH_OK] "${wilayahOkMatch[1]}" sama dengan wilayah_data (${wdAda.kecamatan}) + ongkir sudah ada → skip cek ulang`);
+      // Desa belum diketahui (kunci sampai kecamatan) dan marker menyebut desa → simpan tulisan desa itu
+      if (wdAda.kelurahan_di_luar_db && !wdAda.kelurahan && bagian1.length >= 3 && nrm(bagian1) !== nrm(wdAda.kecamatan)) {
+        const wdBaru = { ...wdAda, kelurahan: bagian1 };
+        const ongkirBaru = { ...convState.ongkir, area: { ...(convState.ongkir.area || {}), kelurahan: bagian1 } };
+        const wilayahBaru = [wdBaru.kelurahan, wdBaru.kecamatan, wdBaru.kabupaten, wdBaru.provinsi].filter(Boolean).join(', ');
+        await updateConvState(conversation.id, { wilayah_data: wdBaru, ongkir: ongkirBaru, wilayah: wilayahBaru });
+        Object.assign(convState, { wilayah_data: wdBaru, ongkir: ongkirBaru, wilayah: wilayahBaru });
+        if (customer?.id) {
+          const alamatBaru = { ...(customer.alamat || {}), kelurahan: bagian1 };
+          await sbPatch('customers', `?id=eq.${customer.id}`, { alamat: alamatBaru }).catch(() => {});
+          customer.alamat = alamatBaru;
+        }
+        console.log(`[WILAYAH_OK] Desa dari customer disimpan: ${bagian1}`);
+      }
+    }
+  }
+
+  if (wilayahOkMatch && !autoOngkirResult && !precomputedOngkir && !wilayahSudahBeres) {
     const wilayah = wilayahOkMatch[1].trim();
     console.log(`[WILAYAH_OK] detected: ${wilayah}`);
 

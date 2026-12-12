@@ -11,7 +11,8 @@
 const { sbGet, sbPatch } = require('./helpers');
 const { extractLokasiHaiku, aiMatchKelurahan, bacaAlamatDetailHaiku } = require('./ai');
 const { updateConvState } = require('./customer');
-const { cariWilayah, hitungOngkir, validateWilayahDB, formatWilayah, getKelurahanByKecamatan, cleanKelInput, isConfirmation, containsConfirmation, isAlamatLengkap, ALAMAT_DETAIL_RE, PATOKAN_RE } = require('./wilayah');
+const { ambilDesaTeks, wilayahStr: fmtWilayahMatcher } = require('./wilayah-matcher');
+const { cariWilayah, hitungOngkir, validateWilayahDB, formatWilayah, getKelurahanByKecamatan, cleanKelInput, isConfirmation, containsConfirmation, isAlamatLengkap, ALAMAT_DETAIL_RE, PATOKAN_RE, utamakanSamaPersis } = require('./wilayah');
 const { extractProposedWilayah } = require('./media');
 const { isNoCOD } = require('./no-cod');
 
@@ -143,6 +144,48 @@ async function resolveWilayahPreClaude({
   // Bersihkan pending_kecamatan basi (kelurahan sudah resolved) — fix chat yang sudah nyangkut
   await clearStalePendingKec(conversation, convState);
 
+  // ── Saran wilayah dari pencocok alamat (AI belum cukup yakin untuk mengunci sendiri) ──
+  // Bot sudah tanya "alamatnya masuk Kec. X ya kak?" → customer bilang benar → kunci & hitung total.
+  const saran = convState.saran_wilayah;
+  if (saran?.kecamatan && saran?.kabupaten && !convState.ongkir && !convState.wilayah_data && message) {
+    const n = v => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const lastAi = [...(history || [])].reverse().find(h => h.role === 'assistant');
+    const botBaruTanyaSaran = typeof lastAi?.content === 'string' && n(lastAi.content).includes(n(saran.kecamatan));
+    const msgLower = message.toLowerCase().replace(/[.,!?]+/g, ' ').trim();
+    const menolak = /\b(bukan|salah|tidak|nggak|ngga|enggak|engga|gak|ga|beda)\b/.test(msgLower);
+    const setuju = isConfirmation(message) || (containsConfirmation(message) && message.length <= 40);
+    if (botBaruTanyaSaran && setuju && !menolak) {
+      const desaTeks = saran.kelurahan ? '' : ambilDesaTeks(convState.form_alamat || '');
+      const wd = {
+        kelurahan: saran.kelurahan || desaTeks,
+        kecamatan: saran.kecamatan, kabupaten: saran.kabupaten, provinsi: saran.provinsi || '',
+        ...(saran.kelurahan ? {} : { kelurahan_di_luar_db: true }),
+      };
+      const hasil = await hitungOngkir(wd, product, defaultQty, userMngAreaId).catch(() => null);
+      const wilayahTxt = fmtWilayahMatcher(wd);
+      const stateUpdate = {
+        wilayah_data: wd, wilayah: wilayahTxt, saran_wilayah: null,
+        waiting_for_location: false, proposed_wilayah: null, pending_kecamatan: null,
+        wilayah_data_partial: null, wilayah_missing: null, wilayah_candidates: null,
+        ...(hasil ? { ongkir: hasil } : {}),
+      };
+      await updateConvState(conversation.id, stateUpdate);
+      Object.assign(convState, stateUpdate);
+      if (hasil) autoOngkirResult = { wilayah: wilayahTxt, hasil };
+      if (customer?.id) {
+        const alamatBaru = { ...(customer.alamat || {}), kelurahan: wd.kelurahan, kecamatan: wd.kecamatan, kabupaten: wd.kabupaten, provinsi: wd.provinsi };
+        await sbPatch('customers', `?id=eq.${customer.id}`, { alamat: alamatBaru }).catch(() => {});
+        customer.alamat = alamatBaru;
+      }
+      console.log(`[saranWilayah] Customer setuju → ${wilayahTxt}${hasil ? ' + ongkir' : ' (ongkir gagal)'}`);
+    } else if (botBaruTanyaSaran && menolak) {
+      await updateConvState(conversation.id, { saran_wilayah: null, waiting_for_location: true });
+      convState.saran_wilayah = null;
+      convState.waiting_for_location = true;
+      console.log(`[saranWilayah] Customer menolak saran ${saran.kecamatan} → tanya ulang`);
+    }
+  }
+
   // ── WEBHOOK-LEVEL: Auto-search wilayah via tabel lokal wilayah_id ──
   // Kelurahan di ongkir sudah terisi → pending_kecamatan tidak dihitung lagi (cegah search ulang tiap pesan)
   const kelurahanBelumTerisi = !convState.ongkir?.area?.kelurahan || (convState.pending_kecamatan && !isPendingKecStale(convState));
@@ -224,9 +267,11 @@ async function resolveWilayahPreClaude({
 
         const searchDiKec = async (kw) => {
           if (!kw || kw.length < 2) return [];
-          return sbGet('wilayah_id',
+          const rows = await sbGet('wilayah_id',
             `?kelurahan=ilike.*${encodeURIComponent(kw)}*&kecamatan=ilike.${encodeURIComponent(pendingKec.kecamatan)}&kabupaten=ilike.${encodeURIComponent(pendingKec.kabupaten)}&select=kelurahan,kecamatan,kabupaten,provinsi&limit=5`
           ).catch(() => []);
+          // Nama persis menang: "Jati" tidak boleh ikut menarik "Jatinegara Kaum"
+          return utamakanSamaPersis(rows, 'kelurahan', kw);
         };
 
         let byKel = await searchDiKec(kwClean);

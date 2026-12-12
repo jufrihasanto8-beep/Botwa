@@ -150,6 +150,17 @@ async function validateWilayahDB(lokasi) {
 
 /* ── SEARCH WILAYAH LOKAL (tabel wilayah_id di Supabase) ─── */
 const _wilayahCache = new Map();
+// Kalau ada baris yang namanya PERSIS sama (abaikan spasi/tanda baca/huruf besar) → pakai itu saja.
+// Pencarian ilike *x* sengaja longgar; tanpa ini "Jati" ikut menarik "Jatinegara Kaum" lalu bot tanya ulang.
+function utamakanSamaPersis(rows, field, nilai) {
+  if (!Array.isArray(rows) || rows.length < 2 || !nilai) return rows;
+  const n = v => String(v || '').toLowerCase().replace(/^(kota|kabupaten|kab\.?)\s+(administrasi\s+)?/, '').replace(/[^a-z0-9]/g, '');
+  const target = n(nilai);
+  if (!target) return rows;
+  const persis = rows.filter(r => n(r[field]) === target);
+  return persis.length ? persis : rows;
+}
+
 async function cariWilayah(keyword, limit = 50) {
   const cacheKey = `${keyword}::${limit}`;
   if (_wilayahCache.has(cacheKey)) return _wilayahCache.get(cacheKey);
@@ -167,13 +178,20 @@ async function cariWilayah(keyword, limit = 50) {
       const byKecKab = await sbGet('wilayah_id',
         `?kecamatan=ilike.*${encodeURIComponent(part1)}*&kabupaten=ilike.*${encodeURIComponent(part2)}*&select=kelurahan,kecamatan,kabupaten,provinsi&limit=${limit}`
       ).catch(() => []);
-      if (byKecKab.length > 0) { _wilayahCache.set(cacheKey, byKecKab); return byKecKab; }
+      if (byKecKab.length > 0) {
+        const hasilKec = utamakanSamaPersis(byKecKab, 'kecamatan', part1);
+        _wilayahCache.set(cacheKey, hasilKec); return hasilKec;
+      }
 
       // Coba: part1=kelurahan, part2=kecamatan
       const byKelKec = await sbGet('wilayah_id',
         `?kelurahan=ilike.*${encodeURIComponent(part1)}*&kecamatan=ilike.*${encodeURIComponent(part2)}*&select=kelurahan,kecamatan,kabupaten,provinsi&limit=${limit}`
       ).catch(() => []);
-      if (byKelKec.length > 0) { _wilayahCache.set(cacheKey, byKelKec); return byKelKec; }
+      if (byKelKec.length > 0) {
+        // Nama persis menang: "Jati, Pulogadung" → hanya Jati, bukan Jatinegara Kaum juga
+        const hasilKel = utamakanSamaPersis(utamakanSamaPersis(byKelKec, 'kelurahan', part1), 'kecamatan', part2);
+        _wilayahCache.set(cacheKey, hasilKel); return hasilKel;
+      }
 
       // Coba dengan part3 kalau ada (kelurahan, kecamatan, kabupaten)
       if (part3) {
@@ -322,7 +340,7 @@ const ONGKIR_CACHE_TTL = 60_000; // 60 detik — cukup untuk 1 request + retry
 async function hitungOngkir(wilayahInput, product, qty = 1, userMngOriginId = null) {
   // ── Cache check ──
   const cacheKey = typeof wilayahInput === 'object'
-    ? `${(wilayahInput.kelurahan||'').toLowerCase()}|${(wilayahInput.kecamatan||'').toLowerCase()}|${qty}`
+    ? `${(wilayahInput.kelurahan||'').toLowerCase()}|${(wilayahInput.kecamatan||'').toLowerCase()}|${(wilayahInput.kabupaten||'').toLowerCase()}|${wilayahInput.kelurahan_di_luar_db ? 'luar' : ''}|${qty}`
     : `${String(wilayahInput||'').toLowerCase()}|${qty}`;
   const cached = _ongkirCache.get(cacheKey);
   if (cached && (Date.now() - cached.ts < ONGKIR_CACHE_TTL)) {
@@ -565,8 +583,10 @@ async function hitungOngkir(wilayahInput, product, qty = 1, userMngOriginId = nu
       harga, allRates,
       _ongkirQty: qty,
       cod_available: codAvailable,
+      ...(lokal?.kelurahan_di_luar_db ? { kelurahan_di_luar_db: true } : {}),
       area: {
-        kelurahan: lokal?.kelurahan || bestArea.SUBDISTRICT_NAME || bestArea.subdistrict || '',
+        // Desa tidak ada di wilayah_id (kunci sampai kecamatan): jangan isi desa lain dari Mengantar
+        kelurahan: lokal?.kelurahan_di_luar_db ? (lokal.kelurahan || '') : (lokal?.kelurahan || bestArea.SUBDISTRICT_NAME || bestArea.subdistrict || ''),
         kecamatan: lokal?.kecamatan || bestArea.DISTRICT_NAME    || bestArea.district    || '',
         kota:      lokal?.kabupaten || bestArea.CITY_NAME        || bestArea.city        || bestArea.regency || '',
         provinsi:  lokal?.provinsi  || bestArea.PROVINCE_NAME    || bestArea.province    || '',
@@ -660,6 +680,7 @@ async function cekWilayahRisk(kodepos) {
 
 /* ── EXPORTS ─────────────────────────────────────────────── */
 module.exports = {
+  utamakanSamaPersis,
   // Promo & harga
   isDalamJawa,
   getPromoPotongan,

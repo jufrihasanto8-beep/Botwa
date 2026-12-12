@@ -26,6 +26,10 @@ const SCOPE = [
   'https://www.googleapis.com/auth/userinfo.email',
 ].join(' ');
 
+const { siapkanWilayah, tambahanGreeting } = require('./_lib/wilayah-matcher');
+const { resolveAI } = require('./_lib/ai');
+const { MENGANTAR_ORIGIN_ID } = require('./_lib/wilayah');
+
 // ── Supabase helpers ──────────────────────────────────────
 const sbH = {
   'Content-Type': 'application/json',
@@ -246,7 +250,7 @@ function renderTemplate(template, { nama, produk, alamat, hp }) {
 }
 
 // ── Generate greeting AI fleksibel ───────────────────────
-async function generateAIGreeting({ nama, produk, alamat, hp, csNama, keluhan }) {
+async function generateAIGreeting({ nama, produk, alamat, hp, csNama, keluhan, statusWilayah = null }) {
   if (!ANTHROPIC_KEY) return null;
 
   const namaKak = nama ? nama.split(' ')[0] : null;
@@ -258,7 +262,12 @@ async function generateAIGreeting({ nama, produk, alamat, hp, csNama, keluhan })
   if (hasAlamat) dataInfo += `\n- Alamat: ${alamat}`;
   if (keluhan) dataInfo += `\n- Keluhan/catatan dari form: ${keluhan}`;
 
-  const tujuan = hasAlamat
+  // statusWilayah dari pencocok alamat: TERKUNCI (total ditempel di bawah) / SARAN (pertanyaan kecamatan ditempel di bawah)
+  const tujuan = statusWilayah === 'TERKUNCI'
+    ? `Alamat customer sudah jelas dan ongkirnya sudah dihitung sistem. Sistem akan menempelkan rincian total di bawah pesanmu. Kamu cukup: sapa, ucapkan terima kasih atas pesanannya, dan bilang singkat bahwa totalnya kami tuliskan di bawah. JANGAN tanya alamat, JANGAN minta konfirmasi alamat, JANGAN tanya mau pesan berapa, JANGAN tulis angka atau harga apa pun.`
+    : statusWilayah === 'SARAN'
+    ? `Sistem akan menempelkan pertanyaan konfirmasi kecamatan di bawah pesanmu. Kamu cukup: sapa dan ucapkan terima kasih atas pesanannya. JANGAN tanya alamat dan JANGAN konfirmasi alamat sendiri.`
+    : hasAlamat
     ? `Customer sudah kasih data lengkap. Kamu perlu: konfirmasi datanya benar atau tidak, dan tanya mau pesan berapa banyak.`
     : `Customer belum kasih alamat. Kamu perlu: tanya alamat lengkap pengiriman dan mau pesan berapa banyak.`;
 
@@ -301,7 +310,25 @@ Tulis 1 pesan WA. Bebas gayanya — yang penting natural kayak orang beneran cha
 // ── Proses satu order lead (shared oleh poller & form-lead) ──
 // overrideProduct: objek produk dari DB (kalau sudah diketahui, misal dari cron per-produk)
 //                  null → akan cari sendiri berdasarkan nama produk di email
-async function processLead(userId, { nama, hp, alamat, produk, keluhan }, overrideProduct = null) {
+// ── Cek alamat form + hitung ongkir selama jeda greeting (pencocok DB + AI aturan aman) ──
+async function siapkanWilayahLead(userId, prod, alamat) {
+  if (!prod?.id) return null;
+  const [prodRows, userRows] = await Promise.all([
+    sbGet('products', `?id=eq.${prod.id}&select=*&limit=1`).catch(() => []),
+    sbGet('users', `?id=eq.${userId}&select=anthropic_key,mengantar_area_id&limit=1`).catch(() => []),
+  ]);
+  const product = prodRows[0];
+  if (!product) return null;
+  const ai = resolveAI(product, userRows[0]?.anthropic_key || null);
+  const siap = await siapkanWilayah(alamat, {
+    product, qty: 1,
+    userMngAreaId: userRows[0]?.mengantar_area_id || MENGANTAR_ORIGIN_ID,
+    aiKey: ai.key, aiBase: ai.base,
+  });
+  return siap ? { ...siap, product } : null;
+}
+
+async function processLead(userId, { nama, hp, alamat, produk, keluhan }, overrideProduct = null, opts = {}) {
   const waNumber = normalizeWA(hp);
 
   // Parse alamat
@@ -388,9 +415,30 @@ async function processLead(userId, { nama, hp, alamat, produk, keluhan }, overri
   // maka greeting tidak perlu dikirim. Cron followup akan kirim setelah delay.
   const csNama = matchedProd?.persona_cs_nama || null;
 
+  // ── Pakai jeda greeting untuk cek alamat & hitung ongkir ──
+  // Gagal / lewat batas waktu / fungsi SQL belum dipasang → greeting biasa, bot cek alamat saat customer balas.
+  let siap = null;
+  let tambahan = null;
+  if (convId && alamat && alamat.trim().length > 8 && opts.bolehCekAlamat !== false) {
+    siap = await Promise.race([
+      siapkanWilayahLead(userId, matchedProd, alamat),
+      new Promise(r => setTimeout(() => r(null), 25000)),
+    ]).catch(e => { console.error('[gmail] cek alamat error:', e.message); return null; });
+    if (siap?.stateUpdate) {
+      const update = { ...siap.stateUpdate, ...(siap.ongkir ? { ongkir_dari_form: true } : {}) };
+      const fresh = await sbGet('conversations', `?id=eq.${convId}&select=state&limit=1`).catch(() => []);
+      await sbPatch('conversations', `?id=eq.${convId}`, { state: { ...(fresh[0]?.state || convState), ...update } })
+        .catch(e => console.error('[gmail] simpan hasil cek alamat gagal:', e.message));
+      Object.assign(convState, update);
+      tambahan = tambahanGreeting(siap, siap.product);
+      console.log(`[gmail] cek alamat lead ${waNumber}: ${siap.hasil.status} (${siap.hasil.sumber})${siap.ongkir ? ' + ongkir' : ''}${tambahan ? ' → greeting ditambah' : ''}`);
+    }
+  }
+  const statusWilayah = tambahan ? siap.hasil.status : null;
+
   // AI greeting fleksibel — fallback ke template/default kalau AI gagal
   let pesan = await generateAIGreeting({
-    nama, produk: produk || matchedProd?.nama, alamat, hp, csNama, keluhan,
+    nama, produk: produk || matchedProd?.nama, alamat, hp, csNama, keluhan, statusWilayah,
   });
 
   if (!pesan) {
@@ -403,6 +451,7 @@ async function processLead(userId, { nama, hp, alamat, produk, keluhan }, overri
       : `Halo *${namaSapa}* 👋\n\nTerima kasih sudah melakukan pemesanan${produkTxt}! 🙏\n\nKami sedang memproses pesanan kakak. Boleh kami konfirmasi dulu beberapa detailnya?`;
     console.log('[gmail] AI greeting gagal, pakai fallback template/default');
   }
+  if (tambahan) pesan = `${pesan}\n\n${tambahan}`;
 
   // POST ke VPS /schedule-greeting — timer 3 menit di VPS memory (Opsi D)
   // Kalau customer chat duluan, VPS cancel timer otomatis
@@ -566,7 +615,8 @@ module.exports = async function handler(req, res) {
               }
 
               // Kirim produk langsung — tidak perlu match nama lagi
-              const leadResult = await processLead(product.user_id, orderData, product);
+              // Cek alamat + ongkir makan waktu; kalau batch sudah lama, sisanya dicek saat customer balas
+              const leadResult = await processLead(product.user_id, orderData, product, { bolehCekAlamat: Date.now() - start < 30000 });
               await markAsRead(token, msg.id);
               log.processed++;
               if (!log.details) log.details = [];
