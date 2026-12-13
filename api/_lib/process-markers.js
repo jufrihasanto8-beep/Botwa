@@ -678,19 +678,34 @@ ${ongkirInfo}`;
     // ── Konflik check: alamat ORDER_DATA vs wilayah tersimpan (repeat customer ganti alamat) ──
     // Contoh: customer pernah order dari Kalimantan Barat, sekarang order dari Jakarta
     // → auto-load pakai alamat lama, tapi alamat baru (Jakarta) ada di ORDER_DATA
+    // PENTING: bandingkan dengan SEMUA yang customer tulis (ORDER_DATA + form + pesan customer terbaru),
+    // bukan cuma baris jalan ORDER_DATA. Kasus Komang (13 Des): alamat jalan "Link, dajan Bingin br jeroan
+    // sading no 80" tidak menyebut "badung"/"bali" (itu ada di pesan customer sebelumnya) → wilayah benar
+    // dibuang lalu ditebak ulang dari kata "Bingin" → nyasar ke Musi Rawas, Sumatera Selatan.
     let conflictAlamat = false;
+    const ongkirTersimpan = ongkirData; // cadangan: dipakai lagi kalau deteksi ulang tidak dapat hasil yang kuat
     if ((ongkirData?.area?.kota || custAlamat?.kabupaten) && orderDataParsed?.alamat) {
-      const alamatLower = orderDataParsed.alamat.toLowerCase();
-      const storedProv  = (ongkirData?.area?.provinsi || custAlamat?.provinsi || '')
-        .toLowerCase().replace(/^(provinsi|daerah istimewa|dki)\s*/i, '').trim();
-      const storedKab   = (ongkirData?.area?.kota || custAlamat?.kabupaten || '')
-        .toLowerCase().replace(/^(kabupaten|kota)\s*/i, '').trim();
-      // Cek 5-6 karakter pertama (cukup unique untuk nama kota/provinsi Indonesia)
-      const provKey = storedProv.substring(0, 6);
-      const kabKey  = storedKab.substring(0, 6);
-      if (provKey && kabKey && !alamatLower.includes(provKey) && !alamatLower.includes(kabKey)) {
+      const pesanCustomer = await sbGet('conv_messages',
+        `?conversation_id=eq.${conversation.id}&role=eq.customer&order=created_at.desc&limit=15&select=isi`
+      ).catch(() => []);
+      const teksCustomer = [orderDataParsed.alamat, latestState.form_alamat, ...(pesanCustomer || []).map(m => m.isi)]
+        .filter(Boolean).join('\n').toLowerCase();
+      const bersih = s => String(s || '').toLowerCase()
+        .replace(/^(provinsi|daerah istimewa|dki|kabupaten|kota|kab\.?)\s*/i, '').trim();
+      const storedArea = ongkirData?.area?.kota ? ongkirData.area : {
+        kelurahan: custAlamat?.kelurahan, kecamatan: custAlamat?.kecamatan,
+        kota: custAlamat?.kabupaten, provinsi: custAlamat?.provinsi,
+      };
+      const storedProv = bersih(storedArea.provinsi);
+      const storedKab  = bersih(storedArea.kota);
+      // Cek 5-6 karakter pertama (cukup unique untuk nama kota/provinsi Indonesia);
+      // kecamatan/kelurahan dicek nama penuh (minimal 4 huruf) supaya tidak kena kata pendek
+      const kunci = [storedProv.substring(0, 6), storedKab.substring(0, 6),
+        bersih(storedArea.kecamatan), bersih(storedArea.kelurahan)].filter(k => k.length >= 4);
+      const adaDiTeks = kunci.some(k => teksCustomer.includes(k));
+      if (storedProv && storedKab && !adaDiTeks) {
         conflictAlamat = true;
-        console.log(`[ORDER_CONFIRMED] ⚠️ Konflik area: stored="${storedKab}, ${storedProv}" tidak ada di alamat ORDER_DATA "${orderDataParsed.alamat.substring(0, 60)}" → force re-detect`);
+        console.log(`[ORDER_CONFIRMED] ⚠️ Konflik area: stored="${storedKab}, ${storedProv}" tidak ada di alamat ORDER_DATA "${orderDataParsed.alamat.substring(0, 60)}" maupun pesan customer → force re-detect`);
         ongkirData = null; // clear agar re-compute triggered
       }
     }
@@ -720,7 +735,7 @@ ${ongkirInfo}`;
             const cek = await cariWilayah(combined, 5).catch(() => []);
             if (cek.length > 0) {
               localAreaFallback = cek[0];
-              if (!wilayahFallback) wilayahFallback = `${cek[0].kelurahan}, ${cek[0].kecamatan}, ${cek[0].kabupaten}`;
+              if (!wilayahFallback) wilayahFallback = cek[0]; // object baris DB → hitungOngkir tidak cari ulang
               console.log(`[ORDER_CONFIRMED] Area lokal dari alamat (split): "${combined}" → ${cek[0].kelurahan}, ${cek[0].kecamatan}`);
               break;
             }
@@ -731,16 +746,34 @@ ${ongkirInfo}`;
           console.log(`[ORDER_CONFIRMED] Split koma gagal (${alamatParts.length} part), coba AI extract...`);
           const aiExtract = await extractLokasiHaiku(orderDataParsed.alamat, aiKey, aiBase).catch(() => null);
           if (aiExtract) {
-            const searchKey = [aiExtract.kelurahan, aiExtract.kecamatan, aiExtract.kabupaten].filter(Boolean).join(', ');
+            const bagian = [aiExtract.kelurahan, aiExtract.kecamatan, aiExtract.kabupaten]
+              .map(s => String(s || '').trim()).filter(Boolean);
+            const searchKey = bagian.join(', ');
             console.log(`[ORDER_CONFIRMED] AI extract: ${searchKey}`);
-            const cek = await cariWilayah(searchKey, 5).catch(() => []);
-            if (cek.length > 0) {
-              localAreaFallback = cek[0];
-              if (!wilayahFallback) wilayahFallback = searchKey;
-              console.log(`[ORDER_CONFIRMED] Area lokal dari AI: ${cek[0].kelurahan}, ${cek[0].kecamatan}, ${cek[0].kabupaten}`);
+            // Satu kata doang (mis. "Bingin" dari nama banjar) terlalu lemah: bisa nyocok ke desa mana saja
+            // se-Indonesia. Minimal 2 bagian (desa + kecamatan / kecamatan + kabupaten), kalau kurang → tolak.
+            if (bagian.length < 2) {
+              console.log(`[ORDER_CONFIRMED] ⚠️ AI extract cuma ${bagian.length} bagian ("${searchKey}") → terlalu lemah, tidak dipakai`);
+            } else {
+              const cek = await cariWilayah(searchKey, 5).catch(() => []);
+              if (cek.length > 0) {
+                localAreaFallback = cek[0];
+                // Pakai baris DB yang sama untuk hitung ongkir, supaya area lokal & ongkir tidak beda tempat
+                if (!wilayahFallback) wilayahFallback = cek[0];
+                console.log(`[ORDER_CONFIRMED] Area lokal dari AI: ${cek[0].kelurahan}, ${cek[0].kecamatan}, ${cek[0].kabupaten}`);
+              }
             }
           }
         }
+      }
+
+      // Konflik tapi deteksi ulang tidak dapat wilayah yang kuat → jangan buang wilayah tersimpan.
+      // Lebih aman tampilkan wilayah yang sudah ada (customer bisa koreksi) daripada tebakan ngawur.
+      if (conflictAlamat && !localAreaFallback) {
+        console.log(`[ORDER_CONFIRMED] ⚠️ Konflik area tapi deteksi ulang kosong → pakai lagi wilayah tersimpan`);
+        conflictAlamat  = false;
+        ongkirData      = ongkirTersimpan;
+        wilayahFallback = null;
       }
 
       if (localAreaFallback) {
@@ -749,7 +782,10 @@ ${ongkirInfo}`;
 
       // 3. Hitung ongkir (Mengantar) — kalau gagal, area lokal di atas tetap dipakai
       if (wilayahFallback && product) {
-        console.log(`[ORDER_CONFIRMED] ongkir kosong, re-hitung dari wilayah: ${wilayahFallback}`);
+        const wilayahLabel = typeof wilayahFallback === 'object'
+          ? [wilayahFallback.kelurahan, wilayahFallback.kecamatan, wilayahFallback.kabupaten].filter(Boolean).join(', ')
+          : wilayahFallback;
+        console.log(`[ORDER_CONFIRMED] ongkir kosong, re-hitung dari wilayah: ${wilayahLabel}`);
         const qtyFallback = parseInt(latestState.qty || orderDataParsed?.qty || convState.qty || 1) || 1;
         const rekalkulasi = await hitungOngkir(wilayahFallback, product, qtyFallback, userMngAreaId).catch(() => null);
         if (rekalkulasi) {
@@ -774,7 +810,7 @@ ${ongkirInfo}`;
             customer.alamat = al;
           }
         } else {
-          console.warn(`[ORDER_CONFIRMED] ⚠️ hitungOngkir gagal untuk "${wilayahFallback}" — area lokal dipakai, ongkir tetap 0`);
+          console.warn(`[ORDER_CONFIRMED] ⚠️ hitungOngkir gagal untuk "${wilayahLabel}" — area lokal dipakai, ongkir tetap 0`);
         }
       }
     }

@@ -17,7 +17,7 @@ const { isSetujuSingkat, isPesanMintaKonfirmasi } = require('./_lib/confirm-fast
 const { processMarkers } = require('./_lib/process-markers');
 const { getChatModel } = require('./_lib/source-config');
 const { resolveWilayahPreClaude, bacaAlamatDetail } = require('./_lib/auto-wilayah');
-const { siapkanWilayah, saranStr } = require('./_lib/wilayah-matcher');
+const { siapkanWilayah, saranStr, cocokkanAlamat } = require('./_lib/wilayah-matcher');
 const { isNoCOD, buildNoCODRule, cariTawaranCOD, bersihkanTawaranCOD, barisKurirTF } = require('./_lib/no-cod');
 const { BUKTI_TF_MSG_PREFIX, rekeningStatusLabel, isTransferMetode, metodeBayarAktif, needsFallbackQC, pesananSudahLunas, submitBuktiTfQC, submitBuktiTfFallbackQC } = require('./_lib/bukti-tf-qc');
 const { detectVoucher, validateVoucher, parseVoucherDiscount, getActiveVoucher, redeemVoucher, applyVoucherToOngkir, applyVoucherToHarga, isManualVoucher } = require('./_lib/voucher');
@@ -599,7 +599,7 @@ rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null j
       // Ekstrak koreksi dari pesan customer (Claude Haiku) lalu terapkan ke snap/area/customer.
       // Dipakai di cabang awaiting_order_correction DAN langsung saat pesan diklasifikasi KOREKSI,
       // supaya pembenaran yang ditulis di pesan yang sama tidak kebuang.
-      // Return: 'berubah' | 'kosong' | 'cod_tidak_tersedia'
+      // Return: 'berubah' | 'kosong' | 'cod_tidak_tersedia' | 'wilayah_kurang'
       const terapkanKoreksi = async () => {
         // Konteks: pesan customer sebelumnya sejak konfirmasi dikirim (misal "Ini alamat yg benarnya kk"),
         // supaya pesan pendek seperti "Jln cipta karya yg benar" tetap kebaca maksudnya
@@ -640,12 +640,44 @@ Isi field yang berubah saja, sisanya null. "qty" berupa angka (misal "dua box" �
 Kalau customer cuma membetulkan sebagian alamat (misal salah ketik nama jalan), isi "alamat" dengan alamat LENGKAP versi yang sudah dibetulkan: ganti bagian yang salah saja, sisanya tetap sama seperti Data saat ini.
 Kalau pesan customer tidak menyebut data pengganti (misal cuma "salah kak" atau "ada yang salah"), semua field null.` }],
             }),
-          }, 15000);
-          const extractData = await extractRes.json();
-          const raw = extractData.content?.[0]?.text || '';
-          const jsonMatch = raw.match(/\{[\s\S]*\}/);
-          if (jsonMatch) {
-            const koreksi = JSON.parse(jsonMatch[0]);
+          }, 15000).catch(e => { console.error(`[koreksi] Extract AI gagal: ${e.message}`); return null; });
+
+          // Baca hasil AI. Dulu kalau API balas error (overload/timeout) atau JSON tidak kebaca, hasilnya
+          // diam-diam 'kosong' tanpa log → bot cuma bilang "Bagian mana yang perlu diperbaiki?" berulang.
+          let koreksi = null;
+          if (extractRes) {
+            const extractData = await extractRes.json().catch(() => null);
+            if (!extractRes.ok || extractData?.error) {
+              console.error(`[koreksi] Extract AI error HTTP ${extractRes.status}: ${extractData?.error?.message || extractData?.error?.type || '-'}`);
+            }
+            const raw = extractData?.content?.find?.(b => b.type === 'text')?.text || '';
+            const jsonMatch = raw.match(/\{[\s\S]*\}/);
+            if (jsonMatch) {
+              try { koreksi = JSON.parse(jsonMatch[0]); }
+              catch (pe) { console.error(`[koreksi] JSON AI tidak valid: ${raw.slice(0, 200)}`); }
+            } else if (raw) {
+              console.log(`[koreksi] Jawaban AI tanpa JSON: ${raw.slice(0, 200)}`);
+            }
+          }
+          console.log(`[koreksi] Hasil AI untuk "${String(message).slice(0, 80)}": ${koreksi ? JSON.stringify(koreksi) : 'kosong'}`);
+
+          // Cadangan tanpa AI: pesan berisi kel/kec/kab yang jelas ("Kec, Mengwi Kab, badung Kel, Sading")
+          // → kunci lewat matcher DB. Hanya dipakai kalau AI tidak mengisi wilayah dan hasil matcher TERKUNCI.
+          const aiIsiWilayah = koreksi && (koreksi.kelurahan || koreksi.kecamatan || koreksi.kota);
+          if (!aiIsiWilayah) {
+            const cocok = await cocokkanAlamat(message, { pakaiAI: false }).catch(e => { console.error('[koreksi] matcher error:', e.message); return null; });
+            if (cocok?.status === 'TERKUNCI' && cocok.wilayah?.kecamatan) {
+              const w = cocok.wilayah;
+              koreksi = {
+                ...(koreksi || {}),
+                kelurahan: w.kelurahan || null, kecamatan: w.kecamatan, kota: w.kabupaten, provinsi: w.provinsi || null,
+                kodePos: null, _dariMatcher: true,
+              };
+              console.log(`[koreksi] Wilayah dari matcher: ${[w.kelurahan, w.kecamatan, w.kabupaten, w.provinsi].filter(Boolean).join(', ')}`);
+            }
+          }
+
+          if (koreksi) {
             // Ada perubahan nyata? (field terisi & beda dari data saat ini)
             const beda = (baru, lama) => baru !== null && baru !== undefined && String(baru).trim() !== ''
               && String(baru).trim().toLowerCase() !== String(lama ?? '').trim().toLowerCase();
@@ -658,6 +690,13 @@ Kalau pesan customer tidak menyebut data pengganti (misal cuma "salah kak" atau 
               || beda(koreksi.kota, area.kota) || beda(koreksi.provinsi, area.provinsi);
             const adaPerubahan = beda(koreksi.nama, customer?.nama) || beda(koreksi.alamat, snap.alamat)
               || wilayahChanged || beda(koreksi.kodePos, area.kodePos) || qtyBerubah || metodeBerubah;
+            // Cuma bilang provinsi/kabupaten ("saya dari bali") tanpa kecamatan → tempat pastinya belum
+            // diketahui. Jangan hitung ongkir pakai kecamatan lama (wilayah lain) — tanya kecamatan & desanya.
+            if (wilayahChanged && !String(koreksi.kecamatan || '').trim()
+                && (beda(koreksi.kota, area.kota) || beda(koreksi.provinsi, area.provinsi))) {
+              console.log(`[koreksi] Wilayah ganti tapi kecamatan tidak disebut (kab=${koreksi.kota || '-'}, prov=${koreksi.provinsi || '-'}) → tanya kecamatan`);
+              return 'wilayah_kurang';
+            }
             if (adaPerubahan) hasil = 'berubah';
 
             // ── Re-calculate ongkir kalau wilayah, qty atau metode berubah ──
@@ -665,10 +704,14 @@ Kalau pesan customer tidak menyebut data pengganti (misal cuma "salah kak" atau 
             let ongkirBaru = null;
             if ((wilayahChanged || qtyBerubah || metodeBerubah) && product) {
               try {
+                // Wilayah ganti kecamatan/kabupaten → jangan bawa desa & kode pos lama (punya tempat lain)
+                const gantiKec = beda(koreksi.kecamatan, area.kecamatan) || beda(koreksi.kota, area.kota);
                 const areaBaru = {
-                  kelurahan: koreksi.kelurahan || area.kelurahan, kecamatan: koreksi.kecamatan || area.kecamatan,
-                  kota: koreksi.kota || area.kota, provinsi: koreksi.provinsi || area.provinsi, kodePos: koreksi.kodePos || area.kodePos,
+                  kelurahan: koreksi.kelurahan || (gantiKec ? '' : area.kelurahan), kecamatan: koreksi.kecamatan || area.kecamatan,
+                  kota: koreksi.kota || area.kota, provinsi: koreksi.provinsi || area.provinsi,
+                  kodePos: koreksi.kodePos || (gantiKec ? '' : area.kodePos),
                 };
+                areaBaru.kabupaten = areaBaru.kota; // hitungOngkir (input object) baca field kabupaten
                 const wilayahInput = wilayahChanged ? areaBaru : (convState.wilayah_data || areaBaru);
                 ongkirBaru = await hitungOngkir(wilayahInput, product, qtyBaru || parseInt(snap.qty) || 1, userMngAreaId);
               } catch(ongkirErr) {
@@ -690,6 +733,16 @@ Kalau pesan customer tidak menyebut data pengganti (misal cuma "salah kak" atau 
             if (koreksi.provinsi)  area.provinsi        = koreksi.provinsi;
             if (koreksi.kodePos)   area.kodePos         = koreksi.kodePos;
             if (koreksi.nama)      customer.nama        = koreksi.nama;
+            // Wilayah berubah & ongkir baru dapat area resmi → pakai area itu (kode pos ikut benar)
+            if (wilayahChanged && ongkirBaru?.area?.kecamatan) {
+              Object.assign(area, {
+                kelurahan: ongkirBaru.area.kelurahan || area.kelurahan,
+                kecamatan: ongkirBaru.area.kecamatan, kota: ongkirBaru.area.kota || area.kota,
+                provinsi: ongkirBaru.area.provinsi || area.provinsi, kodePos: ongkirBaru.area.kodePos || '',
+              });
+            } else if (wilayahChanged && !koreksi.kodePos) {
+              area.kodePos = ''; // kode pos lama milik wilayah lama
+            }
             snap.area = area;
 
             if (ongkirBaru) {
@@ -745,6 +798,8 @@ Kalau pesan customer tidak menyebut data pengganti (misal cuma "salah kak" atau 
         return res.status(200).json({ ok: true, action });
       };
 
+      const TANYA_WILAYAH_KOREKSI = `Maaf kak 🙏 Boleh tulis lengkap kecamatan, desa/kelurahan, dan kabupatennya ya kak, biar ongkirnya kami hitung ulang ke alamat yang benar 😊`;
+
       const kirimTeks = async (teks) => {
         const { wamid } = await sendWA(waSession, reply_jid, teks).catch(()=>({}));
         await saveMessage(conversation.id, 'ai', teks, wamid);
@@ -767,6 +822,10 @@ Kalau pesan customer tidak menyebut data pengganti (misal cuma "salah kak" atau 
           awaiting_order_confirm: false,
           awaiting_order_correction: true,
         });
+        if (hasil === 'wilayah_kurang') {
+          await kirimTeks(TANYA_WILAYAH_KOREKSI);
+          return res.status(200).json({ ok: true, action: `${actionTanya}_tanya_wilayah` });
+        }
         await kirimTeks(`Maaf kak! 🙏 Bagian mana yang perlu diperbaiki?\nSilakan sebutkan ya kak (misal: alamatnya, nama, jumlah pesanan, dll).`);
         return res.status(200).json({ ok: true, action: actionTanya });
       };
@@ -898,6 +957,11 @@ Kata seperti "tidak", "bukan", "salah" belum tentu KOREKSI — lihat maksudnya. 
         } else {
           // KOREKSI / SETUJU → extract koreksi lalu kirim ulang konfirmasi
           const hasil = await terapkanKoreksi();
+          if (hasil === 'wilayah_kurang') {
+            // Tetap di awaiting_order_correction, minta kecamatan/desa
+            await kirimTeks(TANYA_WILAYAH_KOREKSI);
+            return res.status(200).json({ ok: true, action: 'correction_tanya_wilayah' });
+          }
           if (hasil === 'cod_tidak_tersedia') {
             await updateConvState(conversation.id, { awaiting_order_confirm: true, awaiting_order_correction: false, order_confirmed_at: new Date().toISOString(), confirm_fu_stage: 0 });
             await kirimTeks(`Mohon maaf kak, untuk wilayah kakak belum tersedia pengiriman COD 🙏\n\nPesanannya tetap bisa lanjut dengan *Transfer* ya kak. Kalau data di ringkasan tadi sudah sesuai, tinggal konfirmasi saja 😊`);
