@@ -1286,14 +1286,25 @@ async function submitMengantar() {
         dup_overrides: dupOverrides.length ? dupOverrides : undefined,
       }),
     });
-    const json = await resp.json();
+    // Response bisa bukan JSON (mis. halaman error Vercel kalau function keputus).
+    // Order bisa jadi sudah masuk Mengantar, jadi jangan suruh klik kirim lagi.
+    const rawText = await resp.text();
+    let json;
+    try { json = JSON.parse(rawText); } catch (_) { json = null; }
+    if (!json) {
+      const err = new Error('Server tidak membalas dengan benar (HTTP ' + resp.status + '). Order bisa jadi SUDAH masuk Mengantar. Jangan klik kirim lagi dulu: data dimuat ulang, cek kolom resi tiap order.');
+      err.mungkinTerkirim = true;
+      throw err;
+    }
 
     if (!resp.ok) throw new Error(json.error || 'Server error');
 
     const results = json.results || [];
     const sukses  = results.filter(r => r.success);
     const ditahan = results.filter(r => r.dup_hold);
-    const gagal   = results.filter(r => !r.success && !r.dup_hold);
+    const belum   = results.filter(r => r.not_processed);
+    const gagal   = results.filter(r => !r.success && !r.dup_hold && !r.not_processed);
+    const notifTotal = json.notif?.total || 0;
 
     // Ambil nama customer untuk tiap orderId
     const list = filterByRange(allOrders);
@@ -1303,13 +1314,13 @@ async function submitMengantar() {
     const resultHtml = results.map(r => {
       const row = rowMap[r.orderId] || {};
       return `<div class="mng-result-item">
-        <span class="mng-icon">${r.success ? '✅' : r.dup_hold ? '⏸️' : '❌'}</span>
+        <span class="mng-icon">${r.success ? '✅' : r.dup_hold ? '⏸️' : r.not_processed ? '⏭️' : '❌'}</span>
         <div>
           <div class="mng-result-name">${escH(row.nama || r.orderId || '-')}</div>
           <div class="mng-result-sub">${r.kurir} · ${escH(row.kecamatan || '')}${row.kabupaten ? ', ' + escH(row.kabupaten) : ''}</div>
           ${r.success
             ? `<div class="mng-resi">${r.cnote_no ? 'Resi: ' + r.cnote_no : 'Order dibuat (resi menyusul)'}${r.unpaid ? ' · ⚠️ Unpaid (saldo kurang)' : ''}</div>`
-            : r.dup_hold
+            : r.dup_hold || r.not_processed
               ? `<div class="mng-error">${escH(r.error || 'Ditahan, kemungkinan dobel')}</div>`
               : `<div class="mng-error">Gagal: ${escH(r.error || '-')}</div>`
           }
@@ -1319,8 +1330,9 @@ async function submitMengantar() {
 
     document.getElementById('mng-modal-body').innerHTML = `
       <div class="mng-summary" style="${gagal.length ? 'border-color:rgba(220,38,38,.3);background:rgba(220,38,38,.04)' : ''}">
-        ✅ <b>${sukses.length} order berhasil</b>${gagal.length ? ` · ❌ <b>${gagal.length} gagal</b>` : ''} dikirim ke Mengantar${ditahan.length ? ` · ⏸️ <b>${ditahan.length} ditahan</b> (kemungkinan dobel)` : ''}
+        ✅ <b>${sukses.length} order berhasil</b>${gagal.length ? ` · ❌ <b>${gagal.length} gagal</b>` : ''} dikirim ke Mengantar${ditahan.length ? ` · ⏸️ <b>${ditahan.length} ditahan</b> (kemungkinan dobel)` : ''}${belum.length ? ` · ⏭️ <b>${belum.length} belum diproses</b> (waktu habis, kirim lagi khusus order itu)` : ''}
       </div>
+      ${notifTotal ? `<div style="font-size:12px;color:var(--text-2);margin:8px 0 4px">📲 WA resi lagi dikirim ke ${notifTotal} customer satu per satu (sekitar 10 detik per customer). Popup ini boleh ditutup.</div>` : ''}
       ${resultHtml}
     `;
 
@@ -1335,12 +1347,13 @@ async function submitMengantar() {
   } catch(e) {
     document.getElementById('mng-modal-body').innerHTML = `
       <div class="mng-summary" style="border-color:rgba(220,38,38,.3);background:rgba(220,38,38,.04)">
-        ❌ Terjadi error: ${escH(e.message)}
+        ${e.mungkinTerkirim ? '⚠️' : '❌ Terjadi error:'} ${escH(e.message)}
       </div>
     `;
     btn.textContent = 'Tutup';
     btn.disabled = false;
     btn.onclick = closeMengantar;
+    if (e.mungkinTerkirim) { try { await init(); } catch (_) {} }
   } finally {
     mngProcessing = false;
     cancelBtn.style.display = 'none';

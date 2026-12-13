@@ -41,6 +41,37 @@ async function sbPost(table, body) {
   return res.json();
 }
 
+/* ── Batas waktu function + kerja di belakang (Vercel) ───────
+ * waitUntil: function tetap jalan setelah response dikirim ke dashboard,
+ * sampai batas maxDuration (vercel.json). getDeadline: kapan batas itu habis.
+ * Kalau package/konteks Vercel nggak ada (mis. dijalankan lokal), fallback aman.
+ */
+let vercelFns = {};
+try { vercelFns = require('@vercel/functions'); } catch (_) { /* opsional */ }
+
+function adaKonteksVercel() {
+  try { return typeof globalThis[Symbol.for('@vercel/request-context')]?.get?.()?.waitUntil === 'function'; }
+  catch (_) { return false; }
+}
+
+// Jalankan promise setelah response terkirim (waitUntil), tanpa pernah melempar error.
+function jalankanDiBelakang(promise) {
+  const p = promise.catch(e => console.error('[background] error:', e.message));
+  try {
+    if (typeof vercelFns.waitUntil === 'function') return vercelFns.waitUntil(p);
+    globalThis[Symbol.for('@vercel/request-context')]?.get?.()?.waitUntil?.(p);
+  } catch (e) { console.error('[background] waitUntil error:', e.message); }
+}
+
+// Kapan function ini bakal diputus Vercel (ms epoch). Tanpa info, anggap 60 detik (paling aman).
+function batasWaktu(mulai) {
+  try {
+    const d = vercelFns.getDeadline?.();
+    if (d && !isNaN(d.getTime())) return d.getTime();
+  } catch (_) {}
+  return mulai + 60 * 1000;
+}
+
 /* ── Normalisasi nama kurir ke format Mengantar ─────────── */
 function normalizeKurir(eks) {
   const e = (eks || '').toUpperCase();
@@ -568,11 +599,175 @@ async function handlePreviewMengantar(req, res) {
 }
 
 /* ── CREATE ORDER ke Mengantar ───────────────────────────────── */
+/* ── WA resi setelah order masuk Mengantar ──────────────────── */
+// Domain buat oper sisa WA resi. Production pakai domain utama (tanpa proteksi login Vercel).
+function hostDari(req) {
+  if (process.env.VERCEL_ENV === 'production') return 'csadsy.vercel.app';
+  return req.headers?.['x-forwarded-host'] || req.headers?.host || 'csadsy.vercel.app';
+}
+
+// items: [{ orderId, cnote_no, kurir }] → daftar pesan siap kirim
+function siapkanNotifResi(items, { orders, custMap, prodMap, tmplResi, user_id }) {
+  const list = [];
+  for (const r of items) {
+    const order = orders.find(o => o.id === r.orderId);
+    if (!order) continue;
+    const cu   = custMap[order.customer_id];
+    const prod = prodMap[order.product_id];
+    if (!cu?.wa_number) {
+      console.log(`[resi-notif] Skip order ${r.orderId}: customer wa_number kosong`);
+      continue;
+    }
+
+    const jid       = cu.reply_jid || cu.wa_number;
+    const namaKak   = cu.nama ? cu.nama.split(' ')[0] : 'Kak';
+    const prodNama  = prod?.nama || 'pesanan';
+    const waSession = prod?.wa_session_id || user_id;
+    const linkLacak = trackingUrl(r.kurir, r.cnote_no);
+
+    let pesan;
+    if (tmplResi) {
+      pesan = tmplResi
+        .replace(/\{nama\}/gi, namaKak)
+        .replace(/\{produk\}/gi, prodNama)
+        .replace(/\{resi\}/gi, r.cnote_no)
+        .replace(/\{kurir\}/gi, r.kurir || '')
+        .replace(/\{link\}/gi, linkLacak);
+      // Kalau template tidak pakai {link}, tambahin link lacak otomatis di akhir
+      if (!tmplResi.includes('{link}') && !tmplResi.includes('{Link}')) {
+        pesan += `\n\nLacak pengiriman:\n${linkLacak}`;
+      }
+    } else {
+      pesan = `Halo Kak ${namaKak} 👋\n\nPesanan *${prodNama}* kakak sudah kami proses dan dikirim ya kak!\n\n🚚 Ekspedisi: *${r.kurir || '-'}*\n📦 No. Resi: *${r.cnote_no}*\n\nKakak bisa lacak pengiriman di sini:\n${linkLacak}\n\nTerima kasih sudah order, semoga paketnya cepat sampai 🙏`;
+    }
+
+    // Tambahin info spin wheel kalau produk punya spin aktif
+    if (prod?.spin_aktif) {
+      const prizes = (prod.spin_prizes || []).map(p => p.name || p.label).filter(Boolean);
+      const hadiahList = prizes.length ? prizes.join(', ') : 'hadiah menarik';
+      pesan += `\n\n🎁 *GRATIS HADIAH SPESIAL!*\nKakak dapat hadiah GRATIS tanpa diundi seperti *${hadiahList}*!\n\nCaranya gampang, buka link lacak di atas setelah paket diterima ya kak 😊`;
+    }
+
+    list.push({ orderId: r.orderId, cnote_no: r.cnote_no, kurir: r.kurir, conversation_id: order.conversation_id || null,
+      wa_number: cu.wa_number, jid, waSession, pesan });
+  }
+  return list;
+}
+
+// Kirim satu per satu (jeda manusiawi tetap dari Baileys). Kalau waktu function
+// mau habis, sisanya dioper ke panggilan baru (action send-resi-notif).
+const SISA_MIN_PER_WA = 30 * 1000; // timeout kirim 25 detik + simpan log
+const MAX_HOP_NOTIF   = 10;
+async function kirimNotifResi(list, { batas, user_id, host, hop = 0 }) {
+  for (let i = 0; i < list.length; i++) {
+    if (Date.now() > batas - SISA_MIN_PER_WA) {
+      await operSisaNotif(list.slice(i), { user_id, host, hop });
+      return;
+    }
+    const n = list[i];
+    try {
+      const waResp = await fetch(`${BAILEYS_URL}/send`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          secret: WEBHOOK_SECRET,
+          session_id: n.waSession,
+          wa_number: n.jid,
+          message: n.pesan,
+          is_outbound: true,
+        }),
+        signal: AbortSignal.timeout(25000),
+      });
+      if (!waResp.ok) {
+        const errText = await waResp.text().catch(() => '');
+        console.error(`[resi-notif] Baileys error ${waResp.status} untuk ${n.wa_number}: ${errText}`);
+        continue;
+      }
+      console.log(`[resi-notif] Resi ${n.cnote_no} dikirim ke ${n.wa_number} via session ${n.waSession}`);
+
+      // Simpan ke conv_messages kalau ada conversation
+      if (n.conversation_id) {
+        await sbPost('conv_messages', {
+          conversation_id: n.conversation_id,
+          role: 'ai',
+          isi: n.pesan,
+        }).catch(() => {});
+      }
+    } catch (e) {
+      console.error(`[resi-notif] Gagal kirim ke ${n.wa_number}:`, e.message);
+    }
+  }
+}
+
+async function operSisaNotif(sisa, { user_id, host, hop }) {
+  const daftar = sisa.map(n => `${n.orderId} (${n.cnote_no})`).join(', ');
+  if (hop >= MAX_HOP_NOTIF) {
+    console.error(`[resi-notif] BELUM TERKIRIM (batas oper tercapai): ${daftar}`);
+    return;
+  }
+  try {
+    const r = await fetch(`https://${host}/api/tracking`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'send-resi-notif',
+        secret: WEBHOOK_SECRET,
+        user_id,
+        hop: hop + 1,
+        items: sisa.map(n => ({ orderId: n.orderId, cnote_no: n.cnote_no, kurir: n.kurir })),
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    console.log(`[resi-notif] ${sisa.length} WA resi dioper ke panggilan baru (hop ${hop + 1})`);
+  } catch (e) {
+    console.error(`[resi-notif] BELUM TERKIRIM, gagal oper (${e.message}): ${daftar}`);
+  }
+}
+
+// Lanjutan kirim WA resi dari panggilan sebelumnya (internal, pakai secret)
+async function handleSendResiNotif(req, res) {
+  const { secret, user_id, items, hop } = req.body || {};
+  if (!WEBHOOK_SECRET || secret !== WEBHOOK_SECRET) return res.status(401).json({ error: 'Unauthorized' });
+  if (!user_id || !Array.isArray(items) || !items.length) return res.status(400).json({ error: 'user_id dan items wajib' });
+
+  const mulai = Date.now();
+  const batas = batasWaktu(mulai);
+  try {
+    const ids = [...new Set(items.map(i => i.orderId).filter(Boolean))];
+    const orders = await sbGet('orders_new', `?id=in.(${ids.join(',')})&user_id=eq.${user_id}&select=id,customer_id,product_id,conversation_id`);
+    const custIds = [...new Set(orders.map(o => o.customer_id).filter(Boolean))];
+    const prodIds = [...new Set(orders.map(o => o.product_id).filter(Boolean))];
+    const [customers, products, userRows] = await Promise.all([
+      custIds.length ? sbGet('customers', `?id=in.(${custIds.join(',')})&select=id,nama,wa_number,reply_jid`) : Promise.resolve([]),
+      prodIds.length ? sbGet('products', `?id=in.(${prodIds.join(',')})&select=id,nama,wa_session_id,spin_aktif,spin_prizes`) : Promise.resolve([]),
+      sbGet('users', `?id=eq.${user_id}&select=id,template_resi_dikirim&limit=1`),
+    ]);
+    const custMap = Object.fromEntries(customers.map(c => [c.id, c]));
+    const prodMap = Object.fromEntries(products.map(p => [p.id, p]));
+    const list = siapkanNotifResi(items, { orders, custMap, prodMap, tmplResi: userRows[0]?.template_resi_dikirim || null, user_id });
+
+    const task = () => kirimNotifResi(list, { batas, user_id, host: hostDari(req), hop: Number(hop) || 0 });
+    if (!adaKonteksVercel()) {
+      await task();
+      return res.status(200).json({ ok: true, total: list.length });
+    }
+    res.status(202).json({ ok: true, total: list.length });
+    jalankanDiBelakang(task());
+  } catch (e) {
+    console.error('[send-resi-notif] Error:', e.message);
+    return res.status(500).json({ error: e.message });
+  }
+}
+
 async function handleCreateMengantar(req, res) {
   const { order_ids, user_id, dest_overrides, dup_overrides } = req.body || {};
   // dest_overrides = { orderId: destId, ... } — dari preview jika user memilih area berbeda
   // dup_overrides  = [orderId, ...] — order skor dobel tinggi yang sudah dicek & dicentang CS
   if (!order_ids?.length || !user_id) return res.status(400).json({ error: 'order_ids dan user_id wajib' });
+
+  const mulai = Date.now();
+  const batas = batasWaktu(mulai);
 
   try {
     // 1. Fetch orders + customers + products + user
@@ -610,7 +805,15 @@ async function handleCreateMengantar(req, res) {
 
     // 3. Proses tiap order SATU PER SATU ke Mengantar
     // Tidak batch — cegah resi ketuker karena urutan response Mengantar tidak dijamin
+    // Sisakan waktu cukup buat 1 order terakhir (cari area bisa sampai ~24 detik)
+    // + jawab ke dashboard. Order yang belum sempat diproses TIDAK disentuh sama sekali.
+    const SISA_MIN_PER_ORDER = 40 * 1000;
     for (const o of orders) {
+      if (Date.now() > batas - SISA_MIN_PER_ORDER) {
+        results.push({ orderId: o.id, kurir: o.ekspedisi || '-', success: false, skipped: true, not_processed: true,
+          error: 'Belum diproses karena waktu habis. Order ini belum dikirim ke Mengantar, kirim lagi khusus order ini.' });
+        continue;
+      }
       // Guard: skip order yang sudah punya resi (cegah double resi)
       if (o.mengantar_status === 'sent' && o.no_resi) {
         results.push({ orderId: o.id, kurir: o.ekspedisi || '-', success: false, error: `Sudah terkirim (resi: ${o.no_resi})`, skipped: true });
@@ -771,93 +974,28 @@ async function handleCreateMengantar(req, res) {
     }
 
     // ── Kirim notif resi ke customer via WA ──────────────────
-    const BAILEYS_URL    = process.env.BAILEYS_URL;
-    const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET;
-    const tmplResi       = userRow.template_resi_dikirim || null;
+    // Dashboard langsung dapat hasil. WA resi dikirim di belakang (waitUntil),
+    // karena tiap WA butuh ~5-10 detik (jeda manusiawi di Baileys).
+    const notifItems = results
+      .filter(r => r.success && r.orderId && r.cnote_no)
+      .map(r => ({ orderId: r.orderId, cnote_no: r.cnote_no, kurir: r.kurir }));
+    results.filter(r => r.success && r.orderId && !r.cnote_no)
+      .forEach(r => console.log(`[resi-notif] Skip order ${r.orderId}: cnote_no kosong, kurir belum assign AWB`));
 
-    for (const r of results) {
-      if (!r.success || !r.orderId) continue;
-      // Skip notif kalau resi belum ada (kurir belum assign AWB)
-      if (!r.cnote_no) {
-        console.log(`[resi-notif] Skip order ${r.orderId}: cnote_no kosong, kurir belum assign AWB`);
-        continue;
-      }
-      const order = orders.find(o => o.id === r.orderId);
-      if (!order) continue;
+    const notifList = siapkanNotifResi(notifItems, { orders, custMap, prodMap, tmplResi: userRow.template_resi_dikirim || null, user_id });
+    const notifTask = () => kirimNotifResi(notifList, { batas, user_id, host: hostDari(req), hop: 0 });
 
-      const cu   = custMap[order.customer_id];
-      const prod = prodMap[order.product_id];
-      if (!cu?.wa_number) {
-        console.log(`[resi-notif] Skip order ${r.orderId}: customer wa_number kosong`);
-        continue;
-      }
-
-      const jid       = cu.reply_jid || cu.wa_number;
-      const namaKak   = cu.nama ? cu.nama.split(' ')[0] : 'Kak';
-      const prodNama  = prod?.nama || 'pesanan';
-      const waSession = prod?.wa_session_id || user_id;
-
-      // Generate tracking link
-      const linkLacak = trackingUrl(r.kurir, r.cnote_no);
-
-      // Bangun pesan resi
-      let pesan;
-      if (tmplResi) {
-        pesan = tmplResi
-          .replace(/\{nama\}/gi, namaKak)
-          .replace(/\{produk\}/gi, prodNama)
-          .replace(/\{resi\}/gi, r.cnote_no)
-          .replace(/\{kurir\}/gi, r.kurir || '')
-          .replace(/\{link\}/gi, linkLacak);
-        // Kalau template tidak pakai {link}, tambahin link lacak otomatis di akhir
-        if (!tmplResi.includes('{link}') && !tmplResi.includes('{Link}')) {
-          pesan += `\n\nLacak pengiriman:\n${linkLacak}`;
-        }
-      } else {
-        pesan = `Halo Kak ${namaKak} 👋\n\nPesanan *${prodNama}* kakak sudah kami proses dan dikirim ya kak!\n\n🚚 Ekspedisi: *${r.kurir || '-'}*\n📦 No. Resi: *${r.cnote_no}*\n\nKakak bisa lacak pengiriman di sini:\n${linkLacak}\n\nTerima kasih sudah order, semoga paketnya cepat sampai 🙏`;
-      }
-
-      // Tambahin info spin wheel kalau produk punya spin aktif
-      if (prod?.spin_aktif) {
-        const prizes = (prod.spin_prizes || []).map(p => p.name || p.label).filter(Boolean);
-        const hadiahList = prizes.length ? prizes.join(', ') : 'hadiah menarik';
-        pesan += `\n\n🎁 *GRATIS HADIAH SPESIAL!*\nKakak dapat hadiah GRATIS tanpa diundi seperti *${hadiahList}*!\n\nCaranya gampang, buka link lacak di atas setelah paket diterima ya kak 😊`;
-      }
-
-      try {
-        const waResp = await fetch(`${BAILEYS_URL}/send`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            secret: WEBHOOK_SECRET,
-            session_id: waSession,
-            wa_number: jid,
-            message: pesan,
-            is_outbound: true,
-          }),
-          signal: AbortSignal.timeout(25000),
-        });
-        if (!waResp.ok) {
-          const errText = await waResp.text().catch(() => '');
-          console.error(`[resi-notif] Baileys error ${waResp.status} untuk ${cu.wa_number}: ${errText}`);
-          continue;
-        }
-        console.log(`[resi-notif] Resi ${r.cnote_no} dikirim ke ${cu.wa_number} via session ${waSession}`);
-
-        // Simpan ke conv_messages kalau ada conversation
-        if (order.conversation_id) {
-          await sbPost('conv_messages', {
-            conversation_id: order.conversation_id,
-            role: 'ai',
-            isi: pesan,
-          }).catch(() => {});
-        }
-      } catch(e) {
-        console.error(`[resi-notif] Gagal kirim ke ${cu.wa_number}:`, e.message);
-      }
+    if (notifList.length && !adaKonteksVercel()) {
+      // Bukan di Vercel (mis. tes lokal): kirim dulu baru jawab, seperti perilaku lama.
+      await notifTask();
+      return res.status(200).json({ ok: true, results, notif: { total: notifList.length, background: false } });
     }
 
-    return res.status(200).json({ ok: true, results });
+    res.status(200).json({ ok: true, results, notif: { total: notifList.length, background: notifList.length > 0 } });
+    if (notifList.length) {
+      jalankanDiBelakang(notifTask());
+    }
+    return;
 
   } catch(e) {
     console.error('[createOrder] Error:', e.message);
@@ -1058,6 +1196,11 @@ module.exports = async function handler(req, res) {
   // Route: create mengantar order
   if (req.method === 'POST' && req.body?.action === 'create-mengantar') {
     return handleCreateMengantar(req, res);
+  }
+
+  // Route: lanjutan kirim WA resi (internal, dipanggil function ini sendiri)
+  if (req.method === 'POST' && req.body?.action === 'send-resi-notif') {
+    return handleSendResiNotif(req, res);
   }
 
   // Route: cek detail 1 resi (untuk modal)
