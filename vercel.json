@@ -39,7 +39,7 @@
       "maxDuration": 60
     },
     "api/tracking.js": {
-      "maxDuration": 60
+      "maxDuration": 300
     },
     "api/retry-unanswered.js": {
       "maxDuration": 60
