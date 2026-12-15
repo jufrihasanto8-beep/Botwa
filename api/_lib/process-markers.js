@@ -12,7 +12,8 @@ const { buildOngkirInjeksi } = require('./prompt-builder');
 const { buildCustomerConfirmMsg } = require('./order');
 const { extractProposedWilayah } = require('./media');
 const { applyVoucherToOngkir, applyVoucherToHarga } = require('./voucher');
-const { isNoCOD } = require('./no-cod');
+const { isNoCOD, awalanTanpaCOD } = require('./no-cod');
+const { bolehOrderLagiDitahan } = require('./tahan-order');
 const { clearStalePendingKec } = require('./auto-wilayah');
 
 /**
@@ -658,7 +659,9 @@ ${ongkirInfo}`;
 
   // Hard block: conversation sudah pernah closing & order sebelumnya masih jalan → jangan proses ORDER_CONFIRMED lagi.
   // Order sebelumnya sudah beres (repeat_order_boleh, di-set webhook) → boleh lanjut sebagai Repeat Order.
-  if (orderConfirmed && convState.closed_order_id && !convState.repeat_order_boleh) {
+  // Aturan tahan order (order_jalan_id, di-set webhook setelah migration): order baru boleh masuk,
+  // database menahannya sampai paket lama beres.
+  if (orderConfirmed && convState.closed_order_id && !convState.repeat_order_boleh && !bolehOrderLagiDitahan(convState)) {
     console.log(`[ORDER_CONFIRMED] Diabaikan — conversation sudah closing (order ${convState.closed_order_id}), conv ${conversation.id}`);
     // Strip marker, kirim reply bersih ke customer
     reply = (reply || rawReply || '').replace(/\[ORDER_CONFIRMED\]/g, '').replace(/\[ORDER_DATA:[^\]]+\]/g, '').trim();
@@ -908,7 +911,7 @@ ${ongkirInfo}`;
 
     // Wilayah tidak bisa COD → jangan bikin konfirmasi COD, arahkan Transfer
     const tolakCOD = async () => {
-      const noCodMsg = `Mohon maaf kak, untuk wilayah kakak belum tersedia pengiriman COD 🙏\n\nKakak bisa order dengan metode *Transfer* ya. Apakah kakak mau lanjut dengan Transfer?`;
+      const noCodMsg = `${awalanTanpaCOD(!!convState.cod_blacklist || !!convState.ongkir?.cod_blacklist)}\n\nKakak bisa order dengan metode *Transfer* ya. Apakah kakak mau lanjut dengan Transfer?`;
       const { wamid: wamid_nocod } = await sendWA(waSession, reply_jid, noCodMsg).catch(() => ({}));
       await saveMessage(conversation.id, 'ai', noCodMsg, wamid_nocod);
       await updateConvState(conversation.id, { metode_bayar: null, cod_not_available: true });

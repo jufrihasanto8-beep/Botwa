@@ -15,6 +15,7 @@ const BAILEYS_URL          = process.env.BAILEYS_URL;
 const WEBHOOK_SECRET       = process.env.WEBHOOK_SECRET;
 const CRON_SECRET          = process.env.CRON_SECRET;
 const { cekRepeatOrder, labelRepeat, stateSetelahOrder } = require('./_lib/repeat-order');
+const { sedangDitahan, setelahOrderMasuk, skemaTahanAda, buangKolomTahan, PESAN_CLOSING_DITAHAN } = require('./_lib/tahan-order');
 
 const sbH = {
   'Content-Type': 'application/json',
@@ -83,7 +84,7 @@ async function getOrderNumber(userId) {
 }
 
 /* ── BUILD CLOSING MESSAGE (duplikat dari webhook-baileys.js) ── */
-function buildClosingMessage({ nomorUrut, customer, alamat, ongkir, product, keluhan, metode, qty, csNama, repeatOrder }) {
+function buildClosingMessage({ nomorUrut, customer, alamat, ongkir, product, keluhan, metode, qty, csNama, repeatOrder, ditahan = null }) {
   const h          = ongkir?.harga      || 0;
   const ongkirAsli = ongkir?.ongkirAsli || 0;
   const ongkirPromo= ongkir?.ongkirPromo|| 0;
@@ -119,7 +120,7 @@ Total pembayaran: ${formula}
 
 ${(product?.nama || 'PRODUK').toUpperCase()} ${qty} CS ${cs}
 
-KELUHAN: ${keluhan || 'tidak disebutkan'}${repeatOrder ? '\n\n🔁 REPEAT ORDER' : ''}`.trim();
+KELUHAN: ${keluhan || 'tidak disebutkan'}${repeatOrder ? '\n\n🔁 REPEAT ORDER' : ''}${ditahan ? `\n\n⏸️ DITAHAN, JANGAN INPUT RESI: ${ditahan.ditahan_alasan || ''}` : ''}`.trim();
 }
 
 module.exports = async function handler(req, res) {
@@ -295,8 +296,12 @@ module.exports = async function handler(req, res) {
         // Order lama sudah beres (selesai/cancel/retur) → boleh order baru, label Repeat Order.
         const cekRepeat = await cekRepeatOrder(qc.conversation_id, qc.customer_id);
 
+        // Aturan tahan order: order baru tetap masuk, database yang menahan kalau paket
+        // lama (nomor + SKU sama) masih jalan. Sebelum migration jalan, pakai aturan lama (skip).
+        const pakaiTahan = await skemaTahanAda();
         let insertedOrderId = null;
-        if (!cekRepeat.masihJalan) {
+        let insertedOrder = null;
+        if (!cekRepeat.masihJalan || pakaiTahan) {
           // 7. Build alamat
           const area = snap.area || {};
           const alamatSnap = {
@@ -319,7 +324,7 @@ module.exports = async function handler(req, res) {
             fee_cod:         0,
             status:          'pending',
           } : null;
-          const insertedRows = await sbPost('orders_new', labelRepeat(orderPayload || {
+          const insertedRows = await sbPost('orders_new', buangKolomTahan(labelRepeat(orderPayload || {
             user_id:            qc.user_id,
             customer_id:        qc.customer_id,
             conversation_id:    qc.conversation_id,
@@ -339,8 +344,9 @@ module.exports = async function handler(req, res) {
             customer_phone:     qc.customer_phone || '',
             product_nama:       qc.product_nama || '',
             berat_gram:         product?.berat_gram || 0,
-          }, cekRepeat));
-          insertedOrderId = insertedRows?.[0]?.id || null;
+          }, cekRepeat)));
+          insertedOrder   = insertedRows?.[0] || null;
+          insertedOrderId = insertedOrder?.id || null;
           console.log(`[qc-approve] Insert orders_new OK — qc_id ${qc_id}, order_id: ${insertedOrderId}`);
 
           // 9. Set closed_order_id
@@ -380,10 +386,20 @@ module.exports = async function handler(req, res) {
               qty:     orderPayload?.qty || qc.qty || 1,
               csNama:  product?.persona_cs_nama || 'CS',
               repeatOrder: !!cekRepeat.isRepeat,
+              ditahan: sedangDitahan(insertedOrder) ? insertedOrder : null,
             });
             const waSession = product?.wa_session_id || qc.user_id;
             await sendWA(waSession, userGroupJid, closingMsg).catch(() => {});
             console.log(`[qc-approve] Recap #${nomorUrut} terkirim ke grup`);
+          }
+
+          // 11b. Order ditahan → kabari grup CS (sekali) + tanya pembeli kalau paket lama sudah sampai
+          if (sedangDitahan(insertedOrder)) {
+            await setelahOrderMasuk(insertedOrder, {
+              waSession: product?.wa_session_id || qc.user_id,
+              convId: qc.conversation_id,
+              sudahDiGrup: user.group_jid || process.env.WA_GROUP_JID || null,
+            }).catch(e => console.error(`[qc-approve] tahan: ${e.message}`));
           }
         } else {
           console.log(`[qc-approve] Order sudah ada — skip insert`);
@@ -394,7 +410,9 @@ module.exports = async function handler(req, res) {
           const waSession = product?.wa_session_id || qc.user_id;
           const jid       = customer.reply_jid || customer.wa_number;
           const namaKak   = customer.nama ? customer.nama.split(' ')[0] : 'Kak';
-          const msgOk     = `Halo kak ${namaKak} 😊\n\nTransfernya sudah kami terima dan dikonfirmasi oleh tim finance ✅\nPesanan kakak akan segera kami proses dan kirimkan ya. Terima kasih! 🙏`;
+          const msgOk     = sedangDitahan(insertedOrder)
+            ? `Halo kak ${namaKak} 😊\n\nTransfernya sudah kami terima dan dikonfirmasi oleh tim finance ✅\n\n` + PESAN_CLOSING_DITAHAN.replace(/^Pesanan kakak sudah kami catat ya kak 🙏\n\n/, '')
+            : `Halo kak ${namaKak} 😊\n\nTransfernya sudah kami terima dan dikonfirmasi oleh tim finance ✅\nPesanan kakak akan segera kami proses dan kirimkan ya. Terima kasih! 🙏`;
           await sendWA(waSession, jid, msgOk).catch(() => {});
 
           // Simpan ke conv_messages
