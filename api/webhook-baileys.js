@@ -8,7 +8,7 @@
 const { SUPABASE_URL, SUPABASE_SERVICE_KEY, fetchWithTimeout, sbGet, sbPost, sbPatch, normalizeWA } = require('./_lib/helpers');
 const { resolveAI, callClaude, extractLokasiHaiku, updateRingkasan } = require('./_lib/ai');
 const { findOrCreateCustomer, findOrCreateConversation, resolveProduct, getContextMessages, saveMessage, updateConvState } = require('./_lib/customer');
-const { validateWilayahDB, isAlamatLengkap, hitungOngkir, resolveGoogleMapsUrl, reverseGeocode, resolveHargaBundling, MENGANTAR_ORIGIN_ID } = require('./_lib/wilayah');
+const { validateWilayahDB, isAlamatLengkapConv, hitungOngkir, resolveGoogleMapsUrl, reverseGeocode, resolveHargaBundling, MENGANTAR_ORIGIN_ID } = require('./_lib/wilayah');
 const { transcribeAudio } = require('./_lib/media');
 const { sendWA } = require('./_lib/send');
 const { buildTemplatePrompt, buildOngkirInjeksi } = require('./_lib/prompt-builder');
@@ -1185,12 +1185,16 @@ Kata seperti "tidak", "bukan", "salah" belum tentu KOREKSI — lihat maksudnya. 
       if (savedKeluhan) ctx += `\n- Keluhan: ${savedKeluhan}`;
       if (savedAlamat)  ctx += `\n- Alamat: ${savedAlamat}`;
       // Cek & inject status kelengkapan alamat detail (jalan/RT/RW)
-      const _alamatCukup = isAlamatLengkap(customer?.alamat, savedAlamat);
+      const _alamatCukup = isAlamatLengkapConv(customer, convState);
       if (customer?.alamat?.jalan) {
-        ctx += `\n- Alamat detail (jalan): ${customer.alamat.jalan}`;
+        ctx += _alamatCukup
+          ? `\n- Alamat detail (jalan): ${customer.alamat.jalan}`
+          : `\n- Alamat yang ditulis customer: ${customer.alamat.jalan} (isinya cuma nama desa/wilayah, BELUM ada jalan/RT/RW/patokan)`;
       }
       if (!_alamatCukup && (convState.ongkir || convState.wilayah_data)) {
-        ctx += `\n- ⚠️ ALAMAT DETAIL BELUM ADA — customer belum kasih jalan/RT/RW/patokan. WAJIB tanya alamat detail sebelum closing! Contoh: "Untuk alamat lengkapnya, jalannya di mana ya kak? RT/RW atau patokan rumahnya 🙏"`;
+        ctx += `\n- ⚠️ ALAMAT DETAIL BELUM ADA — customer belum kasih jalan/RT/RW/patokan. WAJIB tanya alamat detail SEBELUM tulis [ORDER_CONFIRMED] (tanya sekali, bareng pertanyaan lain kalau ada). Contoh: "Untuk alamat lengkapnya, jalannya di mana ya kak? RT/RW atau patokan rumahnya 🙏"`;
+      } else if (_alamatCukup && convState.alamat_detail_diminta && !convState.awaiting_order_confirm && !convState.order_placed) {
+        ctx += `\n- ✅ Customer sudah kasih alamat detail yang tadi diminta. Kalau metode bayar & jumlah sudah dipilih, langsung tulis [ORDER_CONFIRMED] + [ORDER_DATA] dengan metode itu — JANGAN tanya ulang COD/transfer.`;
       }
       if (convState.wilayah_data) {
         const wd = convState.wilayah_data;
@@ -1713,7 +1717,7 @@ Kalau pesan customer menjelaskan isi gambarnya (mis. "alamatnya yang ini"), mint
     // ── Set flag waiting_for_alamat_detail kalau AI nanya alamat detail/patokan (wilayah sudah ada) ──
     // Balasan customer berikutnya dibaca Haiku 4.5 dan disimpan ke customers.alamat.jalan
     if ((convState.ongkir || convState.wilayah_data) && !convState.waiting_for_alamat_detail && !convState.order_placed
-        && !isAlamatLengkap(customer?.alamat, convState.alamat)) {
+        && !isAlamatLengkapConv(customer, convState)) {
       const aiNanyaAlamatDetail = /\b(alamat|jalan|jln|rt|rw|patokan|dusun|gang|gg|nomor rumah|no rumah|blok|detail)\b/i.test(reply) && /\?/.test(reply);
       if (aiNanyaAlamatDetail) {
         await updateConvState(conversation.id, { waiting_for_alamat_detail: true, alamat_detail_tries: 0 });

@@ -6,7 +6,7 @@
 const { sbGet, sbPatch, bulatkan } = require('./helpers');
 const { callClaude, extractLokasiHaiku } = require('./ai');
 const { updateConvState, saveMessage } = require('./customer');
-const { cariWilayah, hitungOngkir, getKelurahanByKecamatan, isAlamatLengkap, cekWilayahRisk, resolveHargaBundling } = require('./wilayah');
+const { cariWilayah, hitungOngkir, getKelurahanByKecamatan, isAlamatLengkapConv, cekWilayahRisk, resolveHargaBundling } = require('./wilayah');
 const { sendWA } = require('./send');
 const { buildOngkirInjeksi } = require('./prompt-builder');
 const { buildCustomerConfirmMsg } = require('./order');
@@ -593,8 +593,16 @@ ${ongkirInfo}`;
     const _custAlamat = customer?.alamat || {};
     const _alamatOrder = rawReply?.match(/\[ORDER_DATA:.*?alamat="([^"]*?)"/)?.[1] || '';
     const _savedAlamat = convState.alamat || '';
-    if (!isAlamatLengkap(_custAlamat, _alamatOrder || _savedAlamat)) {
-      console.log(`[ORDER_CONFIRMED] BLOCKED — alamat belum lengkap. jalan="${_custAlamat.jalan || ''}" alamatStr="${(_alamatOrder || _savedAlamat).slice(0,50)}"`);
+    // Cek sebelum ringkasan konfirmasi dikirim (ringkasan dibangun di bawah, setelah guard ini).
+    // Maksimal 2x tanya per percakapan — kalau customer tetap tidak kasih detail, ringkasan tetap jalan
+    // (CS bisa cek manual) supaya bot tidak muter nanya alamat terus.
+    const _sudahDitanya = parseInt(convState.alamat_detail_diminta) || 0;
+    const _alamatCukup = isAlamatLengkapConv(customer, convState, _alamatOrder);
+    if (!_alamatCukup && _sudahDitanya >= 2) {
+      console.log(`[ORDER_CONFIRMED] Alamat masih tanpa detail setelah ${_sudahDitanya}x tanya → lanjut ringkasan. jalan="${_custAlamat.jalan || ''}"`);
+    }
+    if (!_alamatCukup && _sudahDitanya < 2) {
+      console.log(`[ORDER_CONFIRMED] BLOCKED — alamat belum lengkap (tanya ke-${_sudahDitanya + 1}). jalan="${_custAlamat.jalan || ''}" alamatStr="${(_alamatOrder || _savedAlamat).slice(0,50)}"`);
       const injeksi = `[SISTEM] ⚠️ ORDER BELUM BISA DIPROSES — alamat customer belum lengkap (tidak ada detail jalan/RT/RW/patokan).\n`
         + `Wilayah sudah diketahui, JANGAN tanya kelurahan/kecamatan lagi.\n`
         + `Tanya ke customer dengan ramah: "Untuk alamat lengkapnya, jalannya di mana ya kak? RT/RW atau patokan rumahnya biar kurir gampang nemuin 🙏"\n`
@@ -607,8 +615,9 @@ ${ongkirInfo}`;
         await saveMessage(conversation.id, 'ai', replyClean, wamid_ag);
       }
       // Balasan customer berikutnya dibaca sebagai alamat detail (Haiku 4.5) & disimpan ke customers.alamat.jalan
-      await updateConvState(conversation.id, { waiting_for_alamat_detail: true, alamat_detail_tries: 0 }).catch(() => {});
+      await updateConvState(conversation.id, { waiting_for_alamat_detail: true, alamat_detail_tries: 0, alamat_detail_diminta: _sudahDitanya + 1 }).catch(() => {});
       convState.waiting_for_alamat_detail = true;
+      convState.alamat_detail_diminta = _sudahDitanya + 1;
       return { earlyReturn: { ok: true, action: 'blocked_alamat_belum_lengkap' }, reply };
     }
   }

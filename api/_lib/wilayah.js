@@ -233,24 +233,88 @@ async function cariWilayah(keyword, limit = 50) {
 }
 
 // Kata detail alamat: jalan/RT/RW/dusun dsb + kata patokan (belakang gereja, dekat masjid, dst)
-const ALAMAT_DETAIL_RE = /\b(RT|RW|Jl\.?|Jln\.?|Jalan|No\.?|Nomor|Gang|Gg\.?|Lorong|Lr\.?|Blok|Perum|Perumahan|Dusun|Dsn\.?|Kampung|Kp\.?|Komplek|Komp\.?|Lingkungan|Lingk\.?|Asrama|Huta|Jorong|Banjar)\b/i;
-const PATOKAN_RE = /\b(belakang|depan|dekat|dkt|samping|sebelah|seberang|sebrang|pinggir|ujung|simpang|persimpangan|patokan|gereja|masjid|mesjid|musholla|mushola|surau|langgar|sekolah|SD|SMP|SMA|pasar|puskesmas|kantor|toko|warung|balai|lapangan|pertigaan|perempatan|jembatan|gapura|tugu|rumah\s+(?:pak|bu|ibu|bapak|cat|warna))\b/i;
+const ALAMAT_DETAIL_RE = /\b(RT|RW|Jl\.?|Jln\.?|Jlm|Jalan|No\.?|Nomor|Gang|Gg\.?|Lorong|Lr\.?|Blok|Perum|Perumahan|Dusun|Dsn\.?|Dukuh|Kampung|Kp\.?|Komplek|Kompleks|Komp\.?|Lingkungan|Lingk\.?|Asrama|Huta|Jorong|Banjar|BTN|Kav|Kavling|Griya|Cluster|Residence|Villa|Ruko|Apartemen|Apartmen|Apartment|Rusun|Hotel|Wisma|Mess|Perm|Kos|Kost|Poros|Block|Jaga|PT)\b|\b(?:rt|rw|no)\.?\s*\d|\b\d{1,3}\s*\/\s*\d{1,3}\b/i;
+const PATOKAN_RE = /\b(belakang|depan|dekat|dkt|samping|sebelah|seberang|sebrang|pinggir|ujung|simpang|persimpangan|patokan|gereja|masjid|mesjid|musholla|mushola|surau|langgar|sekolah|SD|SMP|SMA|pasar|puskesmas|kantor|toko|warung|balai|lapangan|pertigaan|perempatan|jembatan|gapura|tugu|gerbang|dinas|school|rumah\s+makan|rm|polsek|polres|koramil|kodim|rumah(?:nya)?\s+(?:pak|bu|ibu|bapak|cat|warna))\b/i;
 
-// Cek apakah alamat jalan sudah cukup detail (jalan/RT/RW/dusun ATAU patokan rumah)
-// Mencegah RTS karena alamat cuma kelurahan/kecamatan tanpa detail jalan
-function isAlamatLengkap(alamatObj, alamatStr) {
+// Kata wilayah administratif — bukan detail alamat. Dibuang dulu sebelum dicek.
+const KATA_ADMIN_RE = /\b(desa|ds|kelurahan|kel|kecamatan|kec|kc|kabupaten|kab|kb|kota|kotamadya|kodya|administrasi|provinsi|propinsi|prov|kode\s*pos|kodepos|kd\s*pos|indonesia|daerah\s+istimewa|daerah\s+khusus(?:\s+ibukota)?|dki|diy)\b\.?/gi;
+
+function _escRe(s) { return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+
+// Nama wilayah yang sudah dikunci (kelurahan/kecamatan/kabupaten/provinsi), dari customers.alamat
+// dan/atau state (ongkir.area / wilayah_data). Dipakai untuk membuang nama wilayah dari teks alamat.
+function _namaWilayah(...sumber) {
+  const nama = new Set();
+  for (const w of sumber) {
+    if (!w || typeof w !== 'object') continue;
+    for (const v of [w.kelurahan, w.kecamatan, w.kabupaten, w.kota, w.provinsi]) {
+      const n = String(v || '').trim();
+      if (n.length < 3) continue;
+      nama.add(n);
+      const tanpaPrefix = n.replace(/^(kabupaten|kota\s+administrasi|kota|kab\.?)\s+/i, '').trim();
+      if (tanpaPrefix.length >= 3) nama.add(tanpaPrefix);
+    }
+  }
+  return [...nama].sort((a, b) => b.length - a.length);
+}
+
+// Sisa teks alamat setelah nama wilayah, kata administratif, kode pos & tanda baca dibuang.
+// Contoh: "Desa puduria jaya kec buke konsel" (kecamatan Buke) → "puduria jaya konsel"
+function sisaDetailAlamat(teks, namaWilayah = []) {
+  let t = ` ${String(teks || '').toLowerCase()} `;
+  for (const n of namaWilayah) {
+    t = t.replace(new RegExp(`(^|[^a-z0-9])${_escRe(n.toLowerCase())}(?=[^a-z0-9]|$)`, 'g'), '$1 ');
+  }
+  t = t.replace(KATA_ADMIN_RE, ' ')
+    .replace(/\b\d{5}\b/g, ' ')           // kode pos
+    .replace(/[,;:()\\\-.]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return t;
+}
+
+function _punyaDetail(teks, namaWilayah) {
+  const sisa = sisaDetailAlamat(teks, namaWilayah);
+  if (sisa.length < 3) return false;
+  if (ALAMAT_DETAIL_RE.test(sisa) || PATOKAN_RE.test(sisa)) return true;
+  // Nama tempat + nomor (nomor rumah/blok/dusun), mis. "Permata Sendangmulyo 116", "Palagan Asri 3 B9".
+  // Kode pos sudah dibuang; nama wilayah ber-angka yang sudah dikunci juga sudah dibuang.
+  return /[a-z]{3,}/.test(sisa) && /(^|\s)[a-z]?\d{1,4}[a-z]?(\s|$)/.test(sisa);
+}
+
+// Cek apakah alamat sudah cukup detail (jalan/RT/RW/dusun ATAU patokan rumah)
+// Mencegah RTS karena alamat cuma desa/kelurahan/kecamatan tanpa detail jalan.
+// Nama wilayah yang sudah dikunci dibuang dulu (mis. kelurahan "Pasar Baru" / kecamatan "Simpang Empat"
+// tidak dihitung sebagai detail). Panjang teks saja TIDAK cukup — kasus Ashari (15 Des):
+// jalan "Desa puduria jaya kec buke konsel" (33 huruf) dulu lolos padahal cuma nama desa + kecamatan.
+// @param alamatObj  customers.alamat (jalan, kelurahan, kecamatan, kabupaten, provinsi, jalan_detail_ok)
+// @param alamatStr  convState.alamat / alamat di ORDER_DATA
+// @param wilayah    (opsional) wilayah terkunci dari state: ongkir.area dan/atau wilayah_data (objek atau array)
+function isAlamatLengkap(alamatObj, alamatStr, wilayah) {
+  const namaWilayah = _namaWilayah(alamatObj, ...[].concat(wilayah || []));
+
   // Cek dari customers.alamat.jalan (object) — detail yang sudah disimpan (termasuk patokan)
   const jalan = (alamatObj?.jalan || '').trim();
-  if (jalan.length > 10) return true;
-  if (jalan.length >= 4 && (ALAMAT_DETAIL_RE.test(jalan) || PATOKAN_RE.test(jalan))) return true;
+  if (jalan.length >= 4) {
+    // Detail yang sudah dinilai Haiku sebagai alamat detail (jawaban customer saat ditanya) → percaya
+    const ok = String(alamatObj?.jalan_detail_ok || '').trim().toLowerCase();
+    if (ok.length >= 3 && jalan.toLowerCase().includes(ok)) return true;
+    if (_punyaDetail(jalan, namaWilayah)) return true;
+  }
 
   // Cek dari convState.alamat / ORDER_DATA alamat (string)
   const str = (alamatStr || '').trim();
-  // Kalau string punya detail di luar wilayah admin (Jl, RT, Gang, Blok, Dusun, Perum, dsb) atau patokan
-  if (ALAMAT_DETAIL_RE.test(str)) return true;
-  if (PATOKAN_RE.test(str)) return true;
+  if (str && _punyaDetail(str, namaWilayah)) return true;
 
   return false;
+}
+
+// Versi untuk percakapan: gabungkan semua teks alamat yang ditulis customer di percakapan ini
+// (alamat ORDER_DATA, state.alamat, alamat dari form) + wilayah terkunci di state.
+function isAlamatLengkapConv(customer, state, alamatTambahan = '') {
+  const st = state || {};
+  const teks = [alamatTambahan, st.alamat, st.form_alamat].filter(Boolean).join(' | ');
+  return isAlamatLengkap(customer?.alamat, teks, [st.ongkir?.area, st.wilayah_data]);
 }
 
 // Format wilayah untuk tampil ke Claude/customer (kecamatan + kabupaten + provinsi)
@@ -691,6 +755,8 @@ module.exports = {
   validateWilayahDB,
   cariWilayah,
   isAlamatLengkap,
+  isAlamatLengkapConv,
+  sisaDetailAlamat,
   ALAMAT_DETAIL_RE,
   PATOKAN_RE,
   formatWilayah,
