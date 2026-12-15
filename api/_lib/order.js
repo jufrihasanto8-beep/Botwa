@@ -7,6 +7,7 @@ const { callClaude } = require('./ai');
 const { sendWA } = require('./send');
 const { updateConvState, saveMessage } = require('./customer');
 const { redeemVoucher } = require('./voucher');
+const { cekRepeatOrder, labelRepeat, stateSetelahOrder } = require('./repeat-order');
 
 /* ── GET ORDER NUMBER ────────────────────────────────────── */
 async function getOrderNumber(userId) {
@@ -18,7 +19,7 @@ async function getOrderNumber(userId) {
 }
 
 /* ── BUILD CLOSING RECAP MESSAGE ─────────────────────────── */
-function buildClosingMessage({ nomorUrut, customer, alamat, ongkir, product, keluhan, metode, qty, csNama }) {
+function buildClosingMessage({ nomorUrut, customer, alamat, ongkir, product, keluhan, metode, qty, csNama, repeatOrder }) {
   const h          = ongkir?.harga      || 0;
   const ongkirAsli = ongkir?.ongkirAsli || 0;
   const ongkirPromo= ongkir?.ongkirPromo|| 0;
@@ -54,7 +55,7 @@ Total pembayaran: ${formula}
 
 ${(product?.nama || 'PRODUK').toUpperCase()} ${qty} CS ${cs}
 
-KELUHAN: ${keluhan || 'tidak disebutkan'}`.trim();
+KELUHAN: ${keluhan || 'tidak disebutkan'}${repeatOrder ? '\n\n🔁 REPEAT ORDER' : ''}`.trim();
 }
 
 /* ── BUILD CUSTOMER CONFIRM MESSAGE ──────────────────────── */
@@ -139,12 +140,14 @@ Gaya: hangat, santai, WhatsApp, 3-4 kalimat. Gunakan "kak". Jangan pakai bullet 
   const { wamid: wamid_cl } = await sendWA(waSession, reply_jid, closingCustomer).catch(()=>({}));
   await saveMessage(conversation.id, 'ai', closingCustomer, wamid_cl);
 
-  // Guard: anti-double order
-  const existingOrder = await sbGet('orders_new', `?conversation_id=eq.${conversation.id}&limit=1`).catch(() => []);
-  if (existingOrder.length) {
-    console.warn(`[closing] Order untuk conv ${conversation.id} sudah ada — skip insert & recap`);
-    return { action: 'order_already_exists', orderId: existingOrder[0].id };
+  // Guard: anti-double order — kunci hanya kalau order sebelumnya di chat ini masih jalan.
+  // Order lama sudah beres (selesai/cancel/retur) → boleh order baru, label Repeat Order.
+  const cekRepeat = await cekRepeatOrder(conversation.id, customer?.id);
+  if (cekRepeat.masihJalan) {
+    console.warn(`[closing] Order untuk conv ${conversation.id} masih jalan (${cekRepeat.masihJalan.id}, ${cekRepeat.masihJalan.status}) — skip insert & recap`);
+    return { action: 'order_already_exists', orderId: cekRepeat.masihJalan.id };
   }
+  if (cekRepeat.isRepeat) console.log(`[closing] Repeat order — conv ${conversation.id}, order sebelumnya ${cekRepeat.orderSebelum?.id}`);
 
   // Insert orders_new
   let insertedOrderId = null;
@@ -160,7 +163,7 @@ Gaya: hangat, santai, WhatsApp, 3-4 kalimat. Gunakan "kak". Jangan pakai bullet 
       kodepos:    ongkirSnap.area?.kodePos   || customer.alamat?.kodepos   || '',
       ...(ongkirSnap.mengantar_dest_id ? { mengantar_dest_id: ongkirSnap.mengantar_dest_id } : {}),
     };
-    const insertedRows = await sbPost('orders_new', {
+    const insertedRows = await sbPost('orders_new', labelRepeat({
       user_id:           userId,
       customer_id:       customer.id,
       conversation_id:   conversation.id,
@@ -186,7 +189,7 @@ Gaya: hangat, santai, WhatsApp, 3-4 kalimat. Gunakan "kak". Jangan pakai bullet 
       customer_phone:    (customer.wa_number || '').replace(/^62/, '0'),
       product_nama:      product?.nama     || '',
       berat_gram:        product?.berat_gram || 0,
-    });
+    }, cekRepeat));
     insertedOrderId = insertedRows?.[0]?.id || null;
     console.log(`[closing] Insert orders_new OK — conv ${conversation.id}, order_id: ${insertedOrderId}`);
   } catch(e) {
@@ -194,7 +197,8 @@ Gaya: hangat, santai, WhatsApp, 3-4 kalimat. Gunakan "kak". Jangan pakai bullet 
   }
 
   if (insertedOrderId) {
-    await updateConvState(conversation.id, { closed_order_id: insertedOrderId }).catch(() => {});
+    // Penanda closing lama dipertahankan (riwayat); order terbaru di last_order_id
+    await updateConvState(conversation.id, stateSetelahOrder(convState, insertedOrderId)).catch(() => {});
     // Redeem voucher kalau ada
     const activeVoucher = convState.active_voucher;
     if (activeVoucher?.code) {
@@ -252,7 +256,8 @@ Format: langsung isinya saja, tanpa label/prefix. Fokus pada keluhan, preferensi
           ongkir:  ongkirSnap, product,
           keluhan: snap.keluhan || convState.keluhan || '-',
           metode:  snap.metode  || convState.metode_bayar || 'COD',
-          qty:     snap.qty     || 1, csNama,
+          qty:     parseInt(snap.qty || convState.qty || 1), csNama,
+          repeatOrder: !!cekRepeat.isRepeat,
         });
         await sendWA(waSession, userGroupJid, closingMsg, true);
         console.log(`Recap order #${nomorUrutClosing} terkirim ke grup`);

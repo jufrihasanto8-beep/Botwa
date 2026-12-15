@@ -47,6 +47,10 @@ async function findOrCreateCustomer(userId, waNumber, nama, replyJid = null) {
 }
 
 /* ── FIND / CREATE CONVERSATION ──────────────────────────── */
+// Satu sesi "buka ulang" chat closing: selama belum ada order baru & belum lewat 3 hari,
+// pesan berikutnya tidak me-reset state lagi.
+const REOPEN_SESI_MS = 3 * 24 * 60 * 60 * 1000;
+
 async function findOrCreateConversation(userId, customerId, sumber, productId) {
   // Kalau ada productId, cari conversation spesifik untuk produk itu dulu
   // Ini penting agar chat Notelli & Jawara tidak tercampur di inbox
@@ -78,9 +82,24 @@ async function findOrCreateConversation(userId, customerId, sumber, productId) {
     const conv = existing[0];
     // Kalau sudah di-closing → tetap di Closing, tandai has_new_message
     if (conv.status === 'selesai') {
-      console.log(`Re-open conversation ${conv.id} — tetap di Closing, set has_new_message`);
       const reopenedAt = new Date().toISOString();
       const prevState = conv.state || {};
+      const orderTerakhir = prevState.last_order_id || prevState.closed_order_id || null;
+
+      // Pesan lanjutan di chat yang SUDAH dibuka ulang (belum ada order baru sejak itu) → jangan reset lagi.
+      // Dulu tiap pesan customer me-reset state (qty, wilayah, kelurahan hilang) → bot tanya kelurahan terus
+      // dan qty 2 box balik ke 1 (kasus Hermanto 13 Des).
+      const reopenMasihJalan = !!prevState.reopened_at && !prevState.order_placed
+        && (prevState.reopen_setelah_order || null) === orderTerakhir
+        && (Date.now() - Date.parse(prevState.reopened_at)) < REOPEN_SESI_MS;
+      if (reopenMasihJalan) {
+        const updated = await sbPatch('conversations', `?id=eq.${conv.id}`, { last_msg_at: reopenedAt });
+        if (!prevState.has_new_message) await updateConvState(conv.id, { has_new_message: true }).catch(() => {});
+        const row = updated[0] || conv;
+        return { ...row, state: { ...(row.state || prevState), has_new_message: true } };
+      }
+
+      console.log(`Re-open conversation ${conv.id} — tetap di Closing, set has_new_message`);
       const newState = {
         tahap: 'sambut',
         is_form_lead: prevState.is_form_lead || false,
@@ -90,9 +109,15 @@ async function findOrCreateConversation(userId, customerId, sumber, productId) {
         // PERTAHANKAN closed_order_id — penanda permanen bahwa conversation ini sudah pernah closing
         // Bot tidak akan proses order baru di conversation yang sama
         closed_order_id: prevState.closed_order_id || null,
-        // Simpan wilayah lama sebagai referensi → Claude konfirmasi ke customer dulu sebelum pakai
-        // Tidak langsung auto-hitung (customer mungkin ganti alamat), tapi tidak tanya dari nol
-        prev_wilayah: prevState.wilayah || null,
+        // Order terbaru (repeat order) & penanda sesi buka ulang — lihat api/_lib/repeat-order.js
+        ...(prevState.last_order_id ? { last_order_id: prevState.last_order_id } : {}),
+        reopen_setelah_order: orderTerakhir,
+        // Simpan data lama sebagai referensi repeat order → bot konfirmasi "kirim ke alamat yang sama?"
+        // Pakai nilai prev_* kalau sesi sebelumnya sudah dibuka ulang (supaya tidak hilang)
+        prev_wilayah:      prevState.wilayah      || prevState.prev_wilayah      || null,
+        prev_wilayah_data: prevState.wilayah_data || prevState.prev_wilayah_data || null,
+        prev_alamat:       prevState.alamat       || prevState.prev_alamat       || null,
+        prev_keluhan:      prevState.keluhan      || prevState.prev_keluhan      || null,
         wilayah:      null,  // clear — diisi ulang setelah customer konfirmasi
         ongkir:       null,
         keluhan:      null,

@@ -656,8 +656,9 @@ ${ongkirInfo}`;
     return { earlyReturn: { ok: true, action: 'blocked_awaiting_tf' }, reply };
   }
 
-  // Hard block: conversation sudah pernah closing (closed_order_id ada) → jangan proses ORDER_CONFIRMED lagi
-  if (orderConfirmed && convState.closed_order_id) {
+  // Hard block: conversation sudah pernah closing & order sebelumnya masih jalan → jangan proses ORDER_CONFIRMED lagi.
+  // Order sebelumnya sudah beres (repeat_order_boleh, di-set webhook) → boleh lanjut sebagai Repeat Order.
+  if (orderConfirmed && convState.closed_order_id && !convState.repeat_order_boleh) {
     console.log(`[ORDER_CONFIRMED] Diabaikan — conversation sudah closing (order ${convState.closed_order_id}), conv ${conversation.id}`);
     // Strip marker, kirim reply bersih ke customer
     reply = (reply || rawReply || '').replace(/\[ORDER_CONFIRMED\]/g, '').replace(/\[ORDER_DATA:[^\]]+\]/g, '').trim();

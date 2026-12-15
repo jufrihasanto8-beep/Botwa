@@ -14,6 +14,7 @@ const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY;
 const BAILEYS_URL          = process.env.BAILEYS_URL;
 const WEBHOOK_SECRET       = process.env.WEBHOOK_SECRET;
 const CRON_SECRET          = process.env.CRON_SECRET;
+const { cekRepeatOrder, labelRepeat, stateSetelahOrder } = require('./_lib/repeat-order');
 
 const sbH = {
   'Content-Type': 'application/json',
@@ -82,7 +83,7 @@ async function getOrderNumber(userId) {
 }
 
 /* ── BUILD CLOSING MESSAGE (duplikat dari webhook-baileys.js) ── */
-function buildClosingMessage({ nomorUrut, customer, alamat, ongkir, product, keluhan, metode, qty, csNama }) {
+function buildClosingMessage({ nomorUrut, customer, alamat, ongkir, product, keluhan, metode, qty, csNama, repeatOrder }) {
   const h          = ongkir?.harga      || 0;
   const ongkirAsli = ongkir?.ongkirAsli || 0;
   const ongkirPromo= ongkir?.ongkirPromo|| 0;
@@ -118,7 +119,7 @@ Total pembayaran: ${formula}
 
 ${(product?.nama || 'PRODUK').toUpperCase()} ${qty} CS ${cs}
 
-KELUHAN: ${keluhan || 'tidak disebutkan'}`.trim();
+KELUHAN: ${keluhan || 'tidak disebutkan'}${repeatOrder ? '\n\n🔁 REPEAT ORDER' : ''}`.trim();
 }
 
 module.exports = async function handler(req, res) {
@@ -290,11 +291,12 @@ module.exports = async function handler(req, res) {
         delete newState.manual_order_pending_at;
         await sbPatch('conversations', `?id=eq.${qc.conversation_id}`, { state: newState });
 
-        // 6. Cek anti-double
-        const existingOrder = await sbGet(`orders_new?conversation_id=eq.${qc.conversation_id}&limit=1`).catch(() => []);
+        // 6. Cek anti-double — kunci hanya kalau order sebelumnya di chat ini masih jalan.
+        // Order lama sudah beres (selesai/cancel/retur) → boleh order baru, label Repeat Order.
+        const cekRepeat = await cekRepeatOrder(qc.conversation_id, qc.customer_id);
 
         let insertedOrderId = null;
-        if (!existingOrder.length) {
+        if (!cekRepeat.masihJalan) {
           // 7. Build alamat
           const area = snap.area || {};
           const alamatSnap = {
@@ -317,7 +319,7 @@ module.exports = async function handler(req, res) {
             fee_cod:         0,
             status:          'pending',
           } : null;
-          const insertedRows = await sbPost('orders_new', orderPayload || {
+          const insertedRows = await sbPost('orders_new', labelRepeat(orderPayload || {
             user_id:            qc.user_id,
             customer_id:        qc.customer_id,
             conversation_id:    qc.conversation_id,
@@ -337,13 +339,14 @@ module.exports = async function handler(req, res) {
             customer_phone:     qc.customer_phone || '',
             product_nama:       qc.product_nama || '',
             berat_gram:         product?.berat_gram || 0,
-          });
+          }, cekRepeat));
           insertedOrderId = insertedRows?.[0]?.id || null;
           console.log(`[qc-approve] Insert orders_new OK — qc_id ${qc_id}, order_id: ${insertedOrderId}`);
 
           // 9. Set closed_order_id
           if (insertedOrderId) {
-            const updState = { ...newState, closed_order_id: insertedOrderId };
+            // Penanda closing lama dipertahankan (riwayat); order terbaru di last_order_id
+            const updState = { ...newState, ...stateSetelahOrder(newState, insertedOrderId) };
             await sbPatch('conversations', `?id=eq.${qc.conversation_id}`, { state: updState }).catch(() => {});
           }
 
@@ -376,6 +379,7 @@ module.exports = async function handler(req, res) {
               metode:  'Transfer',
               qty:     orderPayload?.qty || qc.qty || 1,
               csNama:  product?.persona_cs_nama || 'CS',
+              repeatOrder: !!cekRepeat.isRepeat,
             });
             const waSession = product?.wa_session_id || qc.user_id;
             await sendWA(waSession, userGroupJid, closingMsg).catch(() => {});

@@ -5,6 +5,7 @@
 const SUPABASE_URL        = process.env.SUPABASE_URL;
 const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY;
 const CRON_SECRET          = process.env.CRON_SECRET;
+const { cekRepeatOrder, labelRepeat, stateSetelahOrder } = require('./_lib/repeat-order');
 
 const sbH = {
   'Content-Type': 'application/json',
@@ -377,10 +378,13 @@ if (body.userId && body.table === 'users_template' && body.payload) {
     let data;
     if (action === 'insert') {
       // ── Guard anti-double: kalau orders_new + ada conversation_id, cek dulu ──
-      if (table === 'orders_new' && payload?.conversation_id) {
-        const existing = await sbReq('GET', `orders_new?conversation_id=eq.${payload.conversation_id}&select=id&limit=1`);
-        if (existing.length) {
-          return res.status(409).json({ ok: false, error: 'Order untuk conversation ini sudah ada (anti-double)' });
+      // Kunci hanya kalau order sebelumnya di chat ini masih jalan (pending/dikirim).
+      // Order lama sudah beres (selesai/cancel/retur) → boleh closing lagi, label Repeat Order.
+      let cekRepeat = null;
+      if (table === 'orders_new' && (payload?.conversation_id || payload?.customer_id)) {
+        cekRepeat = await cekRepeatOrder(payload.conversation_id || null, payload.customer_id || null);
+        if (payload?.conversation_id && cekRepeat.masihJalan) {
+          return res.status(409).json({ ok: false, error: 'Order sebelumnya di percakapan ini masih jalan (belum selesai) — tidak bisa double closing' });
         }
       }
       // ── Guard TF: closing manual Transfer belum di-ACC finance → jangan bikin order dulu ──
@@ -405,10 +409,16 @@ if (body.userId && body.table === 'users_template' && body.payload) {
           return res.status(200).json({ ok: true, pending_qc: true, has_pending_qc: pendingQC.length > 0, data: null });
         }
       }
-      data = await sbReq('POST', table, payload);
+      const payloadFinal = table === 'orders_new' ? labelRepeat(payload, cekRepeat) : payload;
+      data = await sbReq('POST', table, payloadFinal);
       // Kalau ada convPatch sekaligus (closing manual), patch conversations juga
       if (convId && convPatch) {
-        await sbReq('PATCH', `conversations?id=eq.${convId}`, convPatch);
+        const newOrderId = table === 'orders_new' ? data?.[0]?.id : null;
+        // Penanda closing lama dipertahankan (riwayat); order terbaru di last_order_id
+        const patchFinal = (newOrderId && convPatch.state)
+          ? { ...convPatch, state: { ...convPatch.state, ...stateSetelahOrder(convPatch.state, newOrderId) } }
+          : convPatch;
+        await sbReq('PATCH', `conversations?id=eq.${convId}`, patchFinal);
       }
       // Trigger validation agent untuk closing manual
       if (table === 'orders_new' && data?.[0]?.id) {
