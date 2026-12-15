@@ -142,4 +142,62 @@ t('FU: mati default', () => {
   delete process.env.REPEAT_FU_ENABLED;
 });
 
+t('masa pakai per produk: 14 hari × qty', () => {
+  // Serum 14 hari/pcs, beli 2 → habis hari 28
+  const c = R.susunKonteks([orderSampai({ sampai_at: hariLalu(10) })], { now, masaPakai: { p1: 14 } });
+  assert.strictEqual(c.masaPakaiPerPcs, 14);
+  assert.strictEqual(c.sumberMasaPakai, 'produk');
+  assert.strictEqual(c.perkiraanHabis, 28);
+  assert.strictEqual(c.sisaHari, 18);
+  assert.strictEqual(c.fase, 'pemakaian');
+  // beli 3 → habis hari 42
+  const c3 = R.susunKonteks([orderSampai({ qty: 3, sampai_at: hariLalu(10) })], { now, masaPakai: { p1: 14 } });
+  assert.strictEqual(c3.perkiraanHabis, 42);
+  // angka langsung juga bisa
+  assert.strictEqual(R.susunKonteks([orderSampai()], { now, masaPakai: 20 }).perkiraanHabis, 40);
+});
+
+t('masa pakai kosong → cadangan 30 hari, ditandai default', () => {
+  const c = R.susunKonteks([orderSampai()], { now, masaPakai: { lain: 14 } });
+  assert.strictEqual(c.sumberMasaPakai, 'default');
+  assert.strictEqual(c.masaPakaiPerPcs, R.HARI_PER_BOX);
+  assert.strictEqual(c.perkiraanHabis, 2 * R.HARI_PER_BOX);
+  assert.strictEqual(R.masaPakaiProduk({ masa_pakai_hari: null }), null);
+  assert.strictEqual(R.masaPakaiProduk({ masa_pakai_hari: 0 }), null);
+  assert.strictEqual(R.masaPakaiProduk({ masa_pakai_hari: '14' }), 14);
+});
+
+t('FU dengan masa pakai 14 hari: cek_pakai lalu mau_habis', () => {
+  const mp = { p1: 14 };
+  // 1 pcs: habis hari 14, jendela mau habis 4 hari → mau_habis mulai hari 10
+  const h4 = R.susunKonteks([orderSampai({ qty: 1, sampai_at: hariLalu(4) })], { now, masaPakai: mp });
+  assert.strictEqual(R.stageFUJatuhTempo(h4, {}), 'cek_pakai');
+  const h9 = R.susunKonteks([orderSampai({ qty: 1, sampai_at: hariLalu(9) })], { now, masaPakai: mp });
+  assert.strictEqual(R.stageFUJatuhTempo(h9, { cek_pakai: 'x' }), null);
+  const h10 = R.susunKonteks([orderSampai({ qty: 1, sampai_at: hariLalu(10) })], { now, masaPakai: mp });
+  assert.strictEqual(h10.fase, 'mau_habis');
+  assert.strictEqual(R.stageFUJatuhTempo(h10, { cek_pakai: 'x' }), 'mau_habis');
+  const h22 = R.susunKonteks([orderSampai({ qty: 1, sampai_at: hariLalu(22) })], { now, masaPakai: mp });
+  assert.strictEqual(R.stageFUJatuhTempo(h22, {}), null); // lewat 8 hari dari habis
+  // 2 pcs: habis hari 28 → hari 23 belum, hari 24 masuk mau_habis (jendela 5)
+  const d23 = R.susunKonteks([orderSampai({ sampai_at: hariLalu(22) })], { now, masaPakai: mp });
+  assert.strictEqual(R.stageFUJatuhTempo(d23, { cek_pakai: 'x' }), null);
+  const d24 = R.susunKonteks([orderSampai({ sampai_at: hariLalu(23) })], { now, masaPakai: mp });
+  assert.strictEqual(R.stageFUJatuhTempo(d24, { cek_pakai: 'x' }), 'mau_habis');
+});
+
+t('masa pakai pendek: tidak dapat 2 pesan berdekatan', () => {
+  // 7 hari/pcs, 1 pcs: hari ke-5 sudah masuk jendela mau_habis → yang dikirim mau_habis, bukan cek_pakai
+  const c = R.susunKonteks([orderSampai({ qty: 1, sampai_at: hariLalu(5) })], { now, masaPakai: { p1: 7 } });
+  assert.strictEqual(R.stageFUJatuhTempo(c, {}), 'mau_habis');
+  assert.strictEqual(R.stageFUJatuhTempo(c, { mau_habis: 'x' }), null);
+});
+
+t('prompt sebut perkiraan habis hanya kalau dari produk', () => {
+  const c = R.susunKonteks([orderSampai({ sampai_at: hariLalu(10) })], { now, masaPakai: { p1: 14 } });
+  assert.ok(R.buildRepeatPrompt(c).includes('1 pcs ± 14 hari, beli 2 → habis sekitar 28 hari'));
+  const d = R.susunKonteks([orderSampai({ sampai_at: hariLalu(10) })], { now });
+  assert.ok(!R.buildRepeatPrompt(d).includes('Perkiraan pemakaian'));
+});
+
 console.log(`\n${ok} tes lulus`);

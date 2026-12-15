@@ -37,7 +37,7 @@ const CRON_SECRET         = process.env.CRON_SECRET;
 const ANTHROPIC_KEY       = process.env.ANTHROPIC_KEY;
 const { isNoCOD, cariTawaranCOD, buangTawaranCOD } = require('./_lib/no-cod');
 const { saranStr } = require('./_lib/wilayah-matcher');
-const { susunKonteks, stageFUJatuhTempo, isiTemplateFU, isRepeatFUEnabled, ambilOrdersCustomer } = require('./_lib/repeat-context');
+const { susunKonteks, stageFUJatuhTempo, isiTemplateFU, isRepeatFUEnabled, ambilOrdersCustomer, ambilMasaPakai } = require('./_lib/repeat-context');
 
 const MAX_PER_PRODUCT = 3;   // max FU per produk per 5 menit
 const MAX_FU_DAYS     = 3;   // stop FU setelah 3 hari tanpa response
@@ -506,14 +506,20 @@ async function jalankanRepeatFU({ now, jamWIB, todayWIB, activeProductIds, previ
   if (!akunBoleh.length) return { ...hasil, skip: 'tidak_ada_akun' };
   hasil.akun = akunBoleh.length;
 
-  const dari  = new Date(now.getTime() - 75 * 24 * 60 * 60 * 1000).toISOString();
+  // Masa pakai per pcs per produk (products.masa_pakai_hari); kosong → cadangan HARI_PER_BOX
+  const masaPakai = await ambilMasaPakai(activeProductIds);
+  hasil.masa_pakai = masaPakai;
+  hasil.produk_tanpa_masa_pakai = activeProductIds.filter(id => !masaPakai[id]).length;
+
+  // Jendela cukup panjang untuk pembelian beberapa pcs (mis. 3 × 30 hari + 7 hari toleransi)
+  const dari  = new Date(now.getTime() - 120 * 24 * 60 * 60 * 1000).toISOString();
   const sampai = new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000).toISOString();
   const orders = await sbGet('orders_new',
     `?sampai=eq.true&status=neq.cancelled&sampai_at=gte.${dari}&sampai_at=lte.${sampai}`
     + `&product_id=in.(${activeProductIds.join(',')})`
     + `&user_id=in.(${akunBoleh.join(',')})`
     + `&select=id,user_id,customer_id,conversation_id,product_id,product_nama,qty,metode,alamat,customer_nama,status,sampai,sampai_at,updated_at,created_at`
-    + `&order=sampai_at.asc&limit=500`
+    + `&order=sampai_at.desc&limit=1500`
   ).catch(() => []);
 
   // 1 order sampai terbaru per customer
@@ -531,7 +537,7 @@ async function jalankanRepeatFU({ now, jamWIB, todayWIB, activeProductIds, previ
     if (!akunBoleh.includes(order.user_id)) continue;
 
     // Cek cepat stage dari order ini saja (tanpa query lain)
-    const ctxAwal = susunKonteks([order], { now });
+    const ctxAwal = susunKonteks([order], { now, masaPakai });
     const convs = await sbGet('conversations',
       `?id=eq.${order.conversation_id}&select=id,user_id,customer_id,product_id,status,state&limit=1`
     ).catch(() => []);
@@ -562,7 +568,7 @@ async function jalankanRepeatFU({ now, jamWIB, todayWIB, activeProductIds, previ
 
     // Pastikan ini memang order sampai terakhir & tidak ada order baru berjalan
     const semua = await ambilOrdersCustomer(order.user_id, order.customer_id);
-    const ctx = susunKonteks(semua, { now, convState: s, customer: cust });
+    const ctx = susunKonteks(semua, { now, convState: s, customer: cust, masaPakai });
     if (!ctx || ctx.orderId !== order.id) continue;
 
     // Customer baru chat dalam 24 jam → jangan diganggu
@@ -576,7 +582,8 @@ async function jalankanRepeatFU({ now, jamWIB, todayWIB, activeProductIds, previ
 
     if (preview) {
       hasil.rencana.push({ stage, conv: conv.id, order: order.id, customer: cust.nama || cust.wa_number,
-        hari_sejak_sampai: ctx.hariSejakSampai, sisa_hari: ctx.sisaHari, pesan });
+        hari_sejak_sampai: ctx.hariSejakSampai, sisa_hari: ctx.sisaHari,
+        masa_pakai_per_pcs: ctx.masaPakaiPerPcs, sumber_masa_pakai: ctx.sumberMasaPakai, pesan });
       continue;
     }
 

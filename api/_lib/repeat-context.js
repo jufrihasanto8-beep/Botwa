@@ -22,8 +22,20 @@
 
 const { sbGet } = require('./helpers');
 
-// Perkiraan 1 box habis berapa hari. Bisa diubah lewat env tanpa ubah kode.
+// Masa pakai 1 pcs (hari) diambil dari products.masa_pakai_hari per produk.
+// Angka ini cuma CADANGAN kalau produknya belum diisi (bisa diubah lewat env).
 const HARI_PER_BOX = Number(process.env.REPEAT_HARI_PER_BOX) || 30;
+
+/** Masa pakai 1 pcs dari data produk, atau null kalau belum diisi. */
+function masaPakaiProduk(product) {
+  const n = Number(product?.masa_pakai_hari);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+}
+
+/** Berapa hari sebelum perkiraan habis dianggap "mau habis" (ikut panjang pemakaian, 2–7 hari). */
+function jendelaMauHabis(perkiraanHabis) {
+  return Math.min(7, Math.max(2, Math.round((Number(perkiraanHabis) || 0) * 0.25)));
+}
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // ── Helper murni ─────────────────────────────────────────
@@ -46,21 +58,23 @@ function waktuSampai(o) {
 
 /**
  * Fase customer berdasarkan hari sejak sampai & perkiraan habis.
+ * Perkiraan habis = masa pakai 1 pcs × jumlah pcs yang dibeli.
  *  - baru_sampai : 0–3 hari setelah sampai → fokus cara pakai, belum nawarin
  *  - pemakaian   : masih jauh dari habis → tawarkan hanya kalau customer kasih sinyal
- *  - mau_habis   : ≤7 hari sebelum perkiraan habis s/d 14 hari sesudahnya → boleh ajak 1x
+ *  - mau_habis   : mulai jendelaMauHabis() hari sebelum perkiraan habis s/d 14 hari sesudahnya → boleh ajak 1x
  *  - sudah_lama  : lewat dari itu → sapa ulang, boleh ajak 1x
  */
-function tentukanFase(hariSejakSampai, qty, hariPerBox = HARI_PER_BOX) {
+function tentukanFase(hariSejakSampai, qty, hariPerPcs = HARI_PER_BOX) {
   if (hariSejakSampai == null) return null;
-  const perkiraanHabis = Math.max(1, Number(qty) || 1) * hariPerBox;
+  const perkiraanHabis = Math.max(1, Number(qty) || 1) * (Number(hariPerPcs) > 0 ? Number(hariPerPcs) : HARI_PER_BOX);
   const sisaHari = perkiraanHabis - hariSejakSampai;
+  const jendela = jendelaMauHabis(perkiraanHabis);
   let fase;
   if (hariSejakSampai <= 3) fase = 'baru_sampai';
-  else if (sisaHari > 7) fase = 'pemakaian';
+  else if (sisaHari > jendela) fase = 'pemakaian';
   else if (sisaHari >= -14) fase = 'mau_habis';
   else fase = 'sudah_lama';
-  return { fase, sisaHari, perkiraanHabis };
+  return { fase, sisaHari, perkiraanHabis, jendela };
 }
 
 const _norm = s => String(s || '').toLowerCase().replace(/^(kel\.|kec\.|kab\.|kota|kabupaten|prov\.)\s*/i, '').trim();
@@ -123,7 +137,11 @@ function namaPanggilan(nama) {
  * Return null kalau customer belum punya order yang sampai, atau
  * sedang ada order baru yang masih jalan (biar alur order normal yang pegang).
  */
-function susunKonteks(orders, { now = new Date(), hariPerBox = HARI_PER_BOX, convState = {}, customer = null } = {}) {
+/**
+ * opts.masaPakai: angka (hari per pcs) ATAU object {product_id: hari} dari products.masa_pakai_hari.
+ * Kalau produk order terakhir tidak punya nilai → pakai HARI_PER_BOX (sumberMasaPakai 'default').
+ */
+function susunKonteks(orders, { now = new Date(), masaPakai = null, hariPerBox = null, convState = {}, customer = null } = {}) {
   if (!Array.isArray(orders) || !orders.length) return null;
   const aktif = orders.filter(o => o && o.status !== 'cancelled');
   const sampai = aktif.filter(isOrderSampai);
@@ -141,7 +159,12 @@ function susunKonteks(orders, { now = new Date(), hariPerBox = HARI_PER_BOX, con
       || convState.awaiting_bukti_tf || convState.awaiting_qc_tf) return null;
 
   const hari = hariSejak(tSampai, now);
-  const f = tentukanFase(hari, last.qty, hariPerBox) || {};
+  let hariPerPcs = null;
+  if (typeof masaPakai === 'number') hariPerPcs = masaPakai > 0 ? masaPakai : null;
+  else if (masaPakai && last.product_id) hariPerPcs = masaPakaiProduk({ masa_pakai_hari: masaPakai[last.product_id] });
+  const sumberMasaPakai = hariPerPcs ? 'produk' : 'default';
+  if (!hariPerPcs) hariPerPcs = Number(hariPerBox) > 0 ? Number(hariPerBox) : HARI_PER_BOX;
+  const f = tentukanFase(hari, last.qty, hariPerPcs) || {};
   const alamatObj = last.alamat || customer?.alamat || null;
 
   return {
@@ -156,6 +179,9 @@ function susunKonteks(orders, { now = new Date(), hariPerBox = HARI_PER_BOX, con
     fase:             f.fase || null,
     sisaHari:         f.sisaHari ?? null,
     perkiraanHabis:   f.perkiraanHabis ?? null,
+    jendelaMauHabis:  f.jendela ?? null,
+    masaPakaiPerPcs:  hariPerPcs,
+    sumberMasaPakai,
     jumlahOrderSampai: sampai.length,
     alamatText:       formatAlamat(alamatObj),
     wilayah:          wilayahDariAlamat(alamatObj),
@@ -193,6 +219,9 @@ function buildRepeatPrompt(ctx, product = null, opts = {}) {
     + (ctx.nama ? `\n- Nama penerima: ${ctx.nama}` : '')
     + (ctx.alamatText ? `\n- Alamat pengiriman terakhir: "${ctx.alamatText}"` : '')
     + (produkBeda ? `\n- Catatan: order terakhirnya produk "${ctx.produkNama}", chat ini di produk "${product.nama}". Tanyakan dulu mau produk yang sama atau yang ini.` : '')
+    + (ctx.sumberMasaPakai === 'produk' && ctx.perkiraanHabis
+        ? `\n- Perkiraan pemakaian (internal, jangan disebut sebagai janji): 1 pcs ± ${ctx.masaPakaiPerPcs} hari, beli ${ctx.qty} → habis sekitar ${ctx.perkiraanHabis} hari setelah sampai${ctx.sisaHari != null ? (ctx.sisaHari >= 0 ? ` (sisa ± ${ctx.sisaHari} hari)` : ` (perkiraan sudah habis ${-ctx.sisaHari} hari lalu)`) : ''}.`
+        : '')
     + `\n- Arahan saat ini: ${ARAHAN_FASE[ctx.fase] || ARAHAN_FASE.pemakaian}`
     + `\n\nCARA MELAYANI CUSTOMER LAMA:`
     + `\n1. JANGAN perkenalan produk dari nol, JANGAN tanya keluhan dari awal, JANGAN minta nama/alamat dari nol — datanya sudah ada di atas.`
@@ -239,10 +268,13 @@ const FU_STAGES = ['cek_pakai', 'mau_habis'];
 function stageFUJatuhTempo(ctx, sudahTerkirim = {}) {
   if (!ctx || ctx.hariSejakSampai == null) return null;
   const sent = sudahTerkirim || {};
-  // mau_habis: 5 hari sebelum perkiraan habis s/d 7 hari sesudahnya
-  if (!sent.mau_habis && ctx.sisaHari != null && ctx.sisaHari <= 5 && ctx.sisaHari >= -7) return 'mau_habis';
-  // cek_pakai: hari ke-3 s/d ke-5 setelah sampai (tidak dikirim kalau sudah masuk jendela mau_habis)
-  if (!sent.cek_pakai && ctx.hariSejakSampai >= 3 && ctx.hariSejakSampai <= 5) return 'cek_pakai';
+  // mau_habis: mulai beberapa hari sebelum perkiraan habis (maks 5, ikut panjang pemakaian) s/d 7 hari sesudahnya
+  const jendela = Math.min(5, ctx.jendelaMauHabis ?? jendelaMauHabis(ctx.perkiraanHabis));
+  const masukMauHabis = ctx.sisaHari != null && ctx.sisaHari <= jendela;
+  if (!sent.mau_habis && masukMauHabis && ctx.sisaHari >= -7) return 'mau_habis';
+  // cek_pakai: hari ke-3 s/d ke-5 setelah sampai, hanya kalau belum masuk jendela mau_habis
+  // (produk dengan masa pakai pendek langsung ke mau_habis, tidak dapat 2 pesan berdekatan)
+  if (!sent.cek_pakai && !masukMauHabis && ctx.hariSejakSampai >= 3 && ctx.hariSejakSampai <= 5) return 'cek_pakai';
   return null;
 }
 
@@ -275,14 +307,36 @@ async function ambilOrdersCustomer(userId, customerId, limit = 10) {
  * Konteks customer lama untuk webhook. Return null kalau bukan customer lama
  * dengan order sampai (atau sedang ada order baru berjalan).
  */
-async function getRepeatContext({ userId, customer, convState = {}, now = new Date() } = {}) {
+/**
+ * Ambil masa_pakai_hari untuk daftar product_id → {id: hari}.
+ * Kalau kolom belum ada (migration belum dijalankan) atau gagal baca → {} (pakai cadangan).
+ */
+async function ambilMasaPakai(productIds) {
+  const ids = [...new Set((productIds || []).filter(Boolean))];
+  if (!ids.length) return {};
+  const rows = await sbGet('products', `?id=in.(${ids.join(',')})&select=id,masa_pakai_hari`).catch(() => []);
+  const map = {};
+  for (const r of rows || []) { const n = masaPakaiProduk(r); if (n) map[r.id] = n; }
+  return map;
+}
+
+async function getRepeatContext({ userId, customer, convState = {}, now = new Date(), product = null } = {}) {
   if (!customer?.id) return null;
   const orders = await ambilOrdersCustomer(userId, customer.id);
-  return susunKonteks(orders, { now, convState, customer });
+  const lastPid = orders.find(isOrderSampai)?.product_id;
+  if (!lastPid) return null;
+  // Produk chat ini sama dengan produk order terakhir dan kolomnya sudah ikut terbaca → tidak perlu query lagi
+  const masaPakai = (product?.id === lastPid && product && 'masa_pakai_hari' in product)
+    ? { [lastPid]: masaPakaiProduk(product) }
+    : await ambilMasaPakai([lastPid]);
+  return susunKonteks(orders, { now, convState, customer, masaPakai });
 }
 
 module.exports = {
   HARI_PER_BOX,
+  masaPakaiProduk,
+  jendelaMauHabis,
+  ambilMasaPakai,
   FU_TEMPLATES,
   FU_STAGES,
   hariSejak,

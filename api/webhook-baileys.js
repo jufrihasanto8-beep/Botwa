@@ -1362,7 +1362,7 @@ Kata seperti "tidak", "bukan", "salah" belum tentu KOREKSI — lihat maksudnya. 
     // Chat ini masih dikunci karena ada order berjalan (repeat_order_boleh false) → jangan ajak order.
     const masihDikunci = !!(convState.closed_order_id && !convState.repeat_order_boleh);
     if (pernahOrder && !masihDikunci && !convState.order_placed && !convState.is_cancelled && !convState.delivery_issue) {
-      const repeatCtx = await getRepeatContext({ userId, customer, convState }).catch(() => null);
+      const repeatCtx = await getRepeatContext({ userId, customer, convState, product }).catch(() => null);
       if (repeatCtx) {
         // Blok [SISTEM - REPEAT ORDER] (alamat lama) sudah ada di prompt → ikuti blok itu untuk alamat/ongkir
         const adaBlokAlamatLama = !!((convState.repeat_order_boleh && convState.closed_order_id)
