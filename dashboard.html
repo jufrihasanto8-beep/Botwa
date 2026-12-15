@@ -2577,7 +2577,14 @@ async function submitClosingManual() {
         ? '⏳ Closing disimpan. Order masuk setelah TF di-ACC finance'
         : '⏳ Closing disimpan. Upload bukti TF dulu, order masuk setelah di-ACC');
     } else {
-      showToast(saveRes.data?.[0]?.is_repeat_order ? '✅ Closing manual berhasil (Repeat Order)' : '✅ Closing manual berhasil');
+      const o0 = saveRes.data?.[0];
+      if (o0?.ditahan) {
+        // Order masuk tapi ditahan database (paket lama nomor+SKU sama masih jalan / nomor RTS bayar COD)
+        alert('⏸️ Closing tersimpan, tapi order DITAHAN dan belum bisa dikirim.\n\n' + (o0.ditahan_alasan || '') + '\n\nGrup CS sudah dikabari.');
+        showToast('⏸️ Closing tersimpan, order ditahan');
+      } else {
+        showToast(o0?.is_repeat_order ? '✅ Closing manual berhasil (Repeat Order)' : '✅ Closing manual berhasil');
+      }
     }
     closeClosingManual();
     activeConv.status = 'selesai';

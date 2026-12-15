@@ -337,7 +337,28 @@ const _ongkirCache = new Map(); // key → { result, ts }
 const ONGKIR_CACHE_TTL = 60_000; // 60 detik — cukup untuk 1 request + retry
 
 // Terima object {kelurahan, kecamatan, kabupaten, provinsi} ATAU string (backward compat)
+/**
+ * Nomor diblacklist COD (pernah RTS, lihat migration tahan order): ongkir tetap dihitung,
+ * tapi COD dimatikan untuk chat ini (product._codBlacklist di-set webhook dari state.cod_blacklist).
+ * Ditempel setelah cache karena cache dipakai bersama semua customer.
+ */
+function terapkanBlacklistCOD(hasil, product) {
+  if (!hasil || !product?._codBlacklist) return hasil;
+  return {
+    ...hasil,
+    cod_available: false,
+    cod_blacklist: true,
+    totalCOD: 0,
+    feeCOD: 0,
+    allRates: Array.isArray(hasil.allRates) ? hasil.allRates.map(r => ({ ...r, cod_supported: false })) : hasil.allRates,
+  };
+}
+
 async function hitungOngkir(wilayahInput, product, qty = 1, userMngOriginId = null) {
+  return terapkanBlacklistCOD(await hitungOngkirAsli(wilayahInput, product, qty, userMngOriginId), product);
+}
+
+async function hitungOngkirAsli(wilayahInput, product, qty = 1, userMngOriginId = null) {
   // ── Cache check ──
   const cacheKey = typeof wilayahInput === 'object'
     ? `${(wilayahInput.kelurahan||'').toLowerCase()}|${(wilayahInput.kecamatan||'').toLowerCase()}|${(wilayahInput.kabupaten||'').toLowerCase()}|${wilayahInput.kelurahan_di_luar_db ? 'luar' : ''}|${qty}`
@@ -680,6 +701,7 @@ async function cekWilayahRisk(kodepos) {
 
 /* ── EXPORTS ─────────────────────────────────────────────── */
 module.exports = {
+  terapkanBlacklistCOD,
   utamakanSamaPersis,
   // Promo & harga
   isDalamJawa,

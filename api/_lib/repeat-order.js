@@ -73,7 +73,9 @@ function labelRepeat(payload, cek) {
  */
 function sudahClosingAktif(s) {
   s = s || {};
-  return !!(s.order_placed || (s.closed_order_id && !s.repeat_order_boleh));
+  // order_jalan_id: aturan tahan order — paket lama masih jalan tapi order baru boleh diproses
+  // (database yang menahan), jadi chat ini diperlakukan seperti belum closing.
+  return !!(s.order_placed || (s.closed_order_id && !s.repeat_order_boleh && !s.order_jalan_id));
 }
 
 /** Update state setelah order baru masuk: penanda lama dipertahankan. */

@@ -363,9 +363,17 @@ async function prosesResi(wa, resi, ekspedisi) {
     if (!orders.length) { showUploadResult([{ wa, resi, ok:false, alasan:'Tidak ada order yang menunggu resi' }]); return; }
     const orderId = orders[0].id;
 
+    // Ubah status dulu: database menolak order yang ditahan (paket lama nomor+SKU sama
+    // belum beres / nomor pernah RTS bayar COD) → resi tidak disimpan
+    const upd = await sbPatch('orders_new', `?id=eq.${orderId}`, { status: 'dikirim' });
+    if (!Array.isArray(upd)) {
+      const m = String(upd?.message || '').match(/ORDER_DITAHAN:\s*(.*)/);
+      showUploadResult([{ wa, resi, ok:false, alasan: m ? `Order ditahan, jangan input resi: ${m[1]}` : (upd?.message || 'Gagal update order') }]);
+      return;
+    }
+
     // Simpan shipment
     await sbPost('shipments', { order_id: orderId, resi, ekspedisi, sampai: false });
-    await sbPatch('orders_new', `?id=eq.${orderId}`, { status: 'dikirim' });
 
     showUploadResult([{ wa, resi, ok:true, nama: customers[0].nama }]);
     await loadShipments();

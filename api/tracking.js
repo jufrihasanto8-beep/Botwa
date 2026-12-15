@@ -46,6 +46,7 @@ async function sbPost(table, body) {
  * sampai batas maxDuration (vercel.json). getDeadline: kapan batas itu habis.
  * Kalau package/konteks Vercel nggak ada (mis. dijalankan lokal), fallback aman.
  */
+const { statusTahan, petaTahan, alasanDariError } = require('./_lib/tahan-order');
 let vercelFns = {};
 try { vercelFns = require('@vercel/functions'); } catch (_) { /* opsional */ }
 
@@ -544,6 +545,7 @@ async function handlePreviewMengantar(req, res) {
     const prodMap = Object.fromEntries(products.map(p => [p.id, p]));
 
     const dupMap = await dupCheck(orders.map(o => o.id));
+    const tahanMap = await petaTahan(orders.map(o => o.id));
 
     // Lookup area untuk setiap order
     const previews = [];
@@ -585,6 +587,7 @@ async function handlePreviewMengantar(req, res) {
           score:     dest.score ?? 0,
         } : null,
         dup: dupMap[o.id]?.flag ? dupMap[o.id] : null,
+        ditahan: tahanMap[o.id] ? { tahap: tahanMap[o.id].ditahan_tahap, alasan: tahanMap[o.id].ditahan_alasan } : null,
       });
     }
 
@@ -830,6 +833,15 @@ async function handleCreateMengantar(req, res) {
         await sbPatch('orders_new', `?id=eq.${o.id}`, { dup_override_at: new Date().toISOString() }).catch(() => {});
         console.log(`[createMengantar] Dobel di-override CS: ${o.id} (skor ${dup.score})`);
       }
+      // Guard: order ditahan (paket lama nomor+SKU sama belum beres / nomor RTS bayar COD).
+      // Dibaca ulang tepat sebelum booking: database menolak resi untuk order ditahan, jadi
+      // kalau lolos ke Mengantar, resinya terbuat tapi tidak tersimpan.
+      const tahan = await statusTahan(o.id);
+      if (tahan) {
+        results.push({ orderId: o.id, kurir: o.ekspedisi || '-', success: false, skipped: true, ditahan: true,
+          error: `Ditahan: ${tahan.ditahan_alasan || 'order ditahan'}. Belum bisa dikirim.` });
+        continue;
+      }
       const kurir = kurirCreate(o.ekspedisi) || 'JNE';
       const cu   = custMap[o.customer_id] || {};
       const prod = prodMap[o.product_id]  || {};
@@ -940,7 +952,7 @@ async function handleCreateMengantar(req, res) {
 
         if (mJson.success && Array.isArray(mJson.data) && mJson.data.length) {
           const cnote = mJson.data[0].cnote_no || '';
-          await sbPatch('orders_new', `?id=eq.${o.id}`, {
+          const simpan = await sbPatch('orders_new', `?id=eq.${o.id}`, {
             no_resi:          cnote,
             ekspedisi:        kurir,
             status:           'dikirim',
@@ -948,7 +960,15 @@ async function handleCreateMengantar(req, res) {
             mengantar_status: 'sent',
             mengantar_sent_at: new Date().toISOString(),
             mengantar_error:  null,
-          }).catch(() => {});
+          }).catch(e => e);
+          // Order tertahan di antara cek dan booking → resi sudah ada di Mengantar tapi ditolak database
+          const alasanTahan = alasanDariError(simpan?.message);
+          if (alasanTahan) {
+            console.error(`[createMengantar] ⚠️ Order ${o.id} ditahan setelah booking, resi ${cnote} tidak tersimpan`);
+            results.push({ orderId: o.id, kurir, success: false, ditahan: true,
+              error: `Resi ${cnote} terbuat di Mengantar, tapi order ini ditahan (${alasanTahan}). Batalkan resi ini di Mengantar.` });
+            continue;
+          }
           results.push({ orderId: o.id, kurir, success: true, cnote_no: cnote, unpaid: mJson.data[0].unpaid || false });
 
           if (mJson.errors?.length) {

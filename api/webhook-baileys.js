@@ -19,9 +19,10 @@ const { cekRepeatOrder, isiUlangWilayahRepeat, sudahClosingAktif } = require('./
 const { getChatModel } = require('./_lib/source-config');
 const { resolveWilayahPreClaude, bacaAlamatDetail } = require('./_lib/auto-wilayah');
 const { siapkanWilayah, saranStr, cocokkanAlamat } = require('./_lib/wilayah-matcher');
-const { isNoCOD, buildNoCODRule, cariTawaranCOD, bersihkanTawaranCOD, barisKurirTF } = require('./_lib/no-cod');
+const { isNoCOD, buildNoCODRule, cariTawaranCOD, bersihkanTawaranCOD, barisKurirTF, awalanTanpaCOD } = require('./_lib/no-cod');
 const { BUKTI_TF_MSG_PREFIX, rekeningStatusLabel, isTransferMetode, metodeBayarAktif, needsFallbackQC, pesananSudahLunas, submitBuktiTfQC, submitBuktiTfFallbackQC } = require('./_lib/bukti-tf-qc');
 const { getRepeatContext, buildRepeatPrompt } = require('./_lib/repeat-context');
+const { skemaTahanAda, bolehOrderLagiDitahan, prosesJawabanPembeli } = require('./_lib/tahan-order');
 const { detectVoucher, validateVoucher, parseVoucherDiscount, getActiveVoucher, redeemVoucher, applyVoucherToOngkir, applyVoucherToHarga, isManualVoucher } = require('./_lib/voucher');
 
 const WEBHOOK_SECRET     = process.env.WEBHOOK_SECRET;
@@ -457,6 +458,8 @@ rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null j
 
     // ── State conversation ────────────────────────────────────
     const convState = conversation.state || {};
+    // Nomor pernah RTS → COD dimatikan (state.cod_blacklist di-set database). hitungOngkir membaca flag ini.
+    if (product) product._codBlacklist = !!convState.cod_blacklist;
 
     // ── Bukti TF baru masuk dari request lain (pesan susulan setelah gambar) ──
     // conversation.state dibaca di awal request, sebelum request gambar selesai QC.
@@ -515,10 +518,31 @@ rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null j
       }
       convState.repeat_order_boleh = bolehRepeat;
 
+      // Aturan tahan order (setelah migration): order lama di chat ini masih jalan tidak lagi
+      // mengunci chat. Kalau customer sendiri jelas minta order lagi, bot boleh proses —
+      // database menahan order baru (tidak bisa diresi) sampai paket lama beres.
+      const orderJalanId = (cekRepeat.masihJalan?.id && await skemaTahanAda()) ? cekRepeat.masihJalan.id : null;
+      if ((convState.order_jalan_id || null) !== orderJalanId) {
+        await updateConvState(conversation.id, { order_jalan_id: orderJalanId }).catch(() => {});
+      }
+      convState.order_jalan_id = orderJalanId;
+
       if (bolehRepeat && !convState.wilayah && !convState.wilayah_data && product) {
         const isi = await isiUlangWilayahRepeat({ conversation, convState, customer, orderSebelum: cekRepeat.orderSebelum })
           .catch(e => { console.error('[repeat] isi ulang wilayah gagal:', e.message); return null; });
         if (isi) Object.assign(convState, isi);
+      }
+    }
+
+    // ── Order ditahan: pembeli sedang ditanya "order kedua tetap dikirim?" ──
+    // Jawaban jelas (YA / TIDAK) diproses tanpa AI; jawaban lain lanjut ke AI biasa.
+    if (convState.tahan_tanya_order_id && message) {
+      const jt = await prosesJawabanPembeli({ conversation, convState, pesan: message })
+        .catch(e => { console.error('[tahan] proses jawaban gagal:', e.message); return { handled: false }; });
+      if (jt.handled) {
+        const { wamid: wamid_t } = await sendWA(waSession, reply_jid, jt.balasan).catch(() => ({}));
+        await saveMessage(conversation.id, 'ai', jt.balasan, wamid_t).catch(() => {});
+        return res.status(200).json({ ok: true, action: `tahan_${jt.hasil}` });
       }
     }
 
@@ -838,7 +862,7 @@ Kalau pesan customer tidak menyebut data pengganti (misal cuma "salah kak" atau 
           return kirimUlangKonfirmasi(`${actionTanya}_resent`);
         }
         if (hasil === 'cod_tidak_tersedia') {
-          await kirimTeks(`Mohon maaf kak, untuk wilayah kakak belum tersedia pengiriman COD 🙏\n\nPesanannya tetap bisa lanjut dengan *Transfer* ya kak. Kalau data di ringkasan tadi sudah sesuai, tinggal konfirmasi saja 😊`);
+          await kirimTeks(`${awalanTanpaCOD(!!convState.cod_blacklist || !!convState.ongkir?.cod_blacklist)}\n\nPesanannya tetap bisa lanjut dengan *Transfer* ya kak. Kalau data di ringkasan tadi sudah sesuai, tinggal konfirmasi saja 😊`);
           return res.status(200).json({ ok: true, action: 'cod_not_available' });
         }
         await updateConvState(conversation.id, {
@@ -878,7 +902,7 @@ Kalau pesan customer tidak menyebut data pengganti (misal cuma "salah kak" atau 
             metode_bayar: null,
             cod_not_available: true,
           });
-          await kirimTeks(`Mohon maaf kak, untuk wilayah kakak belum tersedia pengiriman COD 🙏\n\nKakak bisa order dengan metode *Transfer* ya. Apakah kakak mau lanjut dengan Transfer?`);
+          await kirimTeks(`${awalanTanpaCOD(!!convState.cod_blacklist || !!convState.ongkir?.cod_blacklist)}\n\nKakak bisa order dengan metode *Transfer* ya. Apakah kakak mau lanjut dengan Transfer?`);
           return res.status(200).json({ ok: true, action: `${prefix}cod_not_available` });
         }
         // ✅ COD → langsung Closing!
@@ -987,7 +1011,7 @@ Kata seperti "tidak", "bukan", "salah" belum tentu KOREKSI — lihat maksudnya. 
           }
           if (hasil === 'cod_tidak_tersedia') {
             await updateConvState(conversation.id, { awaiting_order_confirm: true, awaiting_order_correction: false, order_confirmed_at: new Date().toISOString(), confirm_fu_stage: 0 });
-            await kirimTeks(`Mohon maaf kak, untuk wilayah kakak belum tersedia pengiriman COD 🙏\n\nPesanannya tetap bisa lanjut dengan *Transfer* ya kak. Kalau data di ringkasan tadi sudah sesuai, tinggal konfirmasi saja 😊`);
+            await kirimTeks(`${awalanTanpaCOD(!!convState.cod_blacklist || !!convState.ongkir?.cod_blacklist)}\n\nPesanannya tetap bisa lanjut dengan *Transfer* ya kak. Kalau data di ringkasan tadi sudah sesuai, tinggal konfirmasi saja 😊`);
             return res.status(200).json({ ok: true, action: 'cod_not_available' });
           }
           return kirimUlangKonfirmasi('confirm_resent');
@@ -1352,7 +1376,10 @@ Kata seperti "tidak", "bukan", "salah" belum tentu KOREKSI — lihat maksudnya. 
 
     // Conversation sudah pernah closing & order sebelumnya masih jalan — bot cukup bales chat, jangan order lagi
     // (Kalau order sebelumnya sudah beres → repeat_order_boleh, bot boleh layani repeat order — lihat atas)
-    if (convState.closed_order_id && !convState.repeat_order_boleh) {
+    if (convState.closed_order_id && !convState.repeat_order_boleh && bolehOrderLagiDitahan(convState)) {
+      // Aturan tahan order: paket sebelumnya masih jalan, tapi order baru tidak dikunci lagi.
+      systemPrompt += `\n\n[SISTEM - PENTING] Customer ini sudah punya pesanan yang MASIH DALAM PENGIRIMAN (Order ID: ${convState.order_jalan_id}). Fokus bantu soal pesanan itu (status, resi, cara pakai). JANGAN menawarkan atau mengajak order baru. Kalau customer SENDIRI jelas minta pesan lagi / tambah pesanan, boleh diproses seperti order biasa (termasuk [ORDER_DATA] dan [ORDER_CONFIRMED]), tapi sampaikan bahwa pesanan baru akan dikonfirmasi admin dulu sebelum dikirim. JANGAN janji pesanan baru langsung dikirim.`;
+    } else if (convState.closed_order_id && !convState.repeat_order_boleh) {
       systemPrompt += `\n\n[SISTEM - PENTING] Pesanan customer ini SUDAH SELESAI dan tercatat di sistem (Order ID: ${convState.closed_order_id}). DILARANG KERAS generate marker [ORDER_CONFIRMED] atau [ORDER_DATA] dalam conversation ini. Tugasmu sekarang hanya membalas chat customer secara natural — jawab pertanyaan, ucapkan terima kasih, bantu tanya status pengiriman, dll. JANGAN proses order baru di conversation ini.`;
     }
 
@@ -1370,6 +1397,11 @@ Kata seperti "tidak", "bukan", "salah" belum tentu KOREKSI — lihat maksudnya. 
         systemPrompt += buildRepeatPrompt(repeatCtx, product, { adaBlokAlamatLama });
         console.log(`[repeat-order] Customer lama (fase ${repeatCtx.fase}, ${repeatCtx.hariSejakSampai} hari sejak sampai, order ${repeatCtx.orderId})`);
       }
+    }
+
+    // Order ditahan: pembeli sudah ditanya apakah pesanan kedua tetap dikirim (paket pertama sudah sampai)
+    if (convState.tahan_tanya_order_id) {
+      systemPrompt += `\n\n[SISTEM - PENTING] Kami sudah menanyakan ke customer apakah pesanan keduanya tetap mau dikirim (pesanan pertama sudah sampai). Kalau customer belum menjawab jelas, jawab pertanyaannya lalu minta konfirmasi singkat: balas YA kalau tetap dikirim atau TIDAK kalau tidak jadi. JANGAN bilang pesanan sudah dikirim atau dibatalkan, JANGAN generate [ORDER_CONFIRMED].`;
     }
 
     // Customer sudah cancel — bot harus hormat keputusan, JANGAN paksa beli lagi
@@ -1453,8 +1485,8 @@ JANGAN langsung kirim ulang ringkasan pesanan kalau customer tidak minta.`;
     }
 
     // ── Wilayah tanpa COD → aturan keras di system prompt SETIAP pesan sampai akhir percakapan ──
-    if (isNoCOD(convState.ongkir) && !convState.order_placed) {
-      systemPrompt += buildNoCODRule(convState.ongkir);
+    if ((isNoCOD(convState.ongkir) || convState.cod_blacklist) && !convState.order_placed) {
+      systemPrompt += buildNoCODRule(convState.ongkir, { blacklist: !!convState.cod_blacklist });
     }
 
     // ── Ambil pesan terakhir — kalau ada ringkasan, cukup 10 pesan; kalau belum, 20 ───
@@ -1744,8 +1776,9 @@ Kalau pesan customer menjelaskan isi gambarnya (mis. "alamatnya yang ini"), mint
     if (!reply) return res.status(200).json({ ok: true, skipped: 'empty_reply' });
 
     // ── Pengaman terakhir: wilayah tanpa COD → balasan tidak boleh menawarkan COD ──
-    if (isNoCOD(convState.ongkir) && !convState.order_placed && cariTawaranCOD(reply).length) {
-      reply = await bersihkanTawaranCOD(reply, convState.ongkir, { aiKey, aiBase, aiFallback, chatModel });
+    if ((isNoCOD(convState.ongkir) || convState.cod_blacklist) && !convState.order_placed && cariTawaranCOD(reply).length) {
+      const ongkirNoCOD = convState.cod_blacklist ? { ...(convState.ongkir || {}), cod_available: false, cod_blacklist: true } : convState.ongkir;
+      reply = await bersihkanTawaranCOD(reply, ongkirNoCOD, { aiKey, aiBase, aiFallback, chatModel });
     }
 
     console.log(`Reply untuk ${wa_number}: ${reply.slice(0, 80)}`);

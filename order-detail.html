@@ -674,7 +674,7 @@ function sbFetch(table, query) {
 }
 
 // ── DATA ──────────────────────────────────────────────────
-let allOrders = [], prodMap = {}, custMap = {}, dupMap = {}, repeatMap = {};
+let allOrders = [], prodMap = {}, custMap = {}, dupMap = {}, repeatMap = {}, tahanMap = {};
 
 function filterByRange(list) {
   return list.filter(c => {
@@ -704,6 +704,12 @@ async function init() {
   const reps = await sbFetch('orders_new', `?user_id=eq.${uid}&is_repeat_order=is.true&select=id&order=created_at.desc&limit=1000`).catch(() => []);
   repeatMap = {};
   if (Array.isArray(reps)) reps.forEach(r => { repeatMap[r.id] = true; });
+
+  // Order ditahan (paket lama nomor+SKU sama belum beres / nomor pernah RTS bayar COD).
+  // Query terpisah supaya halaman tetap jalan walau kolom ditahan belum dibuat.
+  const tahan = await sbFetch('orders_new', `?user_id=eq.${uid}&ditahan=is.true&select=id,ditahan_tahap,ditahan_alasan&limit=1000`).catch(() => []);
+  tahanMap = {};
+  if (Array.isArray(tahan)) tahan.forEach(t => { tahanMap[t.id] = t; });
 
   render();
 }
@@ -772,6 +778,7 @@ function getOrderRow(c, idx) {
     validasi, validasiNote, validasiFixes,
     dup: dupMap[c.id] || null,
     repeat: !!repeatMap[c.id],
+    tahan: tahanMap[c.id] || null,
     _raw: c, _cu: cu
   };
 }
@@ -854,11 +861,11 @@ function renderTable(rows) {
         </div>`
         : '';
     return `<tr style="${r.sudahDikirim ? 'opacity:.65' : ''}">
-    <td class="td-cb"><input type="checkbox" class="row-cb" value="${escH(r.id)}" ${r.sudahDikirim ? 'disabled' : ''} onchange="updateSelectAll()"></td>
+    <td class="td-cb"><input type="checkbox" class="row-cb" value="${escH(r.id)}" ${r.sudahDikirim || r.tahan ? 'disabled' : ''} ${r.tahan ? `title="Order ditahan: ${escH(r.tahan.ditahan_alasan || '')}"` : ''} onchange="updateSelectAll()"></td>
     <td style="text-align:center"><button onclick="openEdit('${escH(r.id)}')" style="background:none;border:none;cursor:pointer;padding:4px 6px;border-radius:6px;color:#64748b;font-size:14px" title="Edit order">✏️</button></td>
     <td class="td-no">${fmtDt(r.tanggal)}</td>
     <td><div class="td-wrap-sm td-bold" title="${escH(r.produkNama)}">${escH(r.produkNama)||'—'}</div></td>
-    <td><div class="td-name ${r.conversation_id ? 'td-name-link' : ''}" title="${escH(r.nama)}${r.conversation_id ? ' · Klik untuk lihat percakapan' : ''}" ${r.conversation_id ? `onclick="openChatPreview('${escH(r.conversation_id)}','${escH(r.nama)}')"` : ''}>${escH(r.nama)}</div>${r.repeat ? '<span class="repeat-tag" title="Customer pernah order dan barangnya sudah sampai">🔁 Repeat Order</span>' : ''}${r.dup ? `<span class="dup-tag ${r.dup.dup_score >= 80 && !r.dup.dup_override_at ? 'dup-tag-red' : 'dup-tag-yel'}" title="${escH(r.dup.dup_note || '').replace(/"/g, '&quot;')}">${r.dup.dup_score >= 80 && !r.dup.dup_override_at ? '🔴 Kemungkinan dobel' : r.dup.dup_override_at ? '✓ Dobel dicek CS' : '⚠️ Mirip order lain'}</span>` : ''}</td>
+    <td><div class="td-name ${r.conversation_id ? 'td-name-link' : ''}" title="${escH(r.nama)}${r.conversation_id ? ' · Klik untuk lihat percakapan' : ''}" ${r.conversation_id ? `onclick="openChatPreview('${escH(r.conversation_id)}','${escH(r.nama)}')"` : ''}>${escH(r.nama)}</div>${r.repeat ? '<span class="repeat-tag" title="Customer pernah order dan barangnya sudah sampai">🔁 Repeat Order</span>' : ''}${r.tahan ? `<span class="dup-tag dup-tag-red" title="${escH(r.tahan.ditahan_alasan || '').replace(/"/g, '&quot;')}">⏸️ Ditahan, jangan input resi</span>` : ''}${r.dup ? `<span class="dup-tag ${r.dup.dup_score >= 80 && !r.dup.dup_override_at ? 'dup-tag-red' : 'dup-tag-yel'}" title="${escH(r.dup.dup_note || '').replace(/"/g, '&quot;')}">${r.dup.dup_score >= 80 && !r.dup.dup_override_at ? '🔴 Kemungkinan dobel' : r.dup.dup_override_at ? '✓ Dobel dicek CS' : '⚠️ Mirip order lain'}</span>` : ''}</td>
     <td class="td-phone">${r.conversation_id ? `<span class="td-phone-link" title="Klik untuk lihat percakapan" onclick="openChatPreview('${escH(r.conversation_id)}','${escH(r.nama)}')">${fmtWA(r.notelp)}</span>` : fmtWA(r.notelp)}</td>
     <td><div class="td-wrap" title="${escH(r.alamat)}">${escH(r.alamat)||'—'}</div></td>
     <td><div class="td-wrap-sm">${escH(r.kelurahan)||'—'}</div></td>
@@ -1129,7 +1136,10 @@ async function openMengantar() {
           ${d.hold ? `<div style="font-size:11px;opacity:.8;margin-top:2px">Kalau nggak dicentang, order ini dilewati dan resinya nggak dibikin.</div>` : ''}` : ''}
         </div>`;
 
-      return `<div class="mng-preview-item${d && (d.hold || d.overrideAt) ? ' mng-dup-hold' : ''}" data-order-id="${p.orderId}">
+      const tahanHtml = !p.ditahan ? '' : `
+        <div class="mng-dup mng-dup-red"><b>⏸️ Order ditahan</b>: ${escH(p.ditahan.alasan || '')}. Order ini dilewati, resinya tidak dibikin.</div>`;
+
+      return `<div class="mng-preview-item${(d && (d.hold || d.overrideAt)) || p.ditahan ? ' mng-dup-hold' : ''}" data-order-id="${p.orderId}">
         <div class="mng-pv-head">
           <span style="font-size:15px">${p.metode?.toLowerCase() === 'cod' ? '📦' : '💳'}</span>
           <span class="mng-pv-name">${escH(p.nama)}</span>
@@ -1156,6 +1166,7 @@ async function openMengantar() {
             <div id="dest-results-${p.orderId}" style="margin-top:6px;max-height:150px;overflow-y:auto"></div>
           </div>
         </div>
+        ${tahanHtml}
         ${dupHtml}
       </div>`;
     }).join('');
@@ -1308,9 +1319,9 @@ async function submitMengantar() {
 
     const results = json.results || [];
     const sukses  = results.filter(r => r.success);
-    const ditahan = results.filter(r => r.dup_hold);
+    const ditahan = results.filter(r => r.dup_hold || r.ditahan);
     const belum   = results.filter(r => r.not_processed);
-    const gagal   = results.filter(r => !r.success && !r.dup_hold && !r.not_processed);
+    const gagal   = results.filter(r => !r.success && !r.dup_hold && !r.ditahan && !r.not_processed);
     const notifTotal = json.notif?.total || 0;
 
     // Ambil nama customer untuk tiap orderId
@@ -1321,13 +1332,13 @@ async function submitMengantar() {
     const resultHtml = results.map(r => {
       const row = rowMap[r.orderId] || {};
       return `<div class="mng-result-item">
-        <span class="mng-icon">${r.success ? '✅' : r.dup_hold ? '⏸️' : r.not_processed ? '⏭️' : '❌'}</span>
+        <span class="mng-icon">${r.success ? '✅' : r.dup_hold || r.ditahan ? '⏸️' : r.not_processed ? '⏭️' : '❌'}</span>
         <div>
           <div class="mng-result-name">${escH(row.nama || r.orderId || '-')}</div>
           <div class="mng-result-sub">${r.kurir} · ${escH(row.kecamatan || '')}${row.kabupaten ? ', ' + escH(row.kabupaten) : ''}</div>
           ${r.success
             ? `<div class="mng-resi">${r.cnote_no ? 'Resi: ' + r.cnote_no : 'Order dibuat (resi menyusul)'}${r.unpaid ? ' · ⚠️ Unpaid (saldo kurang)' : ''}</div>`
-            : r.dup_hold || r.not_processed
+            : r.dup_hold || r.ditahan || r.not_processed
               ? `<div class="mng-error">${escH(r.error || 'Ditahan, kemungkinan dobel')}</div>`
               : `<div class="mng-error">Gagal: ${escH(r.error || '-')}</div>`
           }
@@ -1337,7 +1348,7 @@ async function submitMengantar() {
 
     document.getElementById('mng-modal-body').innerHTML = `
       <div class="mng-summary" style="${gagal.length ? 'border-color:rgba(220,38,38,.3);background:rgba(220,38,38,.04)' : ''}">
-        ✅ <b>${sukses.length} order berhasil</b>${gagal.length ? ` · ❌ <b>${gagal.length} gagal</b>` : ''} dikirim ke Mengantar${ditahan.length ? ` · ⏸️ <b>${ditahan.length} ditahan</b> (kemungkinan dobel)` : ''}${belum.length ? ` · ⏭️ <b>${belum.length} belum diproses</b> (waktu habis, kirim lagi khusus order itu)` : ''}
+        ✅ <b>${sukses.length} order berhasil</b>${gagal.length ? ` · ❌ <b>${gagal.length} gagal</b>` : ''} dikirim ke Mengantar${ditahan.length ? ` · ⏸️ <b>${ditahan.length} ditahan</b> (dobel / paket lama belum beres)` : ''}${belum.length ? ` · ⏭️ <b>${belum.length} belum diproses</b> (waktu habis, kirim lagi khusus order itu)` : ''}
       </div>
       ${notifTotal ? `<div style="font-size:12px;color:var(--text-2);margin:8px 0 4px">📲 WA resi lagi dikirim ke ${notifTotal} customer satu per satu (sekitar 10 detik per customer). Popup ini boleh ditutup.</div>` : ''}
       ${resultHtml}

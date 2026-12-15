@@ -14,9 +14,10 @@ function isNoCOD(ongkir) {
 }
 
 /** Aturan keras untuk system prompt. totalTF opsional (angka) supaya AI pakai angka yang benar. */
-function buildNoCODRule(ongkir) {
+function buildNoCODRule(ongkir, { blacklist = false } = {}) {
   const fmt = n => `Rp ${Number(n || 0).toLocaleString('id-ID')}`;
   const tf = Number(ongkir?.totalTransfer) > 0 ? ` Total Transfer saat ini ${fmt(ongkir.totalTransfer)} via ${ongkir.ekspedisi || 'kurir'}.` : '';
+  if (blacklist || ongkir?.cod_blacklist) return buildBlacklistRule(tf);
   return `\n\n[SISTEM - WILAYAH TANPA COD — ATURAN PALING PENTING, MENGALAHKAN SEMUA ATURAN LAIN]
 Wilayah customer ini TIDAK BISA COD (semua kurir ke sana tidak support COD). Pembayaran HANYA Transfer.${tf}
 - DILARANG menawarkan COD, menulis total/harga COD, atau bertanya "COD atau transfer?" / "transfer atau COD?" di pesan manapun sampai percakapan selesai — termasuk saat customer ganti kurir, ganti jumlah, atau tanya ulang harga.
@@ -25,6 +26,26 @@ Wilayah customer ini TIDAK BISA COD (semua kurir ke sana tidak support COD). Pem
 - Kalau customer minta / tanya COD → jawab jujur singkat bahwa COD belum tersedia untuk wilayahnya, lalu langsung ajak lanjut Transfer (sebut keamanan transfer & garansi dari data produk kalau ada). JANGAN janji COD bisa diusahakan.
 - Kalau customer setuju order → metode="Transfer" di [ORDER_DATA]. JANGAN pernah tulis metode="COD".
 - Jangan menyinggung COD sama sekali kalau customer tidak membahasnya.`;
+}
+
+/**
+ * Nomor customer pernah RTS (paket COD ditolak/kembali) → COD dimatikan untuk semua produk.
+ * Alasan ini internal: JANGAN disebut ke customer, dan jangan menyalahkan wilayah.
+ */
+const PESAN_TF_SAJA = 'Untuk pesanan kali ini pembayarannya via Transfer dulu ya kak 🙏';
+function buildBlacklistRule(tf = '') {
+  return `\n\n[SISTEM - PEMBAYARAN HANYA TRANSFER — ATURAN PALING PENTING, MENGALAHKAN SEMUA ATURAN LAIN]
+Untuk customer ini pembayaran HANYA Transfer, COD tidak tersedia (keputusan internal toko).${tf}
+- DILARANG menawarkan COD, menulis total/harga COD, atau bertanya "COD atau transfer?" di pesan manapun sampai percakapan selesai.
+- Semua total yang kamu sebut HANYA total Transfer. Abaikan angka COD dari data manapun.
+- Kalau customer minta / tanya COD → jawab singkat dan sopan: "${PESAN_TF_SAJA}", lalu ajak lanjut Transfer (sebut keamanan transfer & garansi dari data produk kalau ada). JANGAN sebut alasannya, JANGAN bilang wilayahnya tidak bisa COD, JANGAN singgung paket sebelumnya yang kembali, JANGAN janji COD bisa diusahakan.
+- Kalau customer setuju order → metode="Transfer" di [ORDER_DATA]. JANGAN pernah tulis metode="COD".
+- Jangan menyinggung COD sama sekali kalau customer tidak membahasnya.`;
+}
+
+/** Kalimat pembuka saat COD ditolak: nomor blacklist tidak disebut alasan wilayah. */
+function awalanTanpaCOD(blacklist) {
+  return blacklist ? PESAN_TF_SAJA : 'Mohon maaf kak, untuk wilayah kakak belum tersedia pengiriman COD 🙏';
 }
 
 // Kalimat yang menyebut COD tapi berupa penolakan/penjelasan ("COD belum tersedia") — boleh.
@@ -97,9 +118,9 @@ async function bersihkanTawaranCOD(reply, ongkir, { aiKey, aiBase, aiFallback, c
     try {
       const { callClaude } = require('./ai');
       const sys = `Kamu editor pesan WhatsApp CS toko. Tulis ulang pesan dari user dengan gaya, bahasa, dan isi yang SAMA, KECUALI:
-- Wilayah customer TIDAK BISA COD. Hapus semua tawaran COD, total/harga COD, dan pertanyaan "COD atau transfer?".
+${ongkir?.cod_blacklist ? '- Customer ini hanya boleh bayar Transfer (alasan internal, JANGAN disebut, JANGAN bilang soal wilayah).' : '- Wilayah customer TIDAK BISA COD.'} Hapus semua tawaran COD, total/harga COD, dan pertanyaan "COD atau transfer?".
 - Kalau pesan menanyakan metode bayar, ganti dengan ajakan lanjut Transfer.
-- Boleh tetap bilang COD belum tersedia untuk wilayahnya kalau pesan aslinya membahas itu.
+- ${ongkir?.cod_blacklist ? `Kalau pesan aslinya membahas COD, ganti dengan: "${PESAN_TF_SAJA}"` : 'Boleh tetap bilang COD belum tersedia untuk wilayahnya kalau pesan aslinya membahas itu.'}
 - Jangan ubah angka Transfer, jangan tambah angka baru.${Number(ongkir?.totalTransfer) > 0 ? ` Total Transfer yang benar: ${fmt(ongkir.totalTransfer)}.` : ''}
 Output HANYA pesan hasil tulis ulang, tanpa penjelasan.`;
       const timeout = new Promise(r => setTimeout(() => r(''), timeoutMs));
@@ -115,11 +136,13 @@ Output HANYA pesan hasil tulis ulang, tanpa penjelasan.`;
   }
   if (!hasil || cariTawaranCOD(hasil).length) hasil = buangTawaranCOD(hasil || reply);
   if (!hasil) {
+    const awalan = ongkir?.cod_blacklist ? PESAN_TF_SAJA : 'Untuk wilayah kakak pembayarannya via Transfer ya kak 🙏';
     hasil = Number(ongkir?.totalTransfer) > 0
-      ? `Untuk wilayah kakak pembayarannya via Transfer ya kak 🙏 Totalnya ${fmt(ongkir.totalTransfer)}. Lanjut via Transfer ya kak? 😊`
-      : `Untuk wilayah kakak pembayarannya via Transfer ya kak 🙏 Lanjut via Transfer ya kak? 😊`;
+      ? `${awalan} Totalnya ${fmt(ongkir.totalTransfer)}. Lanjut via Transfer ya kak? 😊`
+      : `${awalan} Lanjut via Transfer ya kak? 😊`;
   }
   return hasil;
 }
 
-module.exports = { isNoCOD, buildNoCODRule, cariTawaranCOD, buangTawaranCOD, barisKurirTF, bersihkanTawaranCOD };
+module.exports = {
+  buildBlacklistRule, PESAN_TF_SAJA, awalanTanpaCOD, isNoCOD, buildNoCODRule, cariTawaranCOD, buangTawaranCOD, barisKurirTF, bersihkanTawaranCOD };

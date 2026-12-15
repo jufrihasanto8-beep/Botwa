@@ -39,6 +39,7 @@ const { isNoCOD, cariTawaranCOD, buangTawaranCOD } = require('./_lib/no-cod');
 const { saranStr } = require('./_lib/wilayah-matcher');
 // FU repeat order (customer yang barangnya sudah sampai): semua aturannya di _lib/followup-repeat.js
 const { jalankanRepeatFU, isRepeatFUEnabled } = require('./_lib/followup-repeat');
+const { prosesTahanCron } = require('./_lib/tahan-order');
 
 const MAX_PER_PRODUCT = 3;   // max FU per produk per 5 menit
 const MAX_FU_DAYS     = 3;   // stop FU setelah 3 hari tanpa response
@@ -207,7 +208,9 @@ async function generateAIFollowup(messages, namaKak, namaProduk, csNama, isLast 
 - Ongkir via ${ongkir.ekspedisi || 'kurir'}: ${fmt(ongkir.ongkirPromo ?? ongkir.ongkirAsli)}
 - Total Transfer: ${fmt(totalTF)}
 ${codOff
-  ? '- Wilayah ini TIDAK BISA COD. Pembayaran hanya Transfer. DILARANG menyebut atau menawarkan COD.'
+  ? (ongkir.cod_blacklist
+    ? '- Customer ini hanya bisa bayar Transfer (alasan internal, JANGAN disebut, JANGAN bilang soal wilayah). DILARANG menyebut atau menawarkan COD.'
+    : '- Wilayah ini TIDAK BISA COD. Pembayaran hanya Transfer. DILARANG menyebut atau menawarkan COD.')
   : `- Total COD: ${fmt(totalCOD)}`}`;
   }
 
@@ -333,15 +336,17 @@ async function kirimFollowup(conv, customer, namaProduk, csNama, schedule, now, 
   if (ongkir && !state.metode_bayar && !state.awaiting_order_confirm) {
     const fmt = n => `Rp ${Number(n||0).toLocaleString('id-ID')}`;
     const { totalTF, totalCOD, codOff } = hitungTotalFollowup(ongkir, state, product); // codOff = area tanpa kurir COD
+    // Nomor diblacklist COD (pernah RTS) → jangan salahkan area
+    const viaTF = (state.cod_blacklist || ongkir.cod_blacklist) ? 'Untuk pesanan ini pembayarannya via transfer' : 'Untuk area kakak pembayarannya via transfer';
     if (codOff && totalTF > 0) {
       // Area tidak support COD: sebut total transfer saja, jangan tawarkan COD.
       message = hariIni <= 1
-        ? `${panggilan}, pesanannya jadi kami proses? 😊\n\nTotal transfer: 💳 ${fmt(totalTF)}\n\nUntuk area kakak pembayarannya via transfer ya kak 🙏`
-        : `${panggilan}, kemarin totalnya sudah kami hitung ya 😊\n\nTotal transfer: 💳 ${fmt(totalTF)}\n\nMasih jadi order kak? Untuk area kakak pembayarannya via transfer ya 🙏`;
+        ? `${panggilan}, pesanannya jadi kami proses? 😊\n\nTotal transfer: 💳 ${fmt(totalTF)}\n\n${viaTF} ya kak 🙏`
+        : `${panggilan}, kemarin totalnya sudah kami hitung ya 😊\n\nTotal transfer: 💳 ${fmt(totalTF)}\n\nMasih jadi order kak? ${viaTF} ya 🙏`;
     } else if (codOff) {
       message = hariIni <= 1
-        ? `${panggilan}, pesanannya jadi kami proses? 😊\n\nUntuk area kakak pembayarannya via transfer ya kak 🙏`
-        : `${panggilan}, kemarin ongkirnya sudah kami hitung ya 😊\n\nMasih jadi order kak? Untuk area kakak pembayarannya via transfer ya 🙏`;
+        ? `${panggilan}, pesanannya jadi kami proses? 😊\n\n${viaTF} ya kak 🙏`
+        : `${panggilan}, kemarin ongkirnya sudah kami hitung ya 😊\n\nMasih jadi order kak? ${viaTF} ya 🙏`;
       console.warn(`[stage-fu] conv ${conv.id}: total tidak bisa dihitung, kirim tanpa nominal`);
     } else if (totalTF > 0 && totalCOD > 0) {
       message = hariIni <= 1
@@ -515,6 +520,19 @@ module.exports = async function handler(req, res) {
     }
     const activeProductFilter = `&product_id=in.(${activeProductIds.join(',')})`;
     console.log(`[followup] ${activeProductIds.length} produk aktif`);
+
+    // ═══════════════════════════════════════════════════
+    //  0. Order ditahan (paket lama nomor+SKU sama): tanya pembeli kalau paket lama
+    //     sudah sampai (08.00-20.59 WIB), batalkan kalau 3 hari tidak dibalas,
+    //     kabari grup CS untuk order ditahan yang belum dikabari. Klaim atomik
+    //     (ditahan_tanya_at / ditahan_notif_at) → aman kalau endpoint dipanggil dobel.
+    // ═══════════════════════════════════════════════════
+    try {
+      const t = await prosesTahanCron({ isTimeUp, bolehTanya: jamWIB >= 8 && jamWIB < 21 });
+      if (t.ditanya || t.dibatalkan || t.notif) details.push({ type: 'order_ditahan', ...t });
+    } catch (e) {
+      console.error('[tahan] cron error:', e.message);
+    }
 
     // Preview FU repeat order (tidak kirim apa pun, tidak jalankan FU lain)
     if (req.query?.repeat_preview) {

@@ -6,6 +6,7 @@ const SUPABASE_URL        = process.env.SUPABASE_URL;
 const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY;
 const CRON_SECRET          = process.env.CRON_SECRET;
 const { cekRepeatOrder, labelRepeat, stateSetelahOrder } = require('./_lib/repeat-order');
+const { sedangDitahan, setelahOrderMasuk, orderBaruSamaChat, skemaTahanAda, alasanDariError, buangKolomTahan } = require('./_lib/tahan-order');
 
 const sbH = {
   'Content-Type': 'application/json',
@@ -380,11 +381,17 @@ if (body.userId && body.table === 'users_template' && body.payload) {
       // ── Guard anti-double: kalau orders_new + ada conversation_id, cek dulu ──
       // Kunci hanya kalau order sebelumnya di chat ini masih jalan (pending/dikirim).
       // Order lama sudah beres (selesai/cancel/retur) → boleh closing lagi, label Repeat Order.
+      // Aturan baru (Alam 15 Des): order kedua saat paket lama masih jalan TIDAK ditolak,
+      // tetap masuk lalu ditahan database (tidak bisa dapat resi). Yang ditolak hanya klik dobel.
       let cekRepeat = null;
       if (table === 'orders_new' && (payload?.conversation_id || payload?.customer_id)) {
         cekRepeat = await cekRepeatOrder(payload.conversation_id || null, payload.customer_id || null);
-        if (payload?.conversation_id && cekRepeat.masihJalan) {
+        if (payload?.conversation_id && cekRepeat.masihJalan && !(await skemaTahanAda())) {
+          // Migration tahan order belum jalan → perilaku lama
           return res.status(409).json({ ok: false, error: 'Order sebelumnya di percakapan ini masih jalan (belum selesai) — tidak bisa double closing' });
+        }
+        if (payload?.conversation_id && await orderBaruSamaChat(payload.conversation_id, 2)) {
+          return res.status(409).json({ ok: false, error: 'Order untuk percakapan ini baru saja dibuat (kurang dari 2 menit lalu). Cek daftar order dulu.' });
         }
       }
       // ── Guard TF: closing manual Transfer belum di-ACC finance → jangan bikin order dulu ──
@@ -409,8 +416,12 @@ if (body.userId && body.table === 'users_template' && body.payload) {
           return res.status(200).json({ ok: true, pending_qc: true, has_pending_qc: pendingQC.length > 0, data: null });
         }
       }
-      const payloadFinal = table === 'orders_new' ? labelRepeat(payload, cekRepeat) : payload;
+      const payloadFinal = table === 'orders_new' ? labelRepeat(buangKolomTahan(payload), cekRepeat) : payload;
       data = await sbReq('POST', table, payloadFinal);
+      // Order ditahan (paket lama nomor+SKU sama masih jalan / nomor RTS bayar COD) → kabari grup CS
+      if (table === 'orders_new' && sedangDitahan(data?.[0])) {
+        await setelahOrderMasuk(data[0]).catch(e => console.error('[closing-manual] notif tahan gagal:', e.message));
+      }
       // Kalau ada convPatch sekaligus (closing manual), patch conversations juga
       if (convId && convPatch) {
         const newOrderId = table === 'orders_new' ? data?.[0]?.id : null;
@@ -431,7 +442,8 @@ if (body.userId && body.table === 'users_template' && body.payload) {
       }
     } else if (action === 'update') {
       if (!id) return res.status(400).json({ error: 'id wajib untuk update' });
-      data = await sbReq('PATCH', `${table}?id=eq.${id}&user_id=eq.${userId}`, payload);
+      data = await sbReq('PATCH', `${table}?id=eq.${id}&user_id=eq.${userId}`,
+        table === 'orders_new' ? buangKolomTahan(payload) : payload);
     } else if (action === 'delete') {
       if (!id) return res.status(400).json({ error: 'id wajib untuk delete' });
       await sbReq('DELETE', `${table}?id=eq.${id}&user_id=eq.${userId}`);
@@ -441,6 +453,10 @@ if (body.userId && body.table === 'users_template' && body.payload) {
     }
     return res.status(200).json({ ok: true, data });
   } catch(e) {
+    const alasanTahan = alasanDariError(e.message);
+    if (alasanTahan) return res.status(409).json({ ok: false, ditahan: true, error: `Order ditahan, tidak bisa dikirim: ${alasanTahan}` });
     return res.status(500).json({ error: e.message });
   }
 };
+
+// Kolom tahan hanya diatur database & api/_lib/tahan-order.js, bukan dari dashboard
