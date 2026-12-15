@@ -37,6 +37,8 @@ const CRON_SECRET         = process.env.CRON_SECRET;
 const ANTHROPIC_KEY       = process.env.ANTHROPIC_KEY;
 const { isNoCOD, cariTawaranCOD, buangTawaranCOD } = require('./_lib/no-cod');
 const { saranStr } = require('./_lib/wilayah-matcher');
+// FU repeat order (customer yang barangnya sudah sampai): semua aturannya di _lib/followup-repeat.js
+const { jalankanRepeatFU, isRepeatFUEnabled } = require('./_lib/followup-repeat');
 
 const MAX_PER_PRODUCT = 3;   // max FU per produk per 5 menit
 const MAX_FU_DAYS     = 3;   // stop FU setelah 3 hari tanpa response
@@ -467,6 +469,12 @@ async function kirimFollowup(conv, customer, namaProduk, csNama, schedule, now, 
 // ══════════════════════════════════════════════════════════
 //  MAIN HANDLER — Cron tiap 5 menit
 // ══════════════════════════════════════════════════════════
+// FU Repeat Order → lihat api/_lib/followup-repeat.js (CONFIG di atas file itu).
+const repeatFUDeps = {
+  kirimWA: (sessionId, jid, pesan, convId) => queueWA(sessionId, jid, pesan, null, null, convId),
+  getWaSession,
+};
+
 module.exports = async function handler(req, res) {
   const authHeader = req.headers['authorization'] || '';
   const isManual   = req.method === 'GET' && req.query?.secret === CRON_SECRET;
@@ -507,6 +515,12 @@ module.exports = async function handler(req, res) {
     }
     const activeProductFilter = `&product_id=in.(${activeProductIds.join(',')})`;
     console.log(`[followup] ${activeProductIds.length} produk aktif`);
+
+    // Preview FU repeat order (tidak kirim apa pun, tidak jalankan FU lain)
+    if (req.query?.repeat_preview) {
+      const preview = await jalankanRepeatFU({ now, jamWIB, todayWIB, activeProductIds, preview: true, isTimeUp, ...repeatFUDeps });
+      return res.status(200).json({ ok: true, repeat_fu_enabled: isRepeatFUEnabled(), preview });
+    }
 
     // ═══════════════════════════════════════════════════
     //  BAGIAN 1 (Greeting): Dipindah ke VPS worker memory (timer 3 menit)
@@ -714,6 +728,19 @@ module.exports = async function handler(req, res) {
         }
       } catch (e) {
         console.error('[fu-bermasalah] Error:', e.message);
+      }
+    }
+
+    // ═══════════════════════════════════════════════════
+    //  5. FU Repeat Order (MATI default — REPEAT_FU_ENABLED=true untuk nyalain)
+    // ═══════════════════════════════════════════════════
+    if (isRepeatFUEnabled() && !isTimeUp()) {
+      try {
+        const r = await jalankanRepeatFU({ now, jamWIB, todayWIB, activeProductIds, isTimeUp, ...repeatFUDeps });
+        totalSent += r.terkirim;
+        if (r.terkirim) details.push({ type: 'fu_repeat', sent: r.terkirim });
+      } catch (e) {
+        console.error('[fu-repeat] Error:', e.message);
       }
     }
 

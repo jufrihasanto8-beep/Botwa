@@ -519,7 +519,11 @@ body.light .spin-add-btn{background:rgba(5,150,105,.08)!important;border-color:r
             <input type="number" id="f-berat" placeholder="500" value="500">
             <small style="color:#64748b;font-size:10px;margin-top:2px;">Untuk kalkulasi ongkir. Default: 500g</small>
           </div>
-          <div></div>
+          <div class="form-group">
+            <label>Masa Pakai per pcs (hari)</label>
+            <input type="number" id="f-masa-pakai" placeholder="14" min="1" max="365">
+            <small style="color:#64748b;font-size:10px;margin-top:2px;">1 pcs habis berapa hari. Beli 2 pcs = 2× masa pakai. Untuk ajak repeat order pas mau habis.</small>
+          </div>
         </div>
         <div class="form-group">
           <label>Cara Pakai</label>
@@ -1228,6 +1232,7 @@ function openAdd() {
   loadBundling([]);
   document.getElementById('f-aktif').value = 'true';
   document.getElementById('f-berat').value = '500';
+  document.getElementById('f-masa-pakai').value = '';
   document.getElementById('f-cara-pakai').value = '';
   document.getElementById('f-asal-pengiriman').value = '';
   document.getElementById('f-advertiser').value = '';
@@ -1272,6 +1277,7 @@ async function openEdit(id) {
   document.getElementById('f-aktif').value = String(p.aktif);
   loadBundling(p.harga_bundling || []);
   document.getElementById('f-berat').value = p.berat_gram || 500;
+  document.getElementById('f-masa-pakai').value = p.masa_pakai_hari || '';
   document.getElementById('f-cara-pakai').value = p.cara_pakai || '';
   document.getElementById('f-asal-pengiriman').value = p.asal_pengiriman || '';
   document.getElementById('f-advertiser').value = p.advertiser || '';
@@ -1472,6 +1478,16 @@ async function saveProduk() {
     spin_prizes: getSpinPrizesData(),
     spin_cycle: parseInt(document.getElementById('f-spin-cycle').value) || 2000,
   };
+
+  // Masa pakai per pcs: hanya dikirim kalau kolomnya sudah ada di database
+  // (kalau migration belum dijalankan, simpan produk tetap jalan seperti biasa).
+  const masaPakaiVal = parseInt(document.getElementById('f-masa-pakai').value);
+  const kolomMasaPakaiAda = allProducts.some(x => 'masa_pakai_hari' in x);
+  if (kolomMasaPakaiAda) {
+    payload.masa_pakai_hari = masaPakaiVal > 0 ? Math.min(masaPakaiVal, 365) : null;
+  } else if (masaPakaiVal > 0) {
+    toast('Masa pakai belum bisa disimpan: kolom masa_pakai_hari belum ada di database', 'error');
+  }
 
   try {
     let productId = editId;
