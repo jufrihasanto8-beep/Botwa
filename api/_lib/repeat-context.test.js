@@ -1,6 +1,7 @@
 // Tes lib repeat-context (tanpa DB). Jalankan: node api/_lib/repeat-context.test.js
 const assert = require('assert');
 const R = require('./repeat-context');
+const F = require('./followup-repeat');
 
 const now = new Date('2026-12-15T03:00:00Z');
 const hariLalu = n => new Date(now.getTime() - n * 864e5).toISOString();
@@ -110,24 +111,24 @@ t('produk: varian nama advertiser dianggap sama, beda produk tetap beda', () => 
 
 t('FU: cek_pakai hari 3–5, sekali saja', () => {
   const c = R.susunKonteks([orderSampai({ sampai_at: hariLalu(4) })], { now });
-  assert.strictEqual(R.stageFUJatuhTempo(c, {}), 'cek_pakai');
-  assert.strictEqual(R.stageFUJatuhTempo(c, { cek_pakai: '2026-12-14' }), null);
+  assert.strictEqual(F.stageFUJatuhTempo(c, {}), 'cek_pakai');
+  assert.strictEqual(F.stageFUJatuhTempo(c, { cek_pakai: '2026-12-14' }), null);
   const c2 = R.susunKonteks([orderSampai({ sampai_at: hariLalu(8) })], { now });
-  assert.strictEqual(R.stageFUJatuhTempo(c2, {}), null);
+  assert.strictEqual(F.stageFUJatuhTempo(c2, {}), null);
 });
 
 t('FU: mau_habis menjelang perkiraan habis, sekali saja', () => {
   const c = R.susunKonteks([orderSampai({ qty: 1, sampai_at: hariLalu(26) })], { now }); // habis hari 30
-  assert.strictEqual(R.stageFUJatuhTempo(c, {}), 'mau_habis');
-  assert.strictEqual(R.stageFUJatuhTempo(c, { mau_habis: '2026-12-14' }), null);
+  assert.strictEqual(F.stageFUJatuhTempo(c, {}), 'mau_habis');
+  assert.strictEqual(F.stageFUJatuhTempo(c, { mau_habis: '2026-12-14' }), null);
   const lewat = R.susunKonteks([orderSampai({ qty: 1, sampai_at: hariLalu(40) })], { now });
-  assert.strictEqual(R.stageFUJatuhTempo(lewat, {}), null);
+  assert.strictEqual(F.stageFUJatuhTempo(lewat, {}), null);
 });
 
 t('FU: template terisi nama & produk, tanpa harga/diskon', () => {
   const c = R.susunKonteks([orderSampai()], { now });
-  for (const st of R.FU_STAGES) {
-    const m = R.isiTemplateFU(st, c);
+  for (const st of F.FU_STAGES) {
+    const m = F.isiTemplateFU(st, c);
     assert.ok(m.includes('Kak Asiong'));
     assert.ok(m.includes('Serum Notelli'));
     assert.ok(!/diskon|potongan|promo|gratis|rp\s?\d/i.test(m), `template ${st} tidak boleh ada harga/diskon`);
@@ -136,9 +137,9 @@ t('FU: template terisi nama & produk, tanpa harga/diskon', () => {
 
 t('FU: mati default', () => {
   delete process.env.REPEAT_FU_ENABLED;
-  assert.strictEqual(R.isRepeatFUEnabled(), false);
+  assert.strictEqual(F.isRepeatFUEnabled(), false);
   process.env.REPEAT_FU_ENABLED = 'true';
-  assert.strictEqual(R.isRepeatFUEnabled(), true);
+  assert.strictEqual(F.isRepeatFUEnabled(), true);
   delete process.env.REPEAT_FU_ENABLED;
 });
 
@@ -171,26 +172,26 @@ t('FU dengan masa pakai 14 hari: cek_pakai lalu mau_habis', () => {
   const mp = { p1: 14 };
   // 1 pcs: habis hari 14, jendela mau habis 4 hari → mau_habis mulai hari 10
   const h4 = R.susunKonteks([orderSampai({ qty: 1, sampai_at: hariLalu(4) })], { now, masaPakai: mp });
-  assert.strictEqual(R.stageFUJatuhTempo(h4, {}), 'cek_pakai');
+  assert.strictEqual(F.stageFUJatuhTempo(h4, {}), 'cek_pakai');
   const h9 = R.susunKonteks([orderSampai({ qty: 1, sampai_at: hariLalu(9) })], { now, masaPakai: mp });
-  assert.strictEqual(R.stageFUJatuhTempo(h9, { cek_pakai: 'x' }), null);
+  assert.strictEqual(F.stageFUJatuhTempo(h9, { cek_pakai: 'x' }), null);
   const h10 = R.susunKonteks([orderSampai({ qty: 1, sampai_at: hariLalu(10) })], { now, masaPakai: mp });
   assert.strictEqual(h10.fase, 'mau_habis');
-  assert.strictEqual(R.stageFUJatuhTempo(h10, { cek_pakai: 'x' }), 'mau_habis');
+  assert.strictEqual(F.stageFUJatuhTempo(h10, { cek_pakai: 'x' }), 'mau_habis');
   const h22 = R.susunKonteks([orderSampai({ qty: 1, sampai_at: hariLalu(22) })], { now, masaPakai: mp });
-  assert.strictEqual(R.stageFUJatuhTempo(h22, {}), null); // lewat 8 hari dari habis
+  assert.strictEqual(F.stageFUJatuhTempo(h22, {}), null); // lewat 8 hari dari habis
   // 2 pcs: habis hari 28 → hari 23 belum, hari 24 masuk mau_habis (jendela 5)
   const d23 = R.susunKonteks([orderSampai({ sampai_at: hariLalu(22) })], { now, masaPakai: mp });
-  assert.strictEqual(R.stageFUJatuhTempo(d23, { cek_pakai: 'x' }), null);
+  assert.strictEqual(F.stageFUJatuhTempo(d23, { cek_pakai: 'x' }), null);
   const d24 = R.susunKonteks([orderSampai({ sampai_at: hariLalu(23) })], { now, masaPakai: mp });
-  assert.strictEqual(R.stageFUJatuhTempo(d24, { cek_pakai: 'x' }), 'mau_habis');
+  assert.strictEqual(F.stageFUJatuhTempo(d24, { cek_pakai: 'x' }), 'mau_habis');
 });
 
 t('masa pakai pendek: tidak dapat 2 pesan berdekatan', () => {
   // 7 hari/pcs, 1 pcs: hari ke-5 sudah masuk jendela mau_habis → yang dikirim mau_habis, bukan cek_pakai
   const c = R.susunKonteks([orderSampai({ qty: 1, sampai_at: hariLalu(5) })], { now, masaPakai: { p1: 7 } });
-  assert.strictEqual(R.stageFUJatuhTempo(c, {}), 'mau_habis');
-  assert.strictEqual(R.stageFUJatuhTempo(c, { mau_habis: 'x' }), null);
+  assert.strictEqual(F.stageFUJatuhTempo(c, {}), 'mau_habis');
+  assert.strictEqual(F.stageFUJatuhTempo(c, { mau_habis: 'x' }), null);
 });
 
 t('prompt sebut perkiraan habis hanya kalau dari produk', () => {

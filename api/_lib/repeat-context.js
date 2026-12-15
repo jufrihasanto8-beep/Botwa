@@ -3,15 +3,15 @@
  *
  * Pelengkap PR #24 (api/_lib/repeat-order.js: buka kunci closing, label Repeat Order,
  * isi ulang alamat). File ini TIDAK mengurus itu, hanya cara melayani customer lama
- * setelah barang sampai + follow-up proaktif.
+ * setelah barang sampai (prompt chat) + hitung fase/perkiraan habis.
  *
  * Dipakai di 2 tempat:
  *  1. webhook-baileys.js → kalau customer lama chat lagi, tambahin bagian prompt
  *     "customer lama": tanya kabar pemakaian, jawab cara pakai, ajak repeat
  *     pakai harga/paket yang sudah ada, konfirmasi alamat lama.
- *  2. followup.js → follow-up proaktif setelah barang sampai (cek pemakaian &
- *     menjelang habis). MATI secara default, nyala hanya kalau env
- *     REPEAT_FU_ENABLED=true di Vercel.
+ *  2. followup-repeat.js → follow-up proaktif setelah barang sampai pakai
+ *     susunKonteks/ambilMasaPakai dari file ini. Aturan FU-nya (template,
+ *     jadwal, akun, kirim) semua di followup-repeat.js.
  *
  * Aturan Alam: tidak ada janji harga/diskon/bonus baru. Hanya harga & paket
  * yang tertulis di produk.
@@ -247,50 +247,6 @@ function buildRepeatPrompt(ctx, product = null, opts = {}) {
   return p;
 }
 
-// ── Template follow-up proaktif (MATI default) ───────────
-//
-// Alam review dulu kata-katanya. Placeholder: {kak} {produk}
-const FU_TEMPLATES = {
-  // 3–5 hari setelah sampai: cek pemakaian, TANPA jualan
-  cek_pakai: `Halo {kak} 😊 Paket {produk}-nya sudah sampai beberapa hari lalu ya. Sudah mulai dipakai belum kak? Kalau ada yang mau ditanyakan soal cara pakainya, langsung chat aja ya 🙏`,
-  // Menjelang perkiraan habis: ajak lanjut, tanpa janji harga/diskon baru
-  mau_habis: `Halo {kak} 😊 Gimana pemakaian {produk}-nya sejauh ini? Kalau dipakai rutin, biasanya sebentar lagi mau habis nih kak. Kalau mau lanjut supaya pemakaiannya nggak putus, kabari aja ya, nanti aku bantu kirim ke alamat yang sama 🙏`,
-};
-
-const FU_STAGES = ['cek_pakai', 'mau_habis'];
-
-/**
- * Tentukan stage FU proaktif yang jatuh tempo untuk 1 order sampai.
- * @param ctx  konteks (hariSejakSampai, sisaHari)
- * @param sudahTerkirim  object {cek_pakai: ts, mau_habis: ts} dari conv.state.repeat_fu
- * @return 'cek_pakai' | 'mau_habis' | null
- */
-function stageFUJatuhTempo(ctx, sudahTerkirim = {}) {
-  if (!ctx || ctx.hariSejakSampai == null) return null;
-  const sent = sudahTerkirim || {};
-  // mau_habis: mulai beberapa hari sebelum perkiraan habis (maks 5, ikut panjang pemakaian) s/d 7 hari sesudahnya
-  const jendela = Math.min(5, ctx.jendelaMauHabis ?? jendelaMauHabis(ctx.perkiraanHabis));
-  const masukMauHabis = ctx.sisaHari != null && ctx.sisaHari <= jendela;
-  if (!sent.mau_habis && masukMauHabis && ctx.sisaHari >= -7) return 'mau_habis';
-  // cek_pakai: hari ke-3 s/d ke-5 setelah sampai, hanya kalau belum masuk jendela mau_habis
-  // (produk dengan masa pakai pendek langsung ke mau_habis, tidak dapat 2 pesan berdekatan)
-  if (!sent.cek_pakai && !masukMauHabis && ctx.hariSejakSampai >= 3 && ctx.hariSejakSampai <= 5) return 'cek_pakai';
-  return null;
-}
-
-function isiTemplateFU(stage, ctx) {
-  const tpl = FU_TEMPLATES[stage];
-  if (!tpl) return null;
-  const panggil = namaPanggilan(ctx?.nama);
-  return tpl
-    .replace(/\{kak\}/g, panggil ? `Kak ${panggil}` : 'Kak')
-    .replace(/\{produk\}/g, ctx?.produkNama || 'produk');
-}
-
-function isRepeatFUEnabled() {
-  return String(process.env.REPEAT_FU_ENABLED || '').toLowerCase() === 'true';
-}
-
 // ── Akses DB ─────────────────────────────────────────────
 
 const ORDER_SELECT = 'id,product_id,product_nama,qty,metode,total,alamat,customer_nama,status,sampai,sampai_at,updated_at,created_at,conversation_id';
@@ -337,8 +293,6 @@ module.exports = {
   masaPakaiProduk,
   jendelaMauHabis,
   ambilMasaPakai,
-  FU_TEMPLATES,
-  FU_STAGES,
   hariSejak,
   isOrderSampai,
   tentukanFase,
@@ -349,9 +303,6 @@ module.exports = {
   isProdukBeda,
   susunKonteks,
   buildRepeatPrompt,
-  stageFUJatuhTempo,
-  isiTemplateFU,
-  isRepeatFUEnabled,
   ambilOrdersCustomer,
   getRepeatContext,
 };
