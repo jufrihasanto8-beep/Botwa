@@ -9,6 +9,7 @@ const { SUPABASE_URL, SUPABASE_SERVICE_KEY, sbGet, sbPost, sbPatch } = require('
 const { updateConvState } = require('./customer');
 const { resolveHargaBundling } = require('./wilayah');
 const { sendWA } = require('./send');
+const { sudahClosingAktif } = require('./repeat-order');
 
 // Awalan teks pesan customer yang disimpan webhook untuk gambar bukti TF
 const BUKTI_TF_MSG_PREFIX = '[Gambar terkirim — Bukti TF';
@@ -39,7 +40,7 @@ function needsFallbackQC(convState) {
   if (!convState) return false;
   if (convState.awaiting_bukti_tf) return true;
   if (convState.order_snapshot) return isTransferMetode(metodeBayarAktif(convState));
-  return isTransferMetode(convState.metode_bayar) && !convState.closed_order_id;
+  return isTransferMetode(convState.metode_bayar) && !sudahClosingAktif(convState);
 }
 
 // ── Bukti TF ulang setelah pembayaran di-ACC ─────────────────────────────
@@ -60,7 +61,7 @@ function sedangTungguBuktiBaru(convState) {
 // Pesanan di chat ini sudah closing & tidak sedang menunggu bukti TF baru (dipakai untuk hint AI)
 function pesananSudahLunas(convState) {
   const s = convState || {};
-  return !!(s.order_placed || s.closed_order_id) && !s.awaiting_qc_tf && !sedangTungguBuktiBaru(s);
+  return sudahClosingAktif(s) && !s.awaiting_qc_tf && !sedangTungguBuktiBaru(s);
 }
 
 /**
@@ -73,7 +74,7 @@ async function findPembayaranSudahAcc(conversationId, convState) {
   const qcRows = await sbGet('transfer_qc',
     `?conversation_id=eq.${conversationId}&qc_status=eq.approved&qc_at=gte.${since}&order=qc_at.desc&limit=1`
   ).catch(() => []);
-  if (qcRows.length) return { qc: qcRows[0], orderId: convState?.closed_order_id || null };
+  if (qcRows.length) return { qc: qcRows[0], orderId: convState?.last_order_id || convState?.closed_order_id || null };
 
   // Order Transfer yang dibuat tanpa QC (mis. diinput manual CS)
   const orders = await sbGet('orders_new',

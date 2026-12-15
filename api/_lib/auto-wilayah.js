@@ -16,6 +16,7 @@ const { cariWilayah, hitungOngkir, validateWilayahDB, formatWilayah, getKeluraha
 const { extractProposedWilayah } = require('./media');
 const { isNoCOD } = require('./no-cod');
 const { buildQtyChangeInjeksi } = require('./prompt-builder');
+const { sudahClosingAktif } = require('./repeat-order');
 
 const _normKec = s => String(s || '').toLowerCase().replace(/^(kec\.?|kecamatan)\s*/i, '').replace(/[^a-z0-9]/g, '');
 
@@ -59,7 +60,7 @@ async function bacaAlamatDetail({ message, convState, conversation, customer, ai
   const text = String(message || '').trim();
   if (!text || text.length < 4 || text.length > 500) return null;
   if (/^\[SISTEM/i.test(text)) return null;
-  if (convState.order_placed || convState.closed_order_id) return null;
+  if (sudahClosingAktif(convState)) return null; // repeat order (order lama sudah beres) tetap dibaca
   if (isConfirmation(text)) return null;
 
   const sudahAdaJalan = isAlamatLengkap(customer?.alamat, '', [convState.ongkir?.area, convState.wilayah_data]);

@@ -17,6 +17,7 @@ const { isSetujuSingkat, isPesanMintaKonfirmasi, isTanyaTanpaSetuju } = require(
 const { processMarkers } = require('./_lib/process-markers');
 const { customerMintaFoto } = require('./_lib/penanda-foto');
 const { kirimFotoProduk } = require('./_lib/foto-produk');
+const { cekRepeatOrder, isiUlangWilayahRepeat, sudahClosingAktif } = require('./_lib/repeat-order');
 const { getChatModel } = require('./_lib/source-config');
 const { resolveWilayahPreClaude, bacaAlamatDetail } = require('./_lib/auto-wilayah');
 const { siapkanWilayah, saranStr, cocokkanAlamat } = require('./_lib/wilayah-matcher');
@@ -533,6 +534,27 @@ rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null j
       }
     }
 
+    // ── Repeat order: chat sudah pernah closing, tapi order sebelumnya sudah beres ──
+    // Penanda closing (closed_order_id) TIDAK dilepas. Kalau semua order di chat ini sudah
+    // selesai/cancel/retur → bot boleh layani order baru (label Repeat Order saat insert).
+    // Data lama (alamat, kelurahan, kecamatan, kab, kodepos) dipakai ulang → bot cukup
+    // konfirmasi "kirim ke alamat yang sama?", tidak tanya wilayah dari nol.
+    if (convState.closed_order_id && !convState.order_placed) {
+      const cekRepeat = await cekRepeatOrder(conversation.id, customer?.id);
+      const bolehRepeat = !cekRepeat.masihJalan;
+      if (!!convState.repeat_order_boleh !== bolehRepeat) {
+        await updateConvState(conversation.id, { repeat_order_boleh: bolehRepeat }).catch(() => {});
+        console.log(`[repeat] conv ${conversation.id} repeat_order_boleh=${bolehRepeat}${cekRepeat.masihJalan ? ` (order ${cekRepeat.masihJalan.id} masih ${cekRepeat.masihJalan.status})` : ''}`);
+      }
+      convState.repeat_order_boleh = bolehRepeat;
+
+      if (bolehRepeat && !convState.wilayah && !convState.wilayah_data && product) {
+        const isi = await isiUlangWilayahRepeat({ conversation, convState, customer, orderSebelum: cekRepeat.orderSebelum })
+          .catch(e => { console.error('[repeat] isi ulang wilayah gagal:', e.message); return null; });
+        if (isi) Object.assign(convState, isi);
+      }
+    }
+
     // ── Voucher code detection ─────────────────────────────────
     const voucherCode = detectVoucher(message);
     if (voucherCode) {
@@ -613,7 +635,7 @@ rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null j
       }
 
       if (jawab === 'YA') {
-        const kunci = pendingBatal.order_key || kunciOrderBatal(convState.closed_order_id, conversation.id);
+        const kunci = pendingBatal.order_key || kunciOrderBatal(convState.last_order_id || convState.closed_order_id, conversation.id);
         const orderId = pendingBatal.order_id || null;
         const order = orderId
           ? (await sbGet('orders_new', `?id=eq.${orderId}&select=id,status,no_resi,sampai&limit=1`).catch(() => []))[0] || null
@@ -1428,8 +1450,21 @@ Jawab SATU KATA saja.` }],
       systemPrompt += formCtx;
     }
 
-    // Inject konteks repeat order (re-open dari closing) — tampilkan alamat lama untuk dikonfirmasi
-    if (convState.reopened_at && !convState.wilayah && convState.prev_wilayah) {
+    // Inject konteks repeat order — order sebelumnya sudah beres, data lama sudah dimuat ulang
+    if (convState.repeat_order_boleh && convState.closed_order_id && !convState.order_placed) {
+      const al = customer?.alamat || {};
+      const alamatLama = [convState.alamat || al.jalan, convState.wilayah_data?.kelurahan || al.kelurahan, convState.wilayah_data?.kecamatan || al.kecamatan,
+        convState.wilayah_data?.kabupaten || al.kabupaten, convState.wilayah_data?.provinsi || al.provinsi, al.kodepos].filter(Boolean).join(', ');
+      systemPrompt += `\n\n[SISTEM - REPEAT ORDER] Customer ini pelanggan lama: order sebelumnya sudah selesai. Kalau customer mau order lagi, LAYANI sebagai repeat order (boleh proses order baru seperti biasa, termasuk [ORDER_DATA] dan [ORDER_CONFIRMED]).`
+        + (alamatLama ? `\nAlamat order sebelumnya (sudah tersimpan, wilayah sudah valid): "${alamatLama}"` : '')
+        + `\nLangkah yang BENAR:`
+        + `\n1. Tanya/konfirmasi jumlah box yang mau diorder (ikuti jumlah yang customer sebut, jangan diubah).`
+        + `\n2. Konfirmasi SEKALI: "Dikirim ke alamat yang sama seperti kemarin ya kak${alamatLama ? ` (${alamatLama})` : ''}?"`
+        + `\n3. Customer bilang iya/sama/"alamat kemarin" → PAKAI alamat lama itu. JANGAN tanya kelurahan/kecamatan/kode pos lagi, semuanya sudah ada.`
+        + `\n4. Customer bilang alamat ganti/beda → baru tanya alamat baru dari awal.`
+        + `\nJANGAN tanya ulang data yang sudah ada (nama, alamat, kelurahan, kode pos).`;
+    } else if (convState.reopened_at && !convState.wilayah && convState.prev_wilayah) {
+      // Inject konteks re-open dari closing — tampilkan alamat lama untuk dikonfirmasi
       const prevAlamatDisplay = customer?.alamat
         ? [customer.alamat.jalan, customer.alamat.kelurahan, customer.alamat.kecamatan, customer.alamat.kabupaten, customer.alamat.provinsi].filter(Boolean).join(', ')
         : convState.prev_wilayah;
@@ -1470,17 +1505,18 @@ Jawab SATU KATA saja.` }],
       systemPrompt += `\n\n[SISTEM - PENTING] Order customer ini SUDAH SELESAI DIPROSES sebelumnya. JANGAN generate marker [ORDER_CONFIRMED] atau kirim ringkasan order lagi. Baca konteks percakapan dan jawab pertanyaan customer secara natural sesuai apa yang mereka tanyakan.`;
     }
 
-    // Conversation sudah pernah closing (closed_order_id ada) — bot cukup bales chat, jangan order lagi
-    if (convState.closed_order_id) {
+    // Conversation sudah pernah closing & order sebelumnya masih jalan — bot cukup bales chat, jangan order lagi
+    // (Kalau order sebelumnya sudah beres → repeat_order_boleh, bot boleh layani repeat order — lihat atas)
+    if (convState.closed_order_id && !convState.repeat_order_boleh) {
       systemPrompt += `\n\n[SISTEM - PENTING] Pesanan customer ini SUDAH SELESAI dan tercatat di sistem (Order ID: ${convState.closed_order_id}). DILARANG KERAS generate marker [ORDER_CONFIRMED] atau [ORDER_DATA] dalam conversation ini. Tugasmu sekarang hanya membalas chat customer secara natural — jawab pertanyaan, ucapkan terima kasih, bantu tanya status pengiriman, dll. JANGAN proses order baru di conversation ini.`;
       // Batal pesanan dikonfirmasi sistem terpisah — AI jangan bilang sudah dibatalkan duluan
-      if (!convState.is_cancelled && convState.cancel_order_id !== convState.closed_order_id) {
+      if (!convState.is_cancelled && convState.cancel_order_id !== (convState.last_order_id || convState.closed_order_id)) {
         systemPrompt += ` Kalau customer minta batal, JANGAN bilang pesanannya sudah dibatalkan — sistem akan menanyakan konfirmasi batal ke customer secara terpisah.`;
       }
     }
 
     // Customer sudah cancel — bot harus hormat keputusan, JANGAN paksa beli lagi
-    if (convState.is_cancelled || (convState.closed_order_id && convState.cancel_order_id === convState.closed_order_id)) {
+    if (convState.is_cancelled || (convState.closed_order_id && !convState.repeat_order_boleh && convState.cancel_order_id === (convState.last_order_id || convState.closed_order_id))) {
       systemPrompt += `\n\n[SISTEM] Customer ini SUDAH MEMBATALKAN pesanannya. Hormat keputusannya — ucapkan terima kasih, bilang pintunya selalu terbuka kalau mau order lagi. JANGAN coba persuade, rayu, atau tanya alasan berkali-kali. Cukup 1x tanya "boleh tau kenapa kak?" lalu terima jawabannya.`;
     }
 
@@ -1910,17 +1946,20 @@ Kalau pesan customer menjelaskan isi gambarnya (mis. "alamatnya yang ini"), mint
     // order baru dibatalkan kalau customer jawab YA (lihat "Jawaban customer atas pertanyaan ..." di atas).
     const teksBatal = teksUntukDeteksiBatal(message, vnTranskripsi);
     if (teksBatal && adaKataBatal(teksBatal) && !convState.is_cancelled) {
-      const isPostClosing = !!(convState.closed_order_id || convState.order_placed);
+      // Repeat order terbuka (order lama sudah beres) → "batal" = batal repeat yang belum jadi order,
+      // bukan batalkan order lama yang sudah selesai. Order aktif = order terbaru di chat ini.
+      const isPostClosing = sudahClosingAktif(convState);
+      const orderAktifId = convState.last_order_id || convState.closed_order_id || null;
 
       if (isPostClosing) {
-        const kunci = kunciOrderBatal(convState.closed_order_id, conversation.id);
+        const kunci = kunciOrderBatal(orderAktifId, conversation.id);
         const sudahDiproses = convState.cancel_order_id === kunci;
         const masihNunggu = konfirmasiBatalAktif(convState.cancel_confirm_pending);
         if (sudahDiproses || masihNunggu) {
           console.log(`[CANCEL-POST] Conv ${conversation.id} kata batal diabaikan (${sudahDiproses ? 'order sudah diproses batal' : 'konfirmasi batal masih menunggu'})`);
         } else {
-          const order = convState.closed_order_id
-            ? (await sbGet('orders_new', `?id=eq.${convState.closed_order_id}&select=id,status,no_resi,sampai&limit=1`).catch(() => []))[0] || null
+          const order = orderAktifId
+            ? (await sbGet('orders_new', `?id=eq.${orderAktifId}&select=id,status,no_resi,sampai&limit=1`).catch(() => []))[0] || null
             : null;
           if (!orderBisaDibatalkan(order)) {
             console.log(`[CANCEL-POST] Conv ${conversation.id} order ${order?.id} status ${order?.status}${order?.sampai ? ' (sudah sampai)' : ''} — tidak ditanya batal`);
@@ -1933,7 +1972,7 @@ Kalau pesan customer menjelaskan isi gambarnya (mis. "alamatnya yang ini"), mint
             if (niat === 'BATAL') {
               await updateConvState(conversation.id, {
                 cancel_confirm_pending: {
-                  order_id: convState.closed_order_id || null,
+                  order_id: orderAktifId,
                   order_key: kunci,
                   alasan: teksBatal.slice(0, 300),
                   asked_at: new Date().toISOString(),
