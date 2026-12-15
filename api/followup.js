@@ -587,17 +587,25 @@ async function jalankanRepeatFU({ now, jamWIB, todayWIB, activeProductIds, previ
       continue;
     }
 
-    const waSession = await getWaSession(conv.user_id, order.product_id || conv.product_id);
-    const jid = cust.reply_jid || cust.wa_number;
-    queueWA(waSession, jid, pesan, null, null, conv.id);
-    await sbPost('conv_messages', { conversation_id: conv.id, role: 'ai', isi: `[FU Repeat ${stage}] ${pesan}` }).catch(() => {});
-    await sbPost('followup_queue', {
+    // Klaim dulu SEBELUM kirim: /api/followup kadang terpanggil 2x bersamaan.
+    // Unique index followup_queue_repeat_unik (conversation_id, fu_stage, fu_day) bikin
+    // insert kedua gagal → panggilan kedua tidak ikut kirim. Insert gagal apa pun → jangan kirim.
+    const diklaim = await sbPost('followup_queue', {
       conversation_id: conv.id,
       product_id: order.product_id || conv.product_id || null,
       fu_stage: `repeat_${stage}`,
       fu_day: todayWIB,
       status: 'sent',
-    }).catch(e => console.error(`[fu-repeat] Queue insert error: ${e.message}`));
+    }).then(() => true).catch(e => {
+      console.log(`[fu-repeat] Lewati ${conv.id} ${stage}: klaim gagal (${String(e.message).slice(0, 120)})`);
+      return false;
+    });
+    if (!diklaim) continue;
+
+    const waSession = await getWaSession(conv.user_id, order.product_id || conv.product_id);
+    const jid = cust.reply_jid || cust.wa_number;
+    queueWA(waSession, jid, pesan, null, null, conv.id);
+    await sbPost('conv_messages', { conversation_id: conv.id, role: 'ai', isi: `[FU Repeat ${stage}] ${pesan}` }).catch(() => {});
     await sbPatch('conversations', `?id=eq.${conv.id}`, { last_msg_at: now.toISOString() }).catch(() => {});
     hasil.terkirim++;
     console.log(`[fu-repeat] ${stage} → ${cust.nama || cust.wa_number} (order ${order.id}, ${ctx.hariSejakSampai} hari sejak sampai)`);
