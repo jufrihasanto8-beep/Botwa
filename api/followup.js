@@ -478,23 +478,40 @@ async function kirimFollowup(conv, customer, namaProduk, csNama, schedule, now, 
 //    mau_habis : 5 hari sebelum perkiraan habis s/d 7 hari sesudahnya → ajak lanjut
 //  Skip: chat eskalasi, cancel, paket bermasalah, opt_out_promo, ada order baru
 //  berjalan, customer chat dalam 24 jam terakhir. Kirim hanya 09.00–19.59 WIB.
-//  Env opsional: REPEAT_FU_MAX_PER_RUN (default 10), REPEAT_FU_USER_IDS (batasi akun),
+//  Hanya akun company Adsy (lihat akunRepeatFU). Env opsional: REPEAT_FU_MAX_PER_RUN (default 10),
+//  REPEAT_FU_USER_IDS / REPEAT_FU_COMPANY (ganti daftar akun),
 //  REPEAT_HARI_PER_BOX (perkiraan 1 box habis, default 30 hari).
 // ══════════════════════════════════════════════════════════
 const REPEAT_FU_MAX_PER_RUN = Number(process.env.REPEAT_FU_MAX_PER_RUN) || 10;
-// Opsional: batasi ke akun tertentu (user_id dipisah koma). Kosong = semua akun.
+// Akun yang boleh dapat FU repeat. Default: hanya akun di company "Adsy" (tabel companies,
+// kolom assigned_user_ids) — Idola Group dan akun lain TIDAK ikut.
+// REPEAT_FU_USER_IDS (dipisah koma) menggantikan daftar company kalau diisi.
+// Gagal baca / daftar kosong → tidak kirim ke siapa pun.
 const REPEAT_FU_USER_IDS = String(process.env.REPEAT_FU_USER_IDS || '').split(',').map(x => x.trim()).filter(Boolean);
+const REPEAT_FU_COMPANY  = process.env.REPEAT_FU_COMPANY || 'Adsy';
+
+async function akunRepeatFU() {
+  if (REPEAT_FU_USER_IDS.length) return REPEAT_FU_USER_IDS;
+  const rows = await sbGet('companies',
+    `?name=ilike.${encodeURIComponent(REPEAT_FU_COMPANY)}&aktif=eq.true&select=assigned_user_ids&limit=5`
+  ).catch(() => []);
+  return [...new Set(rows.flatMap(r => Array.isArray(r.assigned_user_ids) ? r.assigned_user_ids : []))];
+}
 
 async function jalankanRepeatFU({ now, jamWIB, todayWIB, activeProductIds, preview = false, isTimeUp = () => false }) {
   const hasil = { kandidat: 0, terkirim: 0, rencana: [] };
   if (!preview && (jamWIB < 9 || jamWIB > 19)) return { ...hasil, skip: 'di_luar_jam' };
   if (!activeProductIds.length) return hasil;
+  const akunBoleh = await akunRepeatFU();
+  if (!akunBoleh.length) return { ...hasil, skip: 'tidak_ada_akun' };
+  hasil.akun = akunBoleh.length;
 
   const dari  = new Date(now.getTime() - 75 * 24 * 60 * 60 * 1000).toISOString();
   const sampai = new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000).toISOString();
   const orders = await sbGet('orders_new',
     `?sampai=eq.true&status=neq.cancelled&sampai_at=gte.${dari}&sampai_at=lte.${sampai}`
     + `&product_id=in.(${activeProductIds.join(',')})`
+    + `&user_id=in.(${akunBoleh.join(',')})`
     + `&select=id,user_id,customer_id,conversation_id,product_id,product_nama,qty,metode,alamat,customer_nama,status,sampai,sampai_at,updated_at,created_at`
     + `&order=sampai_at.asc&limit=500`
   ).catch(() => []);
@@ -511,7 +528,7 @@ async function jalankanRepeatFU({ now, jamWIB, todayWIB, activeProductIds, previ
     if (isTimeUp()) break;
     if (!preview && hasil.terkirim >= REPEAT_FU_MAX_PER_RUN) break;
     if (!order.conversation_id || !order.customer_id) continue;
-    if (REPEAT_FU_USER_IDS.length && !REPEAT_FU_USER_IDS.includes(order.user_id)) continue;
+    if (!akunBoleh.includes(order.user_id)) continue;
 
     // Cek cepat stage dari order ini saja (tanpa query lain)
     const ctxAwal = susunKonteks([order], { now });
