@@ -37,6 +37,7 @@ const CRON_SECRET         = process.env.CRON_SECRET;
 const ANTHROPIC_KEY       = process.env.ANTHROPIC_KEY;
 const { isNoCOD, cariTawaranCOD, buangTawaranCOD } = require('./_lib/no-cod');
 const { saranStr } = require('./_lib/wilayah-matcher');
+const { susunKonteks, stageFUJatuhTempo, isiTemplateFU, isRepeatFUEnabled, ambilOrdersCustomer } = require('./_lib/repeat-context');
 
 const MAX_PER_PRODUCT = 3;   // max FU per produk per 5 menit
 const MAX_FU_DAYS     = 3;   // stop FU setelah 3 hari tanpa response
@@ -467,6 +468,119 @@ async function kirimFollowup(conv, customer, namaProduk, csNama, schedule, now, 
 // ══════════════════════════════════════════════════════════
 //  MAIN HANDLER — Cron tiap 5 menit
 // ══════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════
+//  FU Repeat Order — customer yang barangnya sudah sampai
+//  MATI default. Nyala hanya kalau env REPEAT_FU_ENABLED=true.
+//  Preview tanpa kirim: GET /api/followup?secret=...&repeat_preview=1
+//
+//  Stage (masing-masing max 1x per order, dicatat di followup_queue fu_stage repeat_*):
+//    cek_pakai : hari ke-3..5 setelah sampai → tanya pemakaian, tanpa jualan
+//    mau_habis : 5 hari sebelum perkiraan habis s/d 7 hari sesudahnya → ajak lanjut
+//  Skip: chat eskalasi, cancel, paket bermasalah, opt_out_promo, ada order baru
+//  berjalan, customer chat dalam 24 jam terakhir. Kirim hanya 09.00–19.59 WIB.
+//  Env opsional: REPEAT_FU_MAX_PER_RUN (default 10), REPEAT_FU_USER_IDS (batasi akun),
+//  REPEAT_HARI_PER_BOX (perkiraan 1 box habis, default 30 hari).
+// ══════════════════════════════════════════════════════════
+const REPEAT_FU_MAX_PER_RUN = Number(process.env.REPEAT_FU_MAX_PER_RUN) || 10;
+// Opsional: batasi ke akun tertentu (user_id dipisah koma). Kosong = semua akun.
+const REPEAT_FU_USER_IDS = String(process.env.REPEAT_FU_USER_IDS || '').split(',').map(x => x.trim()).filter(Boolean);
+
+async function jalankanRepeatFU({ now, jamWIB, todayWIB, activeProductIds, preview = false, isTimeUp = () => false }) {
+  const hasil = { kandidat: 0, terkirim: 0, rencana: [] };
+  if (!preview && (jamWIB < 9 || jamWIB > 19)) return { ...hasil, skip: 'di_luar_jam' };
+  if (!activeProductIds.length) return hasil;
+
+  const dari  = new Date(now.getTime() - 75 * 24 * 60 * 60 * 1000).toISOString();
+  const sampai = new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000).toISOString();
+  const orders = await sbGet('orders_new',
+    `?sampai=eq.true&status=neq.cancelled&sampai_at=gte.${dari}&sampai_at=lte.${sampai}`
+    + `&product_id=in.(${activeProductIds.join(',')})`
+    + `&select=id,user_id,customer_id,conversation_id,product_id,product_nama,qty,metode,alamat,customer_nama,status,sampai,sampai_at,updated_at,created_at`
+    + `&order=sampai_at.asc&limit=500`
+  ).catch(() => []);
+
+  // 1 order sampai terbaru per customer
+  const perCustomer = new Map();
+  for (const o of orders) {
+    const k = `${o.user_id}:${o.customer_id}`;
+    const prev = perCustomer.get(k);
+    if (!prev || new Date(o.sampai_at) > new Date(prev.sampai_at)) perCustomer.set(k, o);
+  }
+
+  for (const order of perCustomer.values()) {
+    if (isTimeUp()) break;
+    if (!preview && hasil.terkirim >= REPEAT_FU_MAX_PER_RUN) break;
+    if (!order.conversation_id || !order.customer_id) continue;
+    if (REPEAT_FU_USER_IDS.length && !REPEAT_FU_USER_IDS.includes(order.user_id)) continue;
+
+    // Cek cepat stage dari order ini saja (tanpa query lain)
+    const ctxAwal = susunKonteks([order], { now });
+    const convs = await sbGet('conversations',
+      `?id=eq.${order.conversation_id}&select=id,user_id,customer_id,product_id,status,state&limit=1`
+    ).catch(() => []);
+    const conv = convs[0];
+    if (!conv) continue;
+    const s = conv.state || {};
+    // Riwayat FU repeat untuk order ini (sejak tanggal sampai, WIB) — di followup_queue,
+    // bukan di state, karena state di-reset waktu chat selesai dibuka ulang.
+    const tglSampaiWIB = new Date(new Date(order.sampai_at).getTime() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const riwayat = await sbGet('followup_queue',
+      `?conversation_id=eq.${conv.id}&fu_stage=like.repeat_*&fu_day=gte.${tglSampaiWIB}&select=fu_stage,fu_day`
+    ).catch(() => null);
+    if (riwayat === null) continue; // gagal baca riwayat → jangan kirim (hindari dobel)
+    const sudah = {};
+    for (const r of riwayat) sudah[String(r.fu_stage).replace(/^repeat_/, '')] = r.fu_day;
+    const stage = stageFUJatuhTempo(ctxAwal, sudah);
+    if (!stage) continue;
+    hasil.kandidat++;
+
+    if (conv.status === 'eskalasi' || s.is_cancelled || s.repeat_fu_stop) continue;
+    if (s.delivery_issue && !s.delivery_issue_resolved) continue;
+
+    const custs = await sbGet('customers',
+      `?id=eq.${order.customer_id}&select=id,wa_number,nama,reply_jid,opt_out_promo,alamat&limit=1`
+    ).catch(() => []);
+    const cust = custs[0];
+    if (!cust?.wa_number || cust.opt_out_promo) continue;
+
+    // Pastikan ini memang order sampai terakhir & tidak ada order baru berjalan
+    const semua = await ambilOrdersCustomer(order.user_id, order.customer_id);
+    const ctx = susunKonteks(semua, { now, convState: s, customer: cust });
+    if (!ctx || ctx.orderId !== order.id) continue;
+
+    // Customer baru chat dalam 24 jam → jangan diganggu
+    const lastCust = await sbGet('conv_messages',
+      `?conversation_id=eq.${conv.id}&role=eq.customer&order=created_at.desc&limit=1&select=created_at`
+    ).catch(() => []);
+    if (lastCust[0]?.created_at && now.getTime() - new Date(lastCust[0].created_at).getTime() < 24 * 60 * 60 * 1000) continue;
+
+    const pesan = isiTemplateFU(stage, ctx);
+    if (!pesan) continue;
+
+    if (preview) {
+      hasil.rencana.push({ stage, conv: conv.id, order: order.id, customer: cust.nama || cust.wa_number,
+        hari_sejak_sampai: ctx.hariSejakSampai, sisa_hari: ctx.sisaHari, pesan });
+      continue;
+    }
+
+    const waSession = await getWaSession(conv.user_id, order.product_id || conv.product_id);
+    const jid = cust.reply_jid || cust.wa_number;
+    queueWA(waSession, jid, pesan, null, null, conv.id);
+    await sbPost('conv_messages', { conversation_id: conv.id, role: 'ai', isi: `[FU Repeat ${stage}] ${pesan}` }).catch(() => {});
+    await sbPost('followup_queue', {
+      conversation_id: conv.id,
+      product_id: order.product_id || conv.product_id || null,
+      fu_stage: `repeat_${stage}`,
+      fu_day: todayWIB,
+      status: 'sent',
+    }).catch(e => console.error(`[fu-repeat] Queue insert error: ${e.message}`));
+    await sbPatch('conversations', `?id=eq.${conv.id}`, { last_msg_at: now.toISOString() }).catch(() => {});
+    hasil.terkirim++;
+    console.log(`[fu-repeat] ${stage} → ${cust.nama || cust.wa_number} (order ${order.id}, ${ctx.hariSejakSampai} hari sejak sampai)`);
+  }
+  return hasil;
+}
+
 module.exports = async function handler(req, res) {
   const authHeader = req.headers['authorization'] || '';
   const isManual   = req.method === 'GET' && req.query?.secret === CRON_SECRET;
@@ -507,6 +621,12 @@ module.exports = async function handler(req, res) {
     }
     const activeProductFilter = `&product_id=in.(${activeProductIds.join(',')})`;
     console.log(`[followup] ${activeProductIds.length} produk aktif`);
+
+    // Preview FU repeat order (tidak kirim apa pun, tidak jalankan FU lain)
+    if (req.query?.repeat_preview) {
+      const preview = await jalankanRepeatFU({ now, jamWIB, todayWIB, activeProductIds, preview: true, isTimeUp });
+      return res.status(200).json({ ok: true, repeat_fu_enabled: isRepeatFUEnabled(), preview });
+    }
 
     // ═══════════════════════════════════════════════════
     //  BAGIAN 1 (Greeting): Dipindah ke VPS worker memory (timer 3 menit)
@@ -714,6 +834,19 @@ module.exports = async function handler(req, res) {
         }
       } catch (e) {
         console.error('[fu-bermasalah] Error:', e.message);
+      }
+    }
+
+    // ═══════════════════════════════════════════════════
+    //  5. FU Repeat Order (MATI default — REPEAT_FU_ENABLED=true untuk nyalain)
+    // ═══════════════════════════════════════════════════
+    if (isRepeatFUEnabled() && !isTimeUp()) {
+      try {
+        const r = await jalankanRepeatFU({ now, jamWIB, todayWIB, activeProductIds, isTimeUp });
+        totalSent += r.terkirim;
+        if (r.terkirim) details.push({ type: 'fu_repeat', sent: r.terkirim });
+      } catch (e) {
+        console.error('[fu-repeat] Error:', e.message);
       }
     }
 

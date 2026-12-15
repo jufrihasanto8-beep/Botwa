@@ -21,6 +21,7 @@ const { resolveWilayahPreClaude, bacaAlamatDetail } = require('./_lib/auto-wilay
 const { siapkanWilayah, saranStr, cocokkanAlamat } = require('./_lib/wilayah-matcher');
 const { isNoCOD, buildNoCODRule, cariTawaranCOD, bersihkanTawaranCOD, barisKurirTF } = require('./_lib/no-cod');
 const { BUKTI_TF_MSG_PREFIX, rekeningStatusLabel, isTransferMetode, metodeBayarAktif, needsFallbackQC, pesananSudahLunas, submitBuktiTfQC, submitBuktiTfFallbackQC } = require('./_lib/bukti-tf-qc');
+const { getRepeatContext, buildRepeatPrompt } = require('./_lib/repeat-context');
 const { detectVoucher, validateVoucher, parseVoucherDiscount, getActiveVoucher, redeemVoucher, applyVoucherToOngkir, applyVoucherToHarga, isManualVoucher } = require('./_lib/voucher');
 
 const WEBHOOK_SECRET     = process.env.WEBHOOK_SECRET;
@@ -1353,6 +1354,22 @@ Kata seperti "tidak", "bukan", "salah" belum tentu KOREKSI — lihat maksudnya. 
     // (Kalau order sebelumnya sudah beres → repeat_order_boleh, bot boleh layani repeat order — lihat atas)
     if (convState.closed_order_id && !convState.repeat_order_boleh) {
       systemPrompt += `\n\n[SISTEM - PENTING] Pesanan customer ini SUDAH SELESAI dan tercatat di sistem (Order ID: ${convState.closed_order_id}). DILARANG KERAS generate marker [ORDER_CONFIRMED] atau [ORDER_DATA] dalam conversation ini. Tugasmu sekarang hanya membalas chat customer secara natural — jawab pertanyaan, ucapkan terima kasih, bantu tanya status pengiriman, dll. JANGAN proses order baru di conversation ini.`;
+    }
+
+    // Customer lama yang barangnya SUDAH SAMPAI → mode layanan pelanggan lama (lib repeat-order)
+    // Return null kalau belum pernah ada order sampai / sedang ada order baru berjalan.
+    const pernahOrder = !!(convState.closed_order_id || customer?.last_order_at || (customer?.total_order || 0) > 0 || conversation.status === 'selesai');
+    // Chat ini masih dikunci karena ada order berjalan (repeat_order_boleh false) → jangan ajak order.
+    const masihDikunci = !!(convState.closed_order_id && !convState.repeat_order_boleh);
+    if (pernahOrder && !masihDikunci && !convState.order_placed && !convState.is_cancelled && !convState.delivery_issue) {
+      const repeatCtx = await getRepeatContext({ userId, customer, convState }).catch(() => null);
+      if (repeatCtx) {
+        // Blok [SISTEM - REPEAT ORDER] (alamat lama) sudah ada di prompt → ikuti blok itu untuk alamat/ongkir
+        const adaBlokAlamatLama = !!((convState.repeat_order_boleh && convState.closed_order_id)
+          || (convState.reopened_at && !convState.wilayah && convState.prev_wilayah));
+        systemPrompt += buildRepeatPrompt(repeatCtx, product, { adaBlokAlamatLama });
+        console.log(`[repeat-order] Customer lama (fase ${repeatCtx.fase}, ${repeatCtx.hariSejakSampai} hari sejak sampai, order ${repeatCtx.orderId})`);
+      }
     }
 
     // Customer sudah cancel — bot harus hormat keputusan, JANGAN paksa beli lagi
