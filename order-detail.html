@@ -151,6 +151,7 @@ body.light .chat-row.from-bot .chat-bubble{background:#2563eb}
 .mng-dup label{display:flex;align-items:center;gap:6px;margin-top:6px;font-weight:600;cursor:pointer}
 .dup-tag{display:inline-block;margin-top:3px;font-size:10px;border-radius:4px;padding:1px 5px;font-weight:600;cursor:help}
 .dup-tag-red{background:rgba(220,38,38,.1);color:#dc2626;border:1px solid rgba(220,38,38,.3)}
+.repeat-tag{display:inline-block;margin-top:3px;margin-right:4px;font-size:10px;border-radius:4px;padding:1px 5px;font-weight:600;background:rgba(59,130,246,.1);color:#2563eb;border:1px solid rgba(59,130,246,.3)}
 .dup-tag-yel{background:rgba(234,179,8,.1);color:#a16207;border:1px solid rgba(234,179,8,.3)}
 
 /* Date range picker */
@@ -673,7 +674,7 @@ function sbFetch(table, query) {
 }
 
 // ── DATA ──────────────────────────────────────────────────
-let allOrders = [], prodMap = {}, custMap = {}, dupMap = {};
+let allOrders = [], prodMap = {}, custMap = {}, dupMap = {}, repeatMap = {};
 
 function filterByRange(list) {
   return list.filter(c => {
@@ -698,6 +699,11 @@ async function init() {
   const dups = await sbFetch('orders_new', `?user_id=eq.${uid}&dup_score=gte.60&select=id,dup_score,dup_note,dup_override_at&order=created_at.desc&limit=500`);
   dupMap = {};
   if (Array.isArray(dups)) dups.forEach(d => { dupMap[d.id] = d; });
+
+  // Label Repeat Order — query terpisah supaya halaman tetap jalan walau kolom is_repeat_order belum dibuat
+  const reps = await sbFetch('orders_new', `?user_id=eq.${uid}&is_repeat_order=is.true&select=id&order=created_at.desc&limit=1000`).catch(() => []);
+  repeatMap = {};
+  if (Array.isArray(reps)) reps.forEach(r => { repeatMap[r.id] = true; });
 
   render();
 }
@@ -765,6 +771,7 @@ function getOrderRow(c, idx) {
     isCOD, sudahDikirim, queueFailed, noResi, errorMsg,
     validasi, validasiNote, validasiFixes,
     dup: dupMap[c.id] || null,
+    repeat: !!repeatMap[c.id],
     _raw: c, _cu: cu
   };
 }
@@ -851,7 +858,7 @@ function renderTable(rows) {
     <td style="text-align:center"><button onclick="openEdit('${escH(r.id)}')" style="background:none;border:none;cursor:pointer;padding:4px 6px;border-radius:6px;color:#64748b;font-size:14px" title="Edit order">✏️</button></td>
     <td class="td-no">${fmtDt(r.tanggal)}</td>
     <td><div class="td-wrap-sm td-bold" title="${escH(r.produkNama)}">${escH(r.produkNama)||'—'}</div></td>
-    <td><div class="td-name ${r.conversation_id ? 'td-name-link' : ''}" title="${escH(r.nama)}${r.conversation_id ? ' · Klik untuk lihat percakapan' : ''}" ${r.conversation_id ? `onclick="openChatPreview('${escH(r.conversation_id)}','${escH(r.nama)}')"` : ''}>${escH(r.nama)}</div>${r.dup ? `<span class="dup-tag ${r.dup.dup_score >= 80 && !r.dup.dup_override_at ? 'dup-tag-red' : 'dup-tag-yel'}" title="${escH(r.dup.dup_note || '').replace(/"/g, '&quot;')}">${r.dup.dup_score >= 80 && !r.dup.dup_override_at ? '🔴 Kemungkinan dobel' : r.dup.dup_override_at ? '✓ Dobel dicek CS' : '⚠️ Mirip order lain'}</span>` : ''}</td>
+    <td><div class="td-name ${r.conversation_id ? 'td-name-link' : ''}" title="${escH(r.nama)}${r.conversation_id ? ' · Klik untuk lihat percakapan' : ''}" ${r.conversation_id ? `onclick="openChatPreview('${escH(r.conversation_id)}','${escH(r.nama)}')"` : ''}>${escH(r.nama)}</div>${r.repeat ? '<span class="repeat-tag" title="Customer pernah order dan barangnya sudah sampai">🔁 Repeat Order</span>' : ''}${r.dup ? `<span class="dup-tag ${r.dup.dup_score >= 80 && !r.dup.dup_override_at ? 'dup-tag-red' : 'dup-tag-yel'}" title="${escH(r.dup.dup_note || '').replace(/"/g, '&quot;')}">${r.dup.dup_score >= 80 && !r.dup.dup_override_at ? '🔴 Kemungkinan dobel' : r.dup.dup_override_at ? '✓ Dobel dicek CS' : '⚠️ Mirip order lain'}</span>` : ''}</td>
     <td class="td-phone">${r.conversation_id ? `<span class="td-phone-link" title="Klik untuk lihat percakapan" onclick="openChatPreview('${escH(r.conversation_id)}','${escH(r.nama)}')">${fmtWA(r.notelp)}</span>` : fmtWA(r.notelp)}</td>
     <td><div class="td-wrap" title="${escH(r.alamat)}">${escH(r.alamat)||'—'}</div></td>
     <td><div class="td-wrap-sm">${escH(r.kelurahan)||'—'}</div></td>

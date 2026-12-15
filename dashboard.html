@@ -2304,20 +2304,34 @@ async function openClosingManual() {
   const cmBtn = document.getElementById('cm-btn-submit');
   const cmErr = document.getElementById('cm-modal-err');
   if (activeConvId) {
-    sbGet('orders_new', `?conversation_id=eq.${activeConvId}&limit=1`).then(ex => {
-      if (ex.length) {
+    cekRepeatOrderConv(activeConvId).then(cek => {
+      if (cek.masihJalan) {
         cmBtn.disabled = true;
         cmBtn.textContent = 'Sudah Closing';
         cmBtn.style.opacity = '0.5';
-        cmErr.textContent = 'Conversation ini sudah punya order — tidak bisa double closing.';
+        cmErr.textContent = 'Order sebelumnya di percakapan ini masih jalan (belum selesai) — tidak bisa double closing.';
         cmErr.style.color = '#ef4444';
       } else {
         cmBtn.disabled = false;
-        cmBtn.textContent = 'Simpan Closing';
+        cmBtn.textContent = cek.adaOrder ? 'Simpan Repeat Order' : 'Simpan Closing';
         cmBtn.style.opacity = '1';
+        if (cek.adaOrder) {
+          cmErr.textContent = '🔁 Repeat Order — order sebelumnya sudah selesai, closing baru akan diberi label Repeat Order.';
+          cmErr.style.color = '#16a34a';
+        }
       }
     }).catch(() => {});
   }
+}
+
+// Repeat order: kunci double closing hanya kalau order sebelumnya masih jalan (pending/dikirim).
+// Order lama sudah selesai/cancel/retur → boleh closing lagi (server kasih label Repeat Order).
+// Samakan dengan api/_lib/repeat-order.js
+const CM_STATUS_BERES = ['selesai', 'delivered', 'diterima', 'cancelled', 'canceled', 'batal', 'retur', 'returned'];
+async function cekRepeatOrderConv(convId) {
+  const rows = await sbGet('orders_new', `?conversation_id=eq.${convId}&select=id,status&order=created_at.desc&limit=20`);
+  const masihJalan = (rows || []).find(o => !CM_STATUS_BERES.includes(String(o.status || '').toLowerCase().trim())) || null;
+  return { adaOrder: (rows || []).length > 0, masihJalan };
 }
 
 function closeClosingManual() {
@@ -2490,9 +2504,9 @@ async function submitClosingManual() {
   try {
     // ── Guard anti-double: cek apakah conversation ini sudah punya order ──
     if (activeConvId) {
-      const existing = await sbGet('orders_new', `?conversation_id=eq.${activeConvId}&limit=1`);
-      if (existing.length) {
-        statusEl.textContent = 'Order untuk percakapan ini sudah ada — tidak bisa double closing.';
+      const cek = await cekRepeatOrderConv(activeConvId);
+      if (cek.masihJalan) {
+        statusEl.textContent = 'Order sebelumnya di percakapan ini masih jalan (belum selesai) — tidak bisa double closing.';
         btn.disabled = false;
         btn.textContent = 'Simpan Closing';
         return;
@@ -2563,7 +2577,7 @@ async function submitClosingManual() {
         ? '⏳ Closing disimpan. Order masuk setelah TF di-ACC finance'
         : '⏳ Closing disimpan. Upload bukti TF dulu, order masuk setelah di-ACC');
     } else {
-      showToast('✅ Closing manual berhasil');
+      showToast(saveRes.data?.[0]?.is_repeat_order ? '✅ Closing manual berhasil (Repeat Order)' : '✅ Closing manual berhasil');
     }
     closeClosingManual();
     activeConv.status = 'selesai';
