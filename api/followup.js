@@ -23,7 +23,7 @@
 //
 //  Stage delays (Bagian 3):
 //    ongkir_no_metode  : 30 menit (paling dekat closing)
-//    awaiting_bukti_tf : 1 jam (kasih waktu transfer)
+//    awaiting_bukti_tf : 1 jam (kasih waktu transfer; skip kalau awaiting_qc_tf)
 //    wilayah_no_ongkir : 30 menit (perlu alamat ulang)
 //    waiting_location  : 1 jam (belum kasih alamat)
 //    cold_lead         : 2 jam (default)
@@ -156,6 +156,9 @@ function getStageDelay(state) {
   if (state.awaiting_order_confirm || state.awaiting_order_correction) return null;
   // order sudah masuk → stop
   if (state.order_placed) return null;
+  // bukti TF sudah dikirim & lagi nunggu QC → jangan tanya "sudah transfer?" lagi.
+  // awaiting_bukti_tf bisa masih true di sini; qc-transfer.js yang reset state setelah ACC/tolak.
+  if (state.awaiting_qc_tf) return null;
 
   if (state.ongkir && !state.metode_bayar)
     return { stage: 'ongkir_no_metode', delayMs: 30 * 60 * 1000 };
