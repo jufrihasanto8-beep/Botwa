@@ -249,7 +249,12 @@ body.light .chat-row.from-bot .chat-bubble{background:#2563eb}
       </div>
     </div>
 
-    <!-- Product filter -->
+    <!-- User (CS) filter -->
+    <select class="filter-select" id="filter-user" onchange="onUserChange()">
+      <option value="">Semua User</option>
+    </select>
+
+    <!-- Product filter (ikut user yang dipilih) -->
     <select class="filter-select" id="filter-product" onchange="render()">
       <option value="">Semua Produk</option>
     </select>
@@ -531,37 +536,70 @@ document.getElementById('login-pass').addEventListener('keydown', e => { if (e.k
 document.getElementById('login-user').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('login-pass').focus(); });
 
 // ── DATA ───────────────────────────────────────────────────
-let allOrders = [], prodMap = {}, custMap = {}, prodList = [];
+let allOrders = [], prodMap = {}, custMap = {}, prodList = [], userList = [];
 
 async function init() {
-  const [orders, custs, prods] = await Promise.all([
+  const [orders, custs, prods, users] = await Promise.all([
     sbFetch('orders_new', '?select=id,user_id,customer_id,conversation_id,product_id,metode,qty,harga,ongkir,ongkir_after_promo,fee_cod,total,ekspedisi,alamat,keluhan,no_resi,status,customer_nama,customer_phone,product_nama,berat_gram,created_at&order=created_at.desc'),
     sbFetch('customers', '?select=id,wa_number,nama,catatan'),
-    sbFetch('products', '?select=id,nama,harga,persona_cs_nama'),
+    sbFetch('products', '?select=id,nama,harga,persona_cs_nama,user_id'),
+    sbFetch('users', '?select=id,name&order=name'),
   ]);
 
+  custMap = {}; prodMap = {};
   (custs || []).forEach(c => { custMap[c.id] = c; });
   (prods || []).forEach(p => { prodMap[p.id] = p; });
-  prodList = prods || [];
 
-  // Populate product filter
-  const sel = document.getElementById('filter-product');
-  prodList.forEach(p => {
-    const opt = document.createElement('option');
-    opt.value = p.id;
-    opt.textContent = p.nama;
-    sel.appendChild(opt);
-  });
-
-  allOrders = orders || [];
+  allOrders = Array.isArray(orders) ? orders : [];
   // Filter by allowed user IDs (company hanya lihat user yang di-assign)
   if (_allowedUserIds) {
     allOrders = allOrders.filter(o => _allowedUserIds.includes(o.user_id));
   }
+
+  // User yang boleh dilihat: company = user yang di-assign, spv = user yang punya order
+  const visibleUserIds = new Set(_allowedUserIds || allOrders.map(o => o.user_id).filter(Boolean));
+  userList = (Array.isArray(users) ? users : []).filter(u => visibleUserIds.has(u.id));
+  // Produk cuma milik user yang boleh dilihat (bukan semua produk di database)
+  prodList = (Array.isArray(prods) ? prods : []).filter(p => visibleUserIds.has(p.user_id));
+
+  const uSel = document.getElementById('filter-user');
+  uSel.innerHTML = '<option value="">Semua User</option>';
+  userList.forEach(u => {
+    const opt = document.createElement('option');
+    opt.value = u.id;
+    opt.textContent = u.name || '(tanpa nama)';
+    uSel.appendChild(opt);
+  });
+
+  fillProductFilter();
+  render();
+}
+
+// Isi dropdown produk sesuai user yang dipilih
+function fillProductFilter() {
+  const userFilter = document.getElementById('filter-user').value;
+  const sel = document.getElementById('filter-product');
+  const prev = sel.value;
+  sel.innerHTML = '<option value="">Semua Produk</option>';
+  prodList
+    .filter(p => !userFilter || p.user_id === userFilter)
+    .sort((a, b) => (a.nama || '').localeCompare(b.nama || ''))
+    .forEach(p => {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = p.nama;
+      sel.appendChild(opt);
+    });
+  sel.value = [...sel.options].some(o => o.value === prev) ? prev : '';
+}
+
+function onUserChange() {
+  fillProductFilter();
   render();
 }
 
 function getFiltered() {
+  const userFilter = document.getElementById('filter-user').value;
   const prodFilter = document.getElementById('filter-product').value;
   const searchRaw = (document.getElementById('search-box').value || '').trim().toLowerCase();
   const searchTerms = searchRaw ? searchRaw.split(/\s+/) : [];
@@ -569,6 +607,7 @@ function getFiltered() {
   return allOrders.filter(o => {
     const d = new Date(o.created_at);
     if (d < filterStart || d > filterEnd) return false;
+    if (userFilter && o.user_id !== userFilter) return false;
     if (prodFilter && o.product_id !== prodFilter) return false;
 
     // Search filter — semua term harus match (AND)
