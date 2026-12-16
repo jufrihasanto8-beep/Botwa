@@ -259,6 +259,13 @@ body.light .chat-row.from-bot .chat-bubble{background:#2563eb}
       <option value="">Semua Produk</option>
     </select>
 
+    <!-- Resi filter -->
+    <select class="filter-select" id="filter-resi" onchange="render()" style="min-width:140px">
+      <option value="">Semua Resi</option>
+      <option value="ada">Sudah ada resi</option>
+      <option value="belum">Belum ada resi</option>
+    </select>
+
     <!-- Search box -->
     <div style="position:relative;margin-left:auto">
       <input type="text" id="search-box" class="filter-select" placeholder="Cari nama, telpon, alamat, resi..." oninput="render()" style="min-width:260px;padding-left:32px">
@@ -284,6 +291,9 @@ body.light .chat-row.from-bot .chat-bubble{background:#2563eb}
     <div class="sum-item">Total Nilai: <b id="sum-nilai" style="color:#22c55e">&mdash;</b></div>
     <div class="sum-item" style="color:var(--text-3)">|</div>
     <div class="sum-item">Total Qty: <b id="sum-qty">&mdash;</b></div>
+    <div class="sum-item" style="color:var(--text-3)">|</div>
+    <div class="sum-item">Sudah Resi: <b id="sum-resi" style="color:#22c55e">&mdash;</b></div>
+    <div class="sum-item">Belum Resi: <b id="sum-noresi" style="color:#f59e0b">&mdash;</b></div>
   </div>
 
   <!-- TABLE -->
@@ -598,9 +608,14 @@ function onUserChange() {
   render();
 }
 
+function hasResi(o) {
+  return !!String(o.no_resi || '').trim();
+}
+
 function getFiltered() {
   const userFilter = document.getElementById('filter-user').value;
   const prodFilter = document.getElementById('filter-product').value;
+  const resiFilter = document.getElementById('filter-resi').value;
   const searchRaw = (document.getElementById('search-box').value || '').trim().toLowerCase();
   const searchTerms = searchRaw ? searchRaw.split(/\s+/) : [];
 
@@ -609,6 +624,8 @@ function getFiltered() {
     if (d < filterStart || d > filterEnd) return false;
     if (userFilter && o.user_id !== userFilter) return false;
     if (prodFilter && o.product_id !== prodFilter) return false;
+    if (resiFilter === 'ada' && !hasResi(o)) return false;
+    if (resiFilter === 'belum' && hasResi(o)) return false;
 
     // Search filter — semua term harus match (AND)
     if (searchTerms.length) {
@@ -633,8 +650,9 @@ function render() {
   const tbody = document.getElementById('tbody');
 
   // Summary
-  let cod=0, tf=0, totalNilai=0, totalQty=0;
+  let cod=0, tf=0, totalNilai=0, totalQty=0, resiAda=0;
   filtered.forEach(o => {
+    if (hasResi(o)) resiAda++;
     const m = (o.metode||'').toLowerCase();
     if (m === 'cod') cod++; else tf++;
     totalNilai += (o.harga||0);
@@ -645,6 +663,8 @@ function render() {
   document.getElementById('sum-tf').textContent = tf;
   document.getElementById('sum-nilai').textContent = rp(totalNilai);
   document.getElementById('sum-qty').textContent = totalQty;
+  document.getElementById('sum-resi').textContent = resiAda;
+  document.getElementById('sum-noresi').textContent = filtered.length - resiAda;
 
   if (!filtered.length) {
     tbody.innerHTML = '<tr><td colspan="17" class="empty-cell"><h4>Tidak ada order</h4><p>Belum ada order di rentang tanggal ini.</p></td></tr>';
