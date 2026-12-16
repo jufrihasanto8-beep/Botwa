@@ -67,8 +67,10 @@ const STATUS_MAP = {
   'RETURN TO SHIPPER':      'retur',
   'DELIVERY RETURN':        'retur',
   'PACKAGE RETURNED TO SELLER': 'retur',
-  'CANCELED':               'retur',
-  'CANCELLED':              'retur',
+  // Dibatalkan di Mengantar (mis. salah ekspedisi, mau bikin resi baru) — BUKAN retur.
+  // Dicatat sebagai event 'dibatalkan', tanpa WA ke customer.
+  'CANCELED':               'dibatalkan',
+  'CANCELLED':              'dibatalkan',
   'ON PROCESS':             'dikirim',
   'STI-DEST':               'tiba_kota',
   'CARGO PLANE':            'dikirim',

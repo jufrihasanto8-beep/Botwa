@@ -1019,7 +1019,7 @@ async function handleResetResi(req, res) {
 
   try {
     const rows = await sbGet('orders_new',
-      `?id=eq.${encodeURIComponent(order_id)}&user_id=eq.${encodeURIComponent(user_id)}&select=id,no_resi,ekspedisi,status,mengantar_status,sampai,tracking_events&limit=1`);
+      `?id=eq.${encodeURIComponent(order_id)}&user_id=eq.${encodeURIComponent(user_id)}&select=id,no_resi,ekspedisi,status,mengantar_status,status_tracking,sampai,tracking_events&limit=1`);
     const o = rows[0];
     if (!o) return res.status(404).json({ error: 'Order tidak ditemukan' });
 
@@ -1030,7 +1030,10 @@ async function handleResetResi(req, res) {
     if (o.sampai || o.status === 'selesai' || events.delivered) {
       return res.status(400).json({ error: 'Paket sudah sampai/diterima, resi tidak bisa direset.' });
     }
-    const eventJalan = EVENT_TOLAK_RESET.find(e => events[e]);
+    // Resi yang sudah dibatalkan di Mengantar. Dulu status CANCELLED ikut dicatat
+    // sebagai event 'retur', jadi event retur di order seperti ini bukan retur beneran.
+    const dibatalkanMng = ['CANCELLED', 'CANCELED'].includes(String(o.status_tracking || '').toUpperCase()) || !!events.dibatalkan;
+    const eventJalan = EVENT_TOLAK_RESET.find(e => events[e] && !(dibatalkanMng && e === 'retur'));
     if (eventJalan) {
       return res.status(400).json({ error: `Paket sudah jalan di kurir (${eventJalan}), resi tidak bisa direset. Cek dulu di Mengantar.` });
     }
@@ -1435,7 +1438,8 @@ module.exports = async function handler(req, res) {
       'UNDELIVERED':'bermasalah','PICKUP FAILED':'bermasalah','REJECTED':'bermasalah',
       'DELIVERY PROBLEM':'bermasalah','SHIPPING PROBLEM':'bermasalah',
       'RTS':'retur','RETURN TO SHIPPER':'retur','DELIVERY RETURN':'retur',
-      'CANCELED':'retur','CANCELLED':'retur',
+      // Dibatalkan di Mengantar bukan retur: dicatat saja, tanpa WA ke customer
+      'CANCELED':'dibatalkan','CANCELLED':'dibatalkan',
     };
 
     try {
