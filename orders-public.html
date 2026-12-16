@@ -200,7 +200,7 @@ tbody tr:hover td{background:rgba(59,130,246,.03)}
   </div>
 
   <!-- Filter User -->
-  <select class="filter-select" id="filter-user" onchange="render()">
+  <select class="filter-select" id="filter-user" onchange="onUserChange()">
     <option value="">Semua User</option>
   </select>
 
@@ -588,7 +588,7 @@ document.getElementById('login-user').addEventListener('keydown', e => { if (e.k
 
 // ── DATA ──────────────────────────────────────────────────
 let allOrders = [], allLeads = [];
-let prodMap = {}, userMap = {};
+let prodMap = {}, userMap = {}, prodList = [];
 let donutChart = null, barChart = null;
 
 function filterByRange(list) {
@@ -607,7 +607,7 @@ function filterLeadsByRange(leads) {
 async function init() {
   const [orders, prods, users] = await Promise.all([
     sbFetch('orders_new', '?select=id,user_id,customer_id,conversation_id,product_id,qty,harga,ongkir,ongkir_after_promo,fee_cod,total,metode,ekspedisi,customer_nama,customer_phone,product_nama,created_at&order=created_at.desc'),
-    sbFetch('products', '?select=id,nama,harga'),
+    sbFetch('products', '?select=id,nama,harga,user_id'),
     sbFetch('users', '?select=id,name&order=name')
   ]);
 
@@ -630,19 +630,10 @@ async function init() {
     userSelect.appendChild(opt);
   });
 
-  // Populate product filter dropdown
-  const prodSelect = document.getElementById('filter-product');
-  prodSelect.innerHTML = '<option value="">Semua Produk</option>';
-  const seenProds = new Set();
-  (prods || []).forEach(p => {
-    if (!seenProds.has(p.id)) {
-      seenProds.add(p.id);
-      const opt = document.createElement('option');
-      opt.value = p.id;
-      opt.textContent = p.nama;
-      prodSelect.appendChild(opt);
-    }
-  });
+  // Produk cuma milik user yang boleh dilihat (bukan semua produk di database)
+  const visibleUserIds = new Set(visibleUsers.map(u => u.id));
+  prodList = (prods || []).filter(p => visibleUserIds.has(p.user_id));
+  fillProductFilter();
 
   // Filter orders by allowed user IDs
   allOrders = orders || [];
@@ -664,6 +655,29 @@ async function init() {
     });
   });
 
+  render();
+}
+
+// Isi dropdown produk sesuai user yang dipilih
+function fillProductFilter() {
+  const userFilter = document.getElementById('filter-user').value;
+  const sel = document.getElementById('filter-product');
+  const prev = sel.value;
+  sel.innerHTML = '<option value="">Semua Produk</option>';
+  prodList
+    .filter(p => !userFilter || p.user_id === userFilter)
+    .sort((a, b) => (a.nama || '').localeCompare(b.nama || ''))
+    .forEach(p => {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = p.nama;
+      sel.appendChild(opt);
+    });
+  sel.value = [...sel.options].some(o => o.value === prev) ? prev : '';
+}
+
+function onUserChange() {
+  fillProductFilter();
   render();
 }
 
