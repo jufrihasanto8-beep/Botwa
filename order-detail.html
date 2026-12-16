@@ -839,6 +839,7 @@ function renderTable(rows) {
       ? `<div style="margin-top:3px;display:flex;align-items:center;gap:4px;flex-wrap:wrap">
           <span style="font-size:10px;background:rgba(34,197,94,.12);color:#16a34a;border:1px solid rgba(34,197,94,.25);border-radius:4px;padding:1px 5px;font-weight:600">✓${r.noResi ? ' ' + r.noResi : ' Terkirim'}</span>
           <button onclick="kirimUlang('${escH(r.id)}')" style="font-size:9px;padding:1px 6px;background:rgba(249,115,22,.1);border:1px solid rgba(249,115,22,.3);border-radius:4px;color:#f97316;font-weight:600;cursor:pointer;white-space:nowrap" title="Kirim ulang ke Mengantar (resi baru)">🔄 Kirim Ulang</button>
+          ${r.noResi ? `<button id="rbtn-${escH(r.id)}" onclick="resetResi('${escH(r.id)}')" style="font-size:9px;padding:1px 6px;background:rgba(220,38,38,.08);border:1px solid rgba(220,38,38,.25);border-radius:4px;color:#dc2626;font-weight:600;cursor:pointer;white-space:nowrap" title="Hapus resi lama (setelah dibatalkan di Mengantar), lalu bikin resi baru">♻️ Reset resi</button>` : ''}
         </div>`
       : r.queueFailed
         ? `<div style="margin-top:3px;display:flex;align-items:center;gap:4px;flex-wrap:wrap">
@@ -1240,10 +1241,56 @@ function pickDest(orderId, destId, label) {
 }
 
 function kirimUlang(orderId) {
+  const ord = allOrders.find(o => o.id === orderId);
+  if (ord?.no_resi && ord.mengantar_status === 'sent') {
+    alert(`Order ini masih punya resi ${ord.no_resi}.\n\nKalau mau ganti resi (mis. salah ekspedisi):\n1. Batalkan resi ${ord.no_resi} di Mengantar\n2. Klik tombol "Reset resi"\n3. Baru Kirim Ulang`);
+    return;
+  }
   if (!confirm('Kirim ulang order ini ke Mengantar?\nResi baru akan dibuat.')) return;
   mngSelectedIds = [orderId];
   mngDestOverrides = {};
   openMengantar();
+}
+
+// ── RESET RESI ────────────────────────────────────────────
+// Buat resi yang salah (mis. salah ekspedisi). Resi lama WAJIB dibatalkan
+// manual di Mengantar dulu, baru resi di sini dikosongkan supaya bisa kirim ulang.
+async function resetResi(orderId) {
+  const ord = allOrders.find(o => o.id === orderId);
+  if (!ord?.no_resi) return;
+  const cu = custMap[ord.customer_id] || {};
+  const ok = confirm(
+    `Reset resi ${ord.no_resi} (${ord.ekspedisi || '-'}) untuk ${cu.nama || ord.customer_nama || 'order ini'}?\n\n` +
+    `⚠️ Pastikan resi ${ord.no_resi} SUDAH DIBATALKAN di Mengantar. ` +
+    `Kalau belum, batalkan dulu di sana, nanti bisa jadi 2 paket.\n\n` +
+    `Setelah direset, resi lama dihapus dari order ini dan order bisa dikirim ulang ke Mengantar dengan ekspedisi sekarang (${ord.ekspedisi || '-'}).`
+  );
+  if (!ok) return;
+
+  const btn = document.getElementById('rbtn-' + orderId);
+  if (btn) { btn.disabled = true; btn.textContent = '⏳...'; }
+  try {
+    const resp = await fetch('/api/tracking', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'reset-resi', order_id: orderId, user_id: uid }),
+    });
+    const json = await resp.json().catch(() => ({}));
+    if (!resp.ok || !json.ok) throw new Error(json.error || ('HTTP ' + resp.status));
+
+    const idx = allOrders.findIndex(o => o.id === orderId);
+    if (idx !== -1) allOrders[idx] = { ...allOrders[idx], ...(json.order || {}), no_resi: null, mengantar_status: 'pending', status: 'pending', mengantar_sent_at: null, mengantar_error: null };
+    render();
+
+    if (confirm(`Resi ${json.resi_lama} sudah dihapus dari order ini.\n\nBikin resi baru sekarang (${ord.ekspedisi || '-'})?`)) {
+      mngSelectedIds = [orderId];
+      mngDestOverrides = {};
+      openMengantar();
+    }
+  } catch (e) {
+    alert('Gagal reset resi: ' + e.message);
+    if (btn) { btn.disabled = false; btn.textContent = '♻️ Reset resi'; }
+  }
 }
 
 function closeMengantar() {

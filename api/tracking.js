@@ -1003,6 +1003,70 @@ async function handleCreateMengantar(req, res) {
   }
 }
 
+/* ── RESET RESI ────────────────────────────────────────────
+ * Dipakai kalau resi salah (mis. salah ekspedisi). CS batalin dulu resinya
+ * manual di Mengantar, lalu tombol "Reset resi" di Detail Order manggil ini.
+ * Resi dikosongin + status balik pending, jadi order bisa dikirim ulang ke
+ * Mengantar (resi baru + WA resi ke customer jalan lagi seperti biasa).
+ * Resi lama disimpan di tracking_events.resi_lama sebagai catatan.
+ */
+// Event tracking yang artinya paket sudah jalan / sampai → resi tidak boleh direset
+const EVENT_TOLAK_RESET = ['delivered', 'retur', 'tiba_kota', 'out_for_delivery', 'bermasalah'];
+
+async function handleResetResi(req, res) {
+  const { order_id, user_id } = req.body || {};
+  if (!order_id || !user_id) return res.status(400).json({ error: 'order_id dan user_id wajib' });
+
+  try {
+    const rows = await sbGet('orders_new',
+      `?id=eq.${encodeURIComponent(order_id)}&user_id=eq.${encodeURIComponent(user_id)}&select=id,no_resi,ekspedisi,status,mengantar_status,sampai,tracking_events&limit=1`);
+    const o = rows[0];
+    if (!o) return res.status(404).json({ error: 'Order tidak ditemukan' });
+
+    const resiLama = (o.no_resi || '').trim();
+    if (!resiLama) return res.status(400).json({ error: 'Order ini belum punya resi, tidak ada yang perlu direset.' });
+
+    const events = o.tracking_events || {};
+    if (o.sampai || o.status === 'selesai' || events.delivered) {
+      return res.status(400).json({ error: 'Paket sudah sampai/diterima, resi tidak bisa direset.' });
+    }
+    const eventJalan = EVENT_TOLAK_RESET.find(e => events[e]);
+    if (eventJalan) {
+      return res.status(400).json({ error: `Paket sudah jalan di kurir (${eventJalan}), resi tidak bisa direset. Cek dulu di Mengantar.` });
+    }
+    if (o.status === 'cancelled') {
+      return res.status(400).json({ error: 'Order ini sudah dibatalkan, resi tidak direset.' });
+    }
+
+    const now = new Date().toISOString();
+    const riwayat = Array.isArray(events.resi_lama) ? events.resi_lama : [];
+    const patch = {
+      no_resi:           null,
+      status:            'pending',
+      mengantar_status:  'pending',
+      mengantar_sent_at: null,
+      mengantar_error:   null,
+      status_tracking:   null,
+      tracking_lokasi:   null,
+      sampai:            false,
+      sampai_at:         null,
+      // Event lama dihapus supaya WA tracking resi baru tetap jalan; resi lama dicatat
+      tracking_events:   { resi_lama: [...riwayat, { resi: resiLama, ekspedisi: o.ekspedisi || null, reset_at: now }] },
+    };
+
+    // Hanya patch kalau resinya masih sama (cegah balapan dengan proses lain)
+    const updated = await sbPatch('orders_new',
+      `?id=eq.${encodeURIComponent(order_id)}&user_id=eq.${encodeURIComponent(user_id)}&no_resi=eq.${encodeURIComponent(resiLama)}`, patch);
+    if (!updated.length) return res.status(409).json({ error: 'Resi order ini barusan berubah. Muat ulang halaman lalu coba lagi.' });
+
+    console.log(`[reset-resi] Order ${order_id}: resi ${resiLama} (${o.ekspedisi || '-'}) direset oleh user ${user_id}`);
+    return res.status(200).json({ ok: true, resi_lama: resiLama, order: updated[0] });
+  } catch (e) {
+    console.error('[reset-resi] Error:', e.message);
+    return res.status(500).json({ error: e.message });
+  }
+}
+
 /* ── MAIN HANDLER ─────────────────────────────────────────── */
 module.exports = async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -1196,6 +1260,11 @@ module.exports = async function handler(req, res) {
   // Route: create mengantar order
   if (req.method === 'POST' && req.body?.action === 'create-mengantar') {
     return handleCreateMengantar(req, res);
+  }
+
+  // Route: reset resi (setelah resi dibatalkan manual di Mengantar)
+  if (req.method === 'POST' && req.body?.action === 'reset-resi') {
+    return handleResetResi(req, res);
   }
 
   // Route: lanjutan kirim WA resi (internal, dipanggil function ini sendiri)
