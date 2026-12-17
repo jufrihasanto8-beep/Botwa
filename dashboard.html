@@ -1126,6 +1126,26 @@ async function sbGet(t, q='') {
   if (!r.ok) { console.error('sbGet', t, await r.text()); return []; }
   return r.json();
 }
+// Supabase (PostgREST) cuma balikin maksimal 1000 baris per request.
+// User CS yang conversation-nya > 1000 (mis. cs mara) kepotong diam-diam,
+// jadi angka lead/inbox kurang. Helper ini ambil per halaman sampai habis.
+// Query WAJIB punya order yang stabil (sertakan id di akhir).
+async function sbGetAll(t, q='') {
+  const PAGE = 1000, all = [];
+  for (let offset = 0; offset < 50000; offset += PAGE) {
+    const sep = q.includes('?') ? '&' : '?';
+    const rows = await sbGet(t, `${q}${sep}limit=${PAGE}&offset=${offset}`);
+    if (!Array.isArray(rows)) break;
+    all.push(...rows);
+    if (rows.length < PAGE) break;
+  }
+  return all;
+}
+// Filter tanggal (created_at) langsung di query, ikut date range picker
+function dateRangeQ() {
+  if (!drpFilterStart || !drpFilterEnd) return '';
+  return `&created_at=gte.${drpFilterStart.toISOString()}&created_at=lte.${drpFilterEnd.toISOString()}`;
+}
 async function sbPost(t, b) {
   const r = await fetch(`${SB_URL}/rest/v1/${t}`, {
     method:'POST', headers:{...sbH,'Prefer':'return=representation'}, body:JSON.stringify(b)
@@ -1177,7 +1197,7 @@ function timeStr(ts) {
 
 /* ── LOAD STATS ── */
 async function loadStats() {
-  let convs = await sbGet('conversations', `?user_id=eq.${userId}`);
+  let convs = await sbGetAll('conversations', `?user_id=eq.${userId}${dateRangeQ()}&order=created_at.asc,id.asc`);
 
   // Filter per produk aktif (ikut product switcher)
   const prodFilter = window.__activeProductFilter;
@@ -1197,8 +1217,8 @@ async function loadStats() {
   // Closing count + botol: dari orders_new, filter by orders_new.created_at + product (sama kayak orders.html)
   let closingCount = 0, totalBotol = 0;
   try {
-    let orderQuery = `?user_id=eq.${userId}&select=id,qty,product_id,created_at`;
-    const allOrders = await sbGet('orders_new', orderQuery);
+    let orderQuery = `?user_id=eq.${userId}${dateRangeQ()}&select=id,qty,product_id,created_at&order=created_at.asc,id.asc`;
+    const allOrders = await sbGetAll('orders_new', orderQuery);
     let ordersInRange = allOrders.filter(o => {
       const d = new Date(o.created_at);
       return d >= drpFilterStart && d <= drpFilterEnd;
@@ -1254,8 +1274,8 @@ window.addEventListener('productSwitch', () => {
 });
 
 async function renderInbox() {
-  let convs = await sbGet('conversations',
-    `?user_id=eq.${userId}&order=last_msg_at.${sortOrder}.nullslast`);
+  let convs = await sbGetAll('conversations',
+    `?user_id=eq.${userId}${dateRangeQ()}&order=last_msg_at.${sortOrder}.nullslast,id.asc`);
   allConvs = convs;
 
   // Filter per produk (pakai shared state dari prod-switcher.js)
@@ -1301,7 +1321,10 @@ async function renderInbox() {
 
   const custIds = [...new Set(convs.map(c=>c.customer_id).filter(Boolean))];
   if (custIds.length) {
-    const custs = await sbGet('customers', `?id=in.(${custIds.join(',')})`);
+    // Dipecah per 150 id biar URL nggak kepanjangan
+    const custChunks = [];
+    for (let i = 0; i < custIds.length; i += 150) custChunks.push(custIds.slice(i, i + 150));
+    const custs = (await Promise.all(custChunks.map(ch => sbGet('customers', `?id=in.(${ch.join(',')})`)))).flat();
     custs.forEach(c => custMapCache[c.id] = c);
   }
 
