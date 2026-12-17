@@ -476,7 +476,8 @@ async function getTimeSlot(mngKey, originId) {
 
 /* ── SKOR DUPLIKAT ───────────────────────────────────────────
  * Skor dihitung di Supabase (sql/2026-12-11-skor-duplikat.sql, diperbarui di
- * sql/2026-12-17-skor-duplikat-v2.sql; fungsi botwa_dup_check).
+ * sql/2026-12-17-skor-duplikat-v2.sql dan -v3-lintas-user.sql; fungsi botwa_dup_check).
+ * Pembanding: order 7 hari terakhir dari semua user CS di perusahaan yang sama.
  * Nama + kodepos + produk sama dalam 24 jam, atau nomor WA + produk sama dalam 24 jam → ≥ 80.
  * >= 80 → resi ditahan sampai CS centang manual di popup preview.
  * >= 60 → cuma label peringatan.
@@ -514,6 +515,7 @@ async function dupCheck(orderIds) {
         matchTanggal: tanggal,
         matchResi:   d.match_resi || '',
         matchConvId: d.match_conv_id || null,
+        matchCs:     d.match_cs || '',   // diisi kalau order pembanding dari user CS lain
         convId:      d.conv_id || null,
         overrideAt:  d.override_at || null,
       };
