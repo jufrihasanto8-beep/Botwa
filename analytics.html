@@ -309,6 +309,20 @@ function showToast(m, dur=2500) {
   setTimeout(()=>el.classList.remove('show'), dur);
 }
 
+// PostgREST cuma balikin max 1000 baris per request; ambil per halaman sampai habis.
+// Query wajib punya order stabil (id di akhir).
+async function sbGetAll(table, query) {
+  const PAGE = 1000, all = [];
+  for (let offset = 0; offset < 50000; offset += PAGE) {
+    const sep = query.includes('?') ? '&' : '?';
+    const rows = await sbGet(table, `${query}${sep}limit=${PAGE}&offset=${offset}`);
+    if (!Array.isArray(rows)) break;
+    all.push(...rows);
+    if (rows.length < PAGE) break;
+  }
+  return all;
+}
+
 async function sbGet(t, q='') {
   const r = await fetch(`${SB_URL}/rest/v1/${t}${q}`, { headers: sbH });
   if (!r.ok) { console.error('sbGet', t, await r.text()); return []; }
@@ -516,9 +530,9 @@ async function init() {
   const prodFilter = window.__activeProductFilter || null;
   const prodQ = prodFilter ? `&product_id=eq.${prodFilter}` : '';
   const [convs, convsRange, allOrders] = await Promise.all([
-    sbGet('conversations', `?user_id=eq.${userId}${prodQ}&select=id,status,customer_id,product_id,state,created_at,last_msg_at`),
-    sbGet('conversations', `?user_id=eq.${userId}${prodQ}&created_at=gte.${sinceISO}&created_at=lte.${rangeEnd.toISOString()}&select=id,status,state,sumber,created_at,last_msg_at,product_id`),
-    sbGet('orders_new', `?user_id=eq.${userId}&select=id,qty,product_id,created_at,harga`),
+    sbGetAll('conversations', `?user_id=eq.${userId}${prodQ}&select=id,status,customer_id,product_id,state,created_at,last_msg_at&order=created_at.asc,id.asc`),
+    sbGetAll('conversations', `?user_id=eq.${userId}${prodQ}&created_at=gte.${sinceISO}&created_at=lte.${rangeEnd.toISOString()}&select=id,status,state,sumber,created_at,last_msg_at,product_id&order=created_at.asc,id.asc`),
+    sbGetAll('orders_new', `?user_id=eq.${userId}&select=id,qty,product_id,created_at,harga&order=created_at.asc,id.asc`),
   ]);
 
   // Filter orders by date range + product
@@ -670,7 +684,7 @@ async function generateInsights() {
       return;
     }
 
-    const closing   = (await sbGet('orders_new', `?user_id=eq.${userId}&select=id`)).length;
+    const closing   = (await sbGetAll('orders_new', `?user_id=eq.${userId}&select=id&order=id.asc`)).length;
     const ekskalasi = convs.filter(c=>c.status==='eskalasi').length;
     const keluhanList = [...new Set(convs.map(c=>c.state?.keluhan).filter(Boolean))].slice(0,10);
     const sample    = msgs.slice(0,40).map(m=>`[${m.role}]: ${(m.isi||'').replace(/\[.*?\]/g,'').trim()}`).filter(l=>l.split(': ')[1]).join('\n');

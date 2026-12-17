@@ -139,7 +139,8 @@ module.exports = async function handler(req, res) {
     if (waMode !== 'passive') (async () => {
       try {
         const pendingConvs = await sbGet('conversations',
-          `?user_id=eq.${userId}&status=in.(baru,diproses)&select=id,state`
+          // Filter pending_greeting di query: conv baru/diproses per user bisa > 1000 (batas baris Supabase)
+          `?user_id=eq.${userId}&status=in.(baru,diproses)&state->pending_greeting=not.is.null&select=id,state`
         );
         for (const pc of pendingConvs) {
           const pg = pc.state?.pending_greeting;

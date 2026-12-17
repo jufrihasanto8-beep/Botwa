@@ -828,8 +828,8 @@ async function loadData() {
     const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error('Timeout: Supabase tidak merespons dalam 15 detik')), 15000));
     const [orders, custs, prods] = await Promise.race([
       Promise.all([
-        SB.get('orders_new', `?user_id=eq.${uid}&created_at=gte.${startStr}T00:00:00&created_at=lte.${endStr}T23:59:59&select=id,customer_id,product_id,metode,qty,harga,ongkir,ongkir_after_promo,fee_cod,total,ekspedisi,alamat,keluhan,no_resi,status,status_tracking,tracking_lokasi,tracking_events,sampai,created_at,conversation_id&order=created_at.desc&limit=5000`),
-        SB.get('customers', `?user_id=eq.${uid}&select=id,wa_number,nama,reply_jid`),
+        SB.getAll('orders_new', `?user_id=eq.${uid}&created_at=gte.${startStr}T00:00:00&created_at=lte.${endStr}T23:59:59&select=id,customer_id,product_id,metode,qty,harga,ongkir,ongkir_after_promo,fee_cod,total,ekspedisi,alamat,keluhan,no_resi,status,status_tracking,tracking_lokasi,tracking_events,sampai,created_at,conversation_id&order=created_at.desc,id.asc`),
+        SB.getAll('customers', `?user_id=eq.${uid}&select=id,wa_number,nama,reply_jid&order=id.asc`),
         SB.get('products',  `?user_id=eq.${uid}&aktif=eq.true&select=id,nama,harga`),
       ]),
       timeout,

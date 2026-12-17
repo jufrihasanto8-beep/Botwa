@@ -381,8 +381,8 @@ async function init() {
     userProducts = prodRows || [];
 
     // Fetch semua conversations sumber='form'
-    const convs = await SB.get('conversations',
-      `?user_id=eq.${uid}&sumber=eq.form&order=created_at.desc&select=id,created_at,customer_id,product_id,state`
+    const convs = await SB.getAll('conversations',
+      `?user_id=eq.${uid}&sumber=eq.form&order=created_at.desc,id.asc&select=id,created_at,customer_id,product_id,state`
     );
 
     if (!convs.length) {
@@ -394,13 +394,18 @@ async function init() {
       return;
     }
 
-    // Batch fetch customers & conv_messages
-    const convIds     = convs.map(c => c.id).join(',');
-    const customerIds = [...new Set(convs.map(c => c.customer_id).filter(Boolean))].join(',');
+    // Batch fetch customers & conv_messages, dipecah per 150 id biar URL nggak kepanjangan
+    // dan per halaman biar nggak kepotong 1000 baris. Cuma butuh tahu conv mana yang udah
+    // dibalas AI, jadi ambil pesan role=ai saja.
+    const chunk = (arr, n) => { const out = []; for (let i = 0; i < arr.length; i += n) out.push(arr.slice(i, i + n)); return out; };
+    const convIdList  = convs.map(c => c.id);
+    const customerIds = [...new Set(convs.map(c => c.customer_id).filter(Boolean))];
 
     const [customers, msgs] = await Promise.all([
-      customerIds ? SB.get('customers', `?id=in.(${customerIds})&select=id,nama,wa_number,alamat`) : [],
-      SB.get('conv_messages', `?conversation_id=in.(${convIds})&select=conversation_id,role,isi`),
+      Promise.all(chunk(customerIds, 150).map(ch =>
+        SB.get('customers', `?id=in.(${ch.join(',')})&select=id,nama,wa_number,alamat`))).then(r => r.flat()),
+      Promise.all(chunk(convIdList, 150).map(ch =>
+        SB.getAll('conv_messages', `?conversation_id=in.(${ch.join(',')})&role=eq.ai&select=conversation_id,role&order=id.asc`))).then(r => r.flat()),
     ]);
 
     const custMap = Object.fromEntries((customers || []).map(c => [c.id, c]));

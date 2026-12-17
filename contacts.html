@@ -192,6 +192,20 @@ document.getElementById('sidebar-container').innerHTML = renderSidebar('contacts
 checkBotStatus();
 
 /* ── SUPABASE ── */
+// PostgREST cuma balikin max 1000 baris per request; ambil per halaman sampai habis.
+// Query wajib punya order stabil (id di akhir).
+async function sbFetchAll(table, query) {
+  const PAGE = 1000, all = [];
+  for (let offset = 0; offset < 50000; offset += PAGE) {
+    const sep = query.includes('?') ? '&' : '?';
+    const rows = await sbFetch(table, `${query}${sep}limit=${PAGE}&offset=${offset}`);
+    if (!Array.isArray(rows)) break;
+    all.push(...rows);
+    if (rows.length < PAGE) break;
+  }
+  return all;
+}
+
 function sbFetch(table, query) {
   const url  = window.SUPABASE_URL;
   const key  = window.SUPABASE_ANON_KEY;
@@ -218,8 +232,8 @@ async function init() {
   showSkel();
 
   const [customers, convs] = await Promise.all([
-    sbFetch('customers', `?user_id=eq.${uid}&order=created_at.desc&select=id,wa_number,nama,created_at`),
-    sbFetch('conversations', `?user_id=eq.${uid}&select=id,customer_id,product_id,status,last_msg_at&order=last_msg_at.desc`)
+    sbFetchAll('customers', `?user_id=eq.${uid}&order=created_at.desc,id.asc&select=id,wa_number,nama,created_at`),
+    sbFetchAll('conversations', `?user_id=eq.${uid}&select=id,customer_id,product_id,status,last_msg_at&order=last_msg_at.desc.nullslast,id.asc`)
   ]);
 
   /* Build convMap: customer_id → latest conv */
