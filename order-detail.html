@@ -1117,7 +1117,7 @@ async function openMengantar() {
       const chatLink = (conv, label) => conv ? `<a href="/chat-share?conv=${encodeURIComponent(conv)}" target="_blank" rel="noopener">${label}</a>` : '';
       const dupHtml = !d ? '' : `
         <div class="mng-dup ${d.hold || d.overrideAt ? 'mng-dup-red' : 'mng-dup-yel'}">
-          <div>${d.hold || d.overrideAt ? '🔴' : '⚠️'} <b>Kemungkinan dobel</b> dengan order ${escH(d.matchNama || '-')}${d.matchTanggal ? ', ' + escH(d.matchTanggal) : ''}${d.matchResi ? ', resi ' + escH(d.matchResi) : ''} <span style="opacity:.7">(skor ${d.score})</span></div>
+          <div>${d.hold || d.overrideAt ? '🔴' : '⚠️'} <b>Kemungkinan dobel</b> dengan order ${escH(d.matchNama || '-')}${d.matchTanggal ? ', ' + escH(d.matchTanggal) : ''}${d.matchResi ? ', resi ' + escH(d.matchResi) : ''}${d.matchCs ? ', lewat CS ' + escH(d.matchCs) : ''} <span style="opacity:.7">(skor ${d.score})</span></div>
           <div style="margin-top:4px">${chatLink(d.convId, 'Chat order ini')}${chatLink(d.matchConvId, 'Chat order sebelumnya')}</div>
           ${d.hold || d.overrideAt ? `<label><input type="checkbox" class="mng-dup-cb" value="${escH(p.orderId)}" ${d.overrideAt ? 'checked' : ''}> Sudah dicek, bukan dobel. Tetap bikin resi</label>
           ${d.hold ? `<div style="font-size:11px;opacity:.8;margin-top:2px">Kalau nggak dicentang, order ini dilewati dan resinya nggak dibikin.</div>` : ''}` : ''}
