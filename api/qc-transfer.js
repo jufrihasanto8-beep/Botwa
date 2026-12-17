@@ -15,6 +15,8 @@ const BAILEYS_URL          = process.env.BAILEYS_URL;
 const WEBHOOK_SECRET       = process.env.WEBHOOK_SECRET;
 const CRON_SECRET          = process.env.CRON_SECRET;
 
+const { logGroupSendFail } = require('./_lib/group-fail-log');
+
 const sbH = {
   'Content-Type': 'application/json',
   'apikey': SUPABASE_SERVICE_KEY,
@@ -47,21 +49,31 @@ async function sbPatch(table, query, body) {
   return res.json();
 }
 
+// Return Response Baileys. Kalau kirim ke GRUP gagal, dicatat ke wa_gagal_kirim.
+// Error jaringan (aborted/unreachable) tetap di-throw seperti sebelumnya.
 async function sendWA(sessionId, waNumber, message) {
-  const res = await fetch(`${BAILEYS_URL}/send`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      secret: WEBHOOK_SECRET,
-      session_id: sessionId,
-      wa_number: waNumber,
-      message,
-      is_outbound: true,
-    }),
-  });
+  let res;
+  try {
+    res = await fetch(`${BAILEYS_URL}/send`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        secret: WEBHOOK_SECRET,
+        session_id: sessionId,
+        wa_number: waNumber,
+        message,
+        is_outbound: true,
+      }),
+    });
+  } catch (e) {
+    await logGroupSendFail({ sessionId, groupJid: waNumber, route: 'qc-transfer', alasan: e.message, message });
+    throw e;
+  }
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
     console.error(`[qc-transfer] sendWA error ${res.status}: ${errText}`);
+    res.errText = errText;
+    await logGroupSendFail({ sessionId, groupJid: waNumber, route: 'qc-transfer', status: res.status, alasan: errText, message });
   }
   return res;
 }
@@ -212,7 +224,8 @@ module.exports = async function handler(req, res) {
         const pRow = await sbGet(`products?id=eq.${product_id}&select=wa_session_id&limit=1`).catch(() => []);
         const waSession = pRow[0]?.wa_session_id;
         if (!waSession) return res.status(400).json({ error: 'Produk belum punya wa_session_id' });
-        await sendWA(waSession, group_jid, message);
+        const sres = await sendWA(waSession, group_jid, message).catch(e => ({ ok: false, status: 0, errText: e.message }));
+        if (!sres.ok) return res.status(200).json({ ok: false, sent: false, status: sres.status, reason: (sres.errText || '').slice(0, 200) });
         return res.status(200).json({ ok: true, sent: true });
       }
 
@@ -232,7 +245,8 @@ module.exports = async function handler(req, res) {
 
         const totalRp = (total || 0).toLocaleString('id-ID');
         const notifMsg = `📎 *Bukti TF Baru*\n\n👤 ${customer_nama || '-'} (${customer_phone || '-'})\n🛒 ${product_nama || '-'} x${qty || 1}\n💰 Rp ${totalRp} (${(metode || 'TRANSFER').toUpperCase()})\n📋 Status: Menunggu QC\n\n${bukti_url || ''}`;
-        await sendWA(waSession, groupJid, notifMsg);
+        const sres = await sendWA(waSession, groupJid, notifMsg).catch(e => ({ ok: false, status: 0, errText: e.message }));
+        if (!sres.ok) return res.status(200).json({ ok: false, sent: false, status: sres.status, reason: (sres.errText || '').slice(0, 200) });
         return res.status(200).json({ ok: true, sent: true });
       }
 
