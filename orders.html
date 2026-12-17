@@ -355,6 +355,19 @@ function sbFetch(table, query) {
   }).then(r => r.json()).catch(() => []);
 }
 
+// PostgREST cuma balikin max 1000 baris per request; ambil per halaman sampai habis.
+// Query wajib punya order stabil (id di akhir).
+async function sbFetchAll(table, query) {
+  const PAGE = 1000, all = [];
+  for (let offset = 0; offset < 50000; offset += PAGE) {
+    const rows = await sbFetch(table, `${query}&limit=${PAGE}&offset=${offset}`);
+    if (!Array.isArray(rows)) break;
+    all.push(...rows);
+    if (rows.length < PAGE) break;
+  }
+  return all;
+}
+
 function rp(n) { return 'Rp ' + (n||0).toLocaleString('id-ID'); }
 function escH(s) { return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 function avColor(n) { const c=['#3b82f6','#8b5cf6','#ec4899','#f59e0b','#10b981','#06b6d4']; let h=0; for(let i=0;i<(n||'').length;i++) h=(h*31+n.charCodeAt(i))%c.length; return c[h]; }
@@ -519,10 +532,10 @@ let allLeads = []; // semua conversations (untuk hitung lead)
 
 async function init() {
   const [convs, custs, prods, orders] = await Promise.all([
-    sbFetch('conversations', `?user_id=eq.${uid}&select=id,customer_id,product_id,status,state,sumber,last_msg_at,created_at&order=last_msg_at.desc`),
-    sbFetch('customers', `?user_id=eq.${uid}&select=id,wa_number,nama`),
+    sbFetchAll('conversations', `?user_id=eq.${uid}&select=id,customer_id,product_id,status,state,sumber,last_msg_at,created_at&order=last_msg_at.desc.nullslast,id.asc`),
+    sbFetchAll('customers', `?user_id=eq.${uid}&select=id,wa_number,nama&order=id.asc`),
     sbFetch('products', `?user_id=eq.${uid}&aktif=eq.true&select=id,nama,harga`),
-    sbFetch('orders_new', `?user_id=eq.${uid}&select=id,conversation_id,customer_id,product_id,qty,harga,ongkir_after_promo,fee_cod,total,metode,ekspedisi,created_at&order=created_at.desc`)
+    sbFetchAll('orders_new', `?user_id=eq.${uid}&select=id,conversation_id,customer_id,product_id,qty,harga,ongkir_after_promo,fee_cod,total,metode,ekspedisi,created_at&order=created_at.desc,id.asc`)
   ]);
 
   custs.forEach(c => { custMap[c.id] = c; });

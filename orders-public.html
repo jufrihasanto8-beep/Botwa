@@ -376,6 +376,19 @@ function sbFetch(table, query) {
   }).then(r => r.json()).catch(() => []);
 }
 
+// PostgREST cuma balikin max 1000 baris per request; ambil per halaman sampai habis.
+// Query wajib punya order stabil (id di akhir).
+async function sbFetchAll(table, query) {
+  const PAGE = 1000, all = [];
+  for (let offset = 0; offset < 50000; offset += PAGE) {
+    const rows = await sbFetch(table, `${query}&limit=${PAGE}&offset=${offset}`);
+    if (!Array.isArray(rows)) break;
+    all.push(...rows);
+    if (rows.length < PAGE) break;
+  }
+  return all;
+}
+
 function rp(n) { return 'Rp ' + (n||0).toLocaleString('id-ID'); }
 function escH(s) { return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 function avColor(n) { const c=['#3b82f6','#8b5cf6','#ec4899','#f59e0b','#10b981','#06b6d4']; let h=0; for(let i=0;i<(n||'').length;i++) h=(h*31+n.charCodeAt(i))%c.length; return c[h]; }
@@ -606,7 +619,7 @@ function filterLeadsByRange(leads) {
 
 async function init() {
   const [orders, prods, users] = await Promise.all([
-    sbFetch('orders_new', '?select=id,user_id,customer_id,conversation_id,product_id,qty,harga,ongkir,ongkir_after_promo,fee_cod,total,metode,ekspedisi,customer_nama,customer_phone,product_nama,created_at&order=created_at.desc'),
+    sbFetchAll('orders_new', '?select=id,user_id,customer_id,conversation_id,product_id,qty,harga,ongkir,ongkir_after_promo,fee_cod,total,metode,ekspedisi,customer_nama,customer_phone,product_nama,created_at&order=created_at.desc,id.asc'),
     sbFetch('products', '?select=id,nama,harga,user_id'),
     sbFetch('users', '?select=id,name&order=name')
   ]);
@@ -646,7 +659,7 @@ async function init() {
   const userIds = visibleUsers.map(u => u.id);
   const leadBatches = await Promise.all(
     userIds.map(uid =>
-      sbFetch('conversations', `?user_id=eq.${uid}&select=id,user_id,product_id,state,sumber,created_at&order=last_msg_at.desc&limit=10000`)
+      sbFetchAll('conversations', `?user_id=eq.${uid}&select=id,user_id,product_id,state,sumber,created_at&order=last_msg_at.desc.nullslast,id.asc`)
     )
   );
   leadBatches.forEach(convs => {
