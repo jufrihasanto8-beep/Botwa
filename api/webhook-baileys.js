@@ -22,6 +22,22 @@ const { isNoCOD, buildNoCODRule, cariTawaranCOD, bersihkanTawaranCOD, barisKurir
 const { BUKTI_TF_MSG_PREFIX, rekeningStatusLabel, isTransferMetode, metodeBayarAktif, needsFallbackQC, pesananSudahLunas, submitBuktiTfQC, submitBuktiTfFallbackQC } = require('./_lib/bukti-tf-qc');
 const { detectVoucher, validateVoucher, parseVoucherDiscount, getActiveVoucher, redeemVoucher, applyVoucherToOngkir, applyVoucherToHarga, isManualVoucher } = require('./_lib/voucher');
 
+// Ambil objek JSON dari jawaban vision (boleh dibungkus ```json atau ada teks lain).
+// Return null kalau tidak ada JSON utuh (mis. jawaban kepotong max_tokens).
+function parseVisionJSON(raw) {
+  if (!raw) return null;
+  const teks = raw.replace(/```(?:json)?/gi, '');
+  const awal = teks.indexOf('{');
+  const akhir = teks.lastIndexOf('}');
+  if (awal < 0 || akhir <= awal) return null;
+  try {
+    const obj = JSON.parse(teks.slice(awal, akhir + 1));
+    return (obj && typeof obj === 'object' && obj.tipe) ? obj : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 const WEBHOOK_SECRET     = process.env.WEBHOOK_SECRET;
 const WA_GROUP_JID       = process.env.WA_GROUP_JID;
 
@@ -267,16 +283,11 @@ module.exports = async function handler(req, res) {
         const mediaType = `image/${imageFormat}`;
         const base64Data = mediaUrl.replace(/^data:image\/[a-z0-9]+;base64,/i, '');
 
-        const visionRes = await fetchWithTimeout(`${aiBase}/v1/messages`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-api-key': aiKey,
-            'anthropic-version': '2023-06-01',
-          },
-          body: JSON.stringify({
+        const visionBody = JSON.stringify({
             model: 'claude-haiku-5-5',
-            max_tokens: 300,
+            // 300 terlalu kecil: jawaban JSON (13 field + objek ktp/alamat_img) sering kepotong
+            // di tengah → tidak ada kurung tutup → dianggap "vision tidak balikin JSON".
+            max_tokens: 1024,
             messages: [{
               role: 'user',
               content: [
@@ -304,7 +315,7 @@ PENTING: Kalau ragu apakah bukti transfer atau bukan → pilih "lainnya". Hanya 
 
 Rekening tujuan yang valid di sistem: ${userRekening || '(tidak ada)'}
 
-Jawab dalam format JSON:
+Jawab HANYA dengan satu objek JSON (tanpa teks lain, tanpa \`\`\`). "keterangan" cukup 1 kalimat pendek (maks 25 kata).
 {
   "tipe": "bukti_tf" atau "ktp" atau "alamat" atau "lainnya",
   "is_bukti_tf": true/false,
@@ -340,12 +351,51 @@ rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null j
                 },
               ],
             }],
-          }),
-        }, 20000); // 20 detik untuk vision analysis
-        const visionData = await visionRes.json();
-        const raw = visionData.content?.[0]?.text || '';
-        const jsonMatch = raw.match(/\{[\s\S]*\}/);
-        if (jsonMatch) imageAnalysis = JSON.parse(jsonMatch[0]);
+        });
+
+        // Panggil vision + parse JSON. Return { analysis } atau { gagal: 'alasan' }.
+        // Sebelumnya error provider / jawaban kepotong / blok pertama bukan teks semuanya
+        // jadi "Image analysis: null" tanpa jejak sebab.
+        const panggilVision = async (base, key, label) => {
+          const visionRes = await fetchWithTimeout(`${base}/v1/messages`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-api-key': key,
+              'anthropic-version': '2023-06-01',
+            },
+            body: visionBody,
+          }, 20000); // 20 detik untuk vision analysis
+          const visionData = await visionRes.json().catch(() => ({}));
+          if (!visionRes.ok || visionData.error) {
+            return { gagal: `${label} error ${visionRes.status}: ${visionData.error?.message || visionData.error?.type || 'tanpa pesan'}` };
+          }
+          const raw = (visionData.content || []).filter(b => b.type === 'text').map(b => b.text || '').join('\n');
+          const parsed = parseVisionJSON(raw);
+          if (parsed) return { analysis: parsed };
+          return { gagal: `${label} jawaban bukan JSON (stop_reason=${visionData.stop_reason || '-'}, ${raw.length} char): ${raw.slice(0, 200).replace(/\s+/g, ' ')}` };
+        };
+
+        let hasil = null;
+        try {
+          hasil = await panggilVision(aiBase, aiKey, 'primary');
+        } catch (e) {
+          // Timeout/abort primary: jangan fallback (budget 60 detik Vercel)
+          hasil = { gagal: `primary exception: ${e.message}`, noFallback: true };
+        }
+        if (hasil.gagal) {
+          console.warn(`[vision] ${hasil.gagal}`);
+          if (!hasil.noFallback && aiFallback?.key) {
+            try {
+              const fb = await panggilVision(aiFallback.base, aiFallback.key, 'fallback');
+              if (fb.gagal) console.warn(`[vision] ${fb.gagal}`);
+              else { hasil = fb; console.log('[vision] ✅ Fallback berhasil'); }
+            } catch (e) {
+              console.warn(`[vision] fallback exception: ${e.message}`);
+            }
+          }
+        }
+        imageAnalysis = hasil.analysis || null;
         console.log('Image analysis:', JSON.stringify(imageAnalysis));
       } catch(e) {
         console.error('Vision error:', e.message);
