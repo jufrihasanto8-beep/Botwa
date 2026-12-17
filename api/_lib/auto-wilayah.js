@@ -61,7 +61,7 @@ async function bacaAlamatDetail({ message, convState, conversation, customer, ai
   if (convState.order_placed || convState.closed_order_id) return null;
   if (isConfirmation(text)) return null;
 
-  const sudahAdaJalan = isAlamatLengkap(customer?.alamat, '');
+  const sudahAdaJalan = isAlamatLengkap(customer?.alamat, '', [convState.ongkir?.area, convState.wilayah_data]);
   const waiting = !!convState.waiting_for_alamat_detail;
   const adaKataDetail = ALAMAT_DETAIL_RE.test(text) || PATOKAN_RE.test(text);
   const hasGeoKeyword = /\b(kec\.?|kab\.?|kel\.?|desa|ds\.?|kecamatan|kabupaten|kelurahan|provinsi|kota)\b/i.test(text);
@@ -80,10 +80,11 @@ async function bacaAlamatDetail({ message, convState, conversation, customer, ai
     || [convState.ongkir?.area?.kelurahan, convState.ongkir?.area?.kecamatan, convState.ongkir?.area?.kota].filter(Boolean).join(', ');
 
   let detail = null;
+  let detailDinilaiHaiku = false;
   const hasil = await bacaAlamatDetailHaiku(text, { wilayah: wilayahStr }, aiKey, aiBase).catch(() => null);
   if (hasil) {
     console.log(`[bacaAlamat] Haiku (${sumber}) "${text.slice(0, 60)}" →`, JSON.stringify(hasil));
-    if (hasil.is_alamat) detail = hasil.detail;
+    if (hasil.is_alamat) { detail = hasil.detail; detailDinilaiHaiku = true; }
   } else if (adaKataDetail && !/\?\s*$/.test(text)) {
     // Fallback regex: Haiku gagal tapi pesan jelas berisi kata alamat/patokan
     detail = text.replace(/\s+/g, ' ').slice(0, 200);
@@ -104,7 +105,9 @@ async function bacaAlamatDetail({ message, convState, conversation, customer, ai
 
   // Simpan ke customers.alamat.jalan (merge, tidak hapus wilayah/ongkir)
   if (customer?.id) {
-    const alamatBaru = { ...(customer.alamat || {}), jalan: detail };
+    // jalan_detail_ok: detail ini jawaban customer waktu bot nanya alamat detail & Haiku menilainya
+    // alamat detail → isAlamatLengkap percaya walau tanpa kata Jl/RT/patokan (cegah nanya berulang-ulang)
+    const alamatBaru = { ...(customer.alamat || {}), jalan: detail, jalan_detail_ok: (waiting && detailDinilaiHaiku) ? detail : null };
     await sbPatch('customers', `?id=eq.${customer.id}`, { alamat: alamatBaru })
       .catch(e => console.error('[bacaAlamat] Gagal save customer.alamat:', e.message));
     customer.alamat = alamatBaru;
