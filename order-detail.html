@@ -555,6 +555,20 @@ function sbFetch(table, query) {
   }).then(r => r.json()).catch(() => []);
 }
 
+// PostgREST cuma balikin max 1000 baris per request; ambil per halaman sampai habis.
+// Query wajib punya order stabil (id di akhir).
+async function sbFetchAll(table, query) {
+  const PAGE = 1000, all = [];
+  for (let offset = 0; offset < 50000; offset += PAGE) {
+    const sep = query.includes('?') ? '&' : '?';
+    const rows = await sbFetch(table, `${query}${sep}limit=${PAGE}&offset=${offset}`);
+    if (!Array.isArray(rows)) break;
+    all.push(...rows);
+    if (rows.length < PAGE) break;
+  }
+  return all;
+}
+
 function rp(n) { return 'Rp ' + (n||0).toLocaleString('id-ID'); }
 function escH(s) { return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 function fmtDt(iso) {
@@ -684,8 +698,8 @@ function filterByRange(list) {
 
 async function init() {
   const [orders, custs, prods] = await Promise.all([
-    sbFetch('orders_new', `?user_id=eq.${uid}&select=id,conversation_id,customer_id,product_id,metode,qty,harga,ongkir,ongkir_after_promo,fee_cod,total,ekspedisi,alamat,keluhan,no_resi,status,customer_nama,customer_phone,product_nama,berat_gram,mengantar_status,mengantar_error,mengantar_sent_at,created_at,validated_at,flag_risiko,validation_note,validation_fixes&order=created_at.desc`),
-    sbFetch('customers', `?user_id=eq.${uid}&select=id,wa_number,nama,catatan`),
+    sbFetchAll('orders_new', `?user_id=eq.${uid}&select=id,conversation_id,customer_id,product_id,metode,qty,harga,ongkir,ongkir_after_promo,fee_cod,total,ekspedisi,alamat,keluhan,no_resi,status,customer_nama,customer_phone,product_nama,berat_gram,mengantar_status,mengantar_error,mengantar_sent_at,created_at,validated_at,flag_risiko,validation_note,validation_fixes&order=created_at.desc,id.asc`),
+    sbFetchAll('customers', `?user_id=eq.${uid}&select=id,wa_number,nama,catatan&order=id.asc`),
     sbFetch('products', `?user_id=eq.${uid}&aktif=eq.true&select=id,nama,harga,persona_cs_nama,harga_bundling,promo_ongkir,diskon_ongkir_per_qty`),
   ]);
 

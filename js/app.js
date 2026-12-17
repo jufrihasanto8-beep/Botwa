@@ -89,6 +89,20 @@ const SB = {
     return res.json();
   },
 
+  // PostgREST cuma balikin max 1000 baris per request; ambil per halaman sampai habis.
+  // Query wajib punya order stabil (id di akhir).
+  getAll: async (table, query = '') => {
+    const PAGE = 1000, all = [];
+    for (let offset = 0; offset < 50000; offset += PAGE) {
+      const sep = query.includes('?') ? '&' : '?';
+      const rows = await SB.get(table, `${query}${sep}limit=${PAGE}&offset=${offset}`);
+      if (!Array.isArray(rows)) break;
+      all.push(...rows);
+      if (rows.length < PAGE) break;
+    }
+    return all;
+  },
+
   post: async (table, body) => {
     const res = await fetch(SB.url(table), {
       method: 'POST',
