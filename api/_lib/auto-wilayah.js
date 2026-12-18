@@ -15,6 +15,7 @@ const { ambilDesaTeks, wilayahStr: fmtWilayahMatcher } = require('./wilayah-matc
 const { cariWilayah, hitungOngkir, validateWilayahDB, formatWilayah, getKelurahanByKecamatan, cleanKelInput, isConfirmation, containsConfirmation, isAlamatLengkap, ALAMAT_DETAIL_RE, PATOKAN_RE, utamakanSamaPersis } = require('./wilayah');
 const { extractProposedWilayah } = require('./media');
 const { isNoCOD } = require('./no-cod');
+const { buildQtyChangeInjeksi } = require('./prompt-builder');
 
 const _normKec = s => String(s || '').toLowerCase().replace(/^(kec\.?|kecamatan)\s*/i, '').replace(/[^a-z0-9]/g, '');
 
@@ -643,11 +644,22 @@ async function resolveWilayahPreClaude({
         const wilayahRecalc = convState.wilayah_data || convState.wilayah;
         if (wilayahRecalc && product) {
           try {
+            const prevOngkir = convState.ongkir;
             const freshOngkir = await hitungOngkir(wilayahRecalc, product, qtyBaru, userMngAreaId);
             if (freshOngkir) {
               await updateConvState(conversation.id, { ongkir: freshOngkir });
               convState.ongkir = freshOngkir;
               console.log(`[qty-change] Ongkir recalc qty=${qtyBaru}: asli=${freshOngkir.ongkirAsli} promo=${freshOngkir.ongkirPromo} (berat ${((product.berat_gram||1000)/1000)*qtyBaru}kg)`);
+              // Kasih angka baru ke AI. Kalau pesan yang sama juga pilih COD/Transfer, hint metode
+              // di bawah sudah menampilkan total dari ongkir baru → jangan dobel.
+              // Sudah order / lagi konfirmasi order → jangan tawarkan harga lagi (koreksi punya alur sendiri).
+              const sebutMetode = /\bcod\b/i.test(message) || /\btransfer\b|\btf\b|\bbank\b/i.test(message);
+              const sudahOrder = convState.order_placed || convState.closed_order_id
+                || convState.awaiting_order_confirm || convState.awaiting_order_correction;
+              if (!sebutMetode && !sudahOrder) {
+                history.push({ role: 'user', content: buildQtyChangeInjeksi(freshOngkir, product, qtyBaru, prevOngkir) });
+                console.log(`[qty-change] Inject total ${qtyBaru} box ke AI (TF ${freshOngkir.totalTransfer}${isNoCOD(freshOngkir) ? ', tanpa COD' : `, COD ${freshOngkir.totalCOD}`})`);
+              }
             }
           } catch(e) { console.error('[qty-change] Recalc error:', e.message); }
         }
@@ -674,7 +686,7 @@ async function resolveWilayahPreClaude({
       const alamatFinal = convState.alamat || convState.form_alamat || '';
       const namaFinal   = customer?.nama || '';
       const keluhanFinal = convState.keluhan || '-';
-      const qtyFinal    = defaultQty;
+      const qtyFinal    = parseInt(convState.qty) || defaultQty; // qty bisa baru berubah di blok [qty-change] di atas
       const metode      = pilihCOD ? 'COD' : 'Transfer';
 
       let hint;

@@ -509,6 +509,57 @@ Contoh: "Oke kak, pakai JNE ya! Total Transfer Rp X 😊 [GANTI_KURIR:JNE]"
   : `Contoh: "Oke kak, pakai JNE ya! Total Transfer Rp X / COD Rp Y 😊 [GANTI_KURIR:JNE]"`}`;
 }
 
+/* ── BUILD INJEKSI setelah customer ganti / tanya jumlah box ──
+ * Dipakai setelah [qty-change] menghitung ulang ongkir untuk qty baru. Tanpa ini AI tidak
+ * melihat angka baru dan cuma jawab "ongkirnya nanti aku kabari".
+ * hasil      = hasil hitungOngkir untuk qty baru (harga sudah sesuai qty / paket bundling)
+ * prevOngkir = ongkir sebelum diganti (opsional) — kalau itu paket bundling, dipakai sebagai pembanding
+ */
+function buildQtyChangeInjeksi(hasil, product, qty, prevOngkir = null) {
+  const fmt = (n) => `Rp ${Number(n || 0).toLocaleString('id-ID')}`;
+  const namaProduk = product?.nama || 'Produk';
+  const noCOD = isNoCOD(hasil);
+  const ongkirDisplay = hasil.ongkirAsli !== hasil.ongkirPromo
+    ? `~${fmt(hasil.ongkirAsli)}~ ${fmt(hasil.ongkirPromo)}`
+    : fmt(hasil.ongkirPromo);
+  const codOngkir = (hasil.codOngkirPromo || hasil.ongkirPromo || 0) + (hasil.feeCOD || 0);
+  const codKurirBeda = hasil.codEkspedisi && hasil.codEkspedisi !== hasil.ekspedisi;
+  const viaInfo = noCOD || !codKurirBeda
+    ? `Via ${hasil.ekspedisi || 'kurir'} ya kak 🚗`
+    : `Transfer via ${hasil.ekspedisi}, COD via ${hasil.codEkspedisi} ya kak 🚗`;
+
+  let totalBlok = `${namaProduk} ${qty} box:\n`
+    + `💳 Transfer: ${fmt(hasil.harga)} + ongkir ${ongkirDisplay} = TOTAL ${fmt(hasil.totalTransfer)}`;
+  if (!noCOD) totalBlok += `\n📦 COD: ${fmt(hasil.harga)} + ongkir ${fmt(codOngkir)} = TOTAL ${fmt(hasil.totalCOD)}`;
+  totalBlok += `\n\n${viaInfo}`;
+
+  // Pembanding: total paket bundling yang sebelumnya sudah ditampilkan (angka dari hitungan sistem, bukan karangan)
+  let pembanding = '';
+  const prevQty = parseInt(prevOngkir?._ongkirQty) || 0;
+  const paketPrev = (product?.harga_bundling || []).find(p => p.qty === prevQty);
+  if (paketPrev && prevQty !== qty && Number(prevOngkir?.totalTransfer) > 0) {
+    pembanding = `\n\nPEMBANDING (boleh sebut SEKALI dengan santai, jangan paksa): paket ${prevQty} box${paketPrev.bonus ? ` + bonus ${paketPrev.bonus}` : ''} `
+      + `Transfer TOTAL ${fmt(prevOngkir.totalTransfer)}`
+      + (!noCOD && !isNoCOD(prevOngkir) && Number(prevOngkir.totalCOD) > 0 ? ` | COD TOTAL ${fmt(prevOngkir.totalCOD)}` : '')
+      + `. Kalau customer tetap pilih ${qty} box → langsung proses, jangan bujuk lagi.`;
+  }
+
+  const tabelKurir = (hasil.allRates || []).map(r => {
+    if (noCOD) return barisKurirTF(r, fmt);
+    return `- ${r.nama}: ongkir ${fmt(r.ongkirPromo)} → TF total ${fmt(r.totalTF)}${r.cod_supported ? ` | COD total ${fmt(r.totalCOD)}` : ' [COD ❌]'}`;
+  }).join('\n');
+
+  return `[SISTEM] Customer menyebut/menanyakan ${qty} box. Ongkir SUDAH dihitung ulang untuk ${qty} box.
+Kalau customer juga bertanya hal lain, jawab singkat dulu. Lalu di pesan yang SAMA tampilkan total di bawah ini PERSIS (jangan ubah angka). DILARANG bilang "nanti aku kabari", "aku cek dulu", atau menunda angka:
+
+${totalBlok}${pembanding}
+${noCOD
+  ? `\n⛔ Wilayah ini TIDAK BISA COD: jangan tawarkan COD, jangan tulis total COD. Setelah total, lanjut minta data yang belum ada.`
+  : `\nSetelah tampilkan total, kalau customer belum pilih metode bayar tanya: "Kakak enaknya COD atau Transfer? 😊"`}
+Pakai jumlah ${qty} box ini untuk [ORDER_DATA] (qty=${qty}) kalau nanti customer setuju order. JANGAN tulis [ORDER_CONFIRMED] di pesan ini.
+${tabelKurir ? `\nDATA KURIR untuk ${qty} box (jawab kalau customer tanya kurir lain — jangan sebut kalau tidak ditanya):\n${tabelKurir}` : ''}`;
+}
+
 /* ── BUILD CLOSING RECAP MESSAGE ─────────────────────────── */
 function buildClosingMessage({ nomorUrut, customer, alamat, ongkir, product, keluhan, metode, qty, csNama }) {
   const h          = ongkir?.harga      || 0;
@@ -597,6 +648,7 @@ Sudah bener kak? 😊`;
 module.exports = {
   buildTemplatePrompt,
   buildOngkirInjeksi,
+  buildQtyChangeInjeksi,
   buildClosingMessage,
   buildCustomerConfirmMsg,
 };
