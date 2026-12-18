@@ -19,6 +19,7 @@ const { getChatModel } = require('./_lib/source-config');
 const { resolveWilayahPreClaude, bacaAlamatDetail } = require('./_lib/auto-wilayah');
 const { siapkanWilayah, saranStr, cocokkanAlamat } = require('./_lib/wilayah-matcher');
 const { isNoCOD, buildNoCODRule, cariTawaranCOD, bersihkanTawaranCOD, barisKurirTF } = require('./_lib/no-cod');
+const { deteksiKeberatan, gabungTag, buildRescueInjeksi } = require('./_lib/keberatan');
 const { BUKTI_TF_MSG_PREFIX, rekeningStatusLabel, isTransferMetode, metodeBayarAktif, needsFallbackQC, pesananSudahLunas, submitBuktiTfQC, submitBuktiTfFallbackQC } = require('./_lib/bukti-tf-qc');
 const { detectVoucher, validateVoucher, parseVoucherDiscount, getActiveVoucher, redeemVoucher, applyVoucherToOngkir, applyVoucherToHarga, isManualVoucher } = require('./_lib/voucher');
 
@@ -1457,6 +1458,39 @@ JANGAN langsung kirim ulang ringkasan pesanan kalau customer tidak minta.`;
     // ── Wilayah tanpa COD → aturan keras di system prompt SETIAP pesan sampai akhir percakapan ──
     if (isNoCOD(convState.ongkir) && !convState.order_placed) {
       systemPrompt += buildNoCODRule(convState.ongkir);
+    }
+
+    // ── Keberatan customer (mahal / COD ditolak / tunda / ragu) ──
+    // Tag selalu disimpan di state.keberatan (untuk laporan). Arahan penyelamat hanya kalau
+    // saklar produk products.rescue_keberatan nyala.
+    try {
+      const kelompokSekarang = deteksiKeberatan(message, convState);
+      const rescueNyala = product?.rescue_keberatan === true;
+      if (kelompokSekarang.length) {
+        const tagBaru = gabungTag(convState.keberatan, kelompokSekarang, rescueNyala);
+        if (tagBaru) {
+          await updateConvState(conversation.id, { keberatan: tagBaru });
+          convState.keberatan = tagBaru;
+          console.log(`[keberatan] ${kelompokSekarang.join(',')} | rescue=${tagBaru.rescue}`);
+        }
+      }
+      const sudahOrder = convState.order_placed || convState.closed_order_id;
+      if (rescueNyala && !sudahOrder && convState.keberatan) {
+        // Mahal / COD ditolak / ragu: siapkan angka 1 box (kalau yang ditawarkan > 1) — dari hitungan sistem, bukan karangan
+        let satuBox = null;
+        const qtySkrg = parseInt(convState.ongkir?._ongkirQty) || parseInt(convState.qty) || 1;
+        const butuh1Box = kelompokSekarang.some(k => k === 'mahal' || k === 'cod_ditolak' || k === 'ragu');
+        const wilayahR = convState.wilayah_data || convState.wilayah;
+        if (butuh1Box && qtySkrg > 1 && convState.ongkir && wilayahR) {
+          satuBox = await hitungOngkir(wilayahR, product, 1, userMngAreaId).catch(() => null);
+        }
+        systemPrompt += buildRescueInjeksi({
+          kelompokSekarang, tagLama: convState.keberatan, convState, product, satuBox,
+          adaRekening: !!userRekening,
+        });
+      }
+    } catch (e) {
+      console.error('[keberatan] error:', e.message);
     }
 
     // ── Ambil pesan terakhir — kalau ada ringkasan, cukup 10 pesan; kalau belum, 20 ───
