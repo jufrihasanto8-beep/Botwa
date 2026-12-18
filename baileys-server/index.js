@@ -206,7 +206,8 @@ async function processIncoming(sessionId, msg) {
   if (msg.key.fromMe) return;
   const jid = msg.key.remoteJid;
   console.log(`[${sessionId}] Raw JID: ${jid}`);
-  if (!jid || jid.includes('@g.us') || jid.includes('@broadcast') || jid.includes('@newsletter')) return;
+  if (jid && jid.endsWith('@g.us')) return processGroupIncoming(sessionId, msg);
+  if (!jid || jid.includes('@broadcast') || jid.includes('@newsletter')) return;
 
   // Dedup per-session: skip kalau message ID ini sudah diforward oleh session ini
   const msgId = msg.key.id;
@@ -320,6 +321,91 @@ async function processIncoming(sessionId, msg) {
     console.log(`[${sessionId}] ↗ Webhook (${webhookUrl}): ${res.status}`);
   } catch(e) {
     console.error(`[${sessionId}] Webhook error:`, e.message);
+  }
+}
+
+// ── Bot Grup: teruskan pesan grup yang memanggil bot ─────
+// Mati secara default. Nyalakan dengan GROUP_BOT_ENABLED=1 di .env VPS.
+// Pesan diteruskan HANYA kalau: bot di-mention, pesan membalas pesan bot,
+// atau diawali kata kunci (default "bot," / "adsy," / "/bot" / "/adsy").
+// Grup mana yang dijawab tetap dicek di Vercel (tabel group_bot_groups).
+const GROUP_BOT_ENABLED  = /^(1|true|yes)$/i.test(process.env.GROUP_BOT_ENABLED || '');
+const GROUP_BOT_KEYWORDS = (process.env.GROUP_BOT_KEYWORDS || 'bot,adsy')
+  .split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
+  .map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+const GROUP_BOT_PREFIX_RE = GROUP_BOT_KEYWORDS.length
+  ? new RegExp(`^\\s*(?:[\\/!](?:${GROUP_BOT_KEYWORDS.join('|')})\\b[\\s,:.-]*|(?:${GROUP_BOT_KEYWORDS.join('|')})\\s*[,:]\\s*)`, 'i')
+  : null;
+
+function jidUser(j) {
+  return String(j || '').split('@')[0].split(':')[0];
+}
+function textOf(m) {
+  if (!m) return '';
+  return m.conversation || m.extendedTextMessage?.text || m.imageMessage?.caption || m.videoMessage?.caption || '';
+}
+
+async function processGroupIncoming(sessionId, msg) {
+  if (!GROUP_BOT_ENABLED) return;
+  const session = sessions.get(sessionId);
+  if (!session?.sock?.user) return;
+  const groupJid = msg.key.remoteJid;
+  const m = msg.message;
+  if (!m) return;
+
+  let text = textOf(m).trim();
+  if (!text) return;
+  const ctx = m.extendedTextMessage?.contextInfo || m.imageMessage?.contextInfo || m.videoMessage?.contextInfo || null;
+
+  // ID bot ini: nomor HP + LID (grup baru sering pakai LID buat mention)
+  const botIds = new Set([jidUser(session.sock.user.id), jidUser(session.sock.user.lid)].filter(Boolean));
+
+  const mentioned = (ctx?.mentionedJid || []).some(j => botIds.has(jidUser(j)));
+  const repliedToBot = !!(ctx?.quotedMessage && ctx?.participant && botIds.has(jidUser(ctx.participant)));
+  const prefixMatch = GROUP_BOT_PREFIX_RE ? text.match(GROUP_BOT_PREFIX_RE) : null;
+  if (!mentioned && !repliedToBot && !prefixMatch) return;
+
+  const msgId = msg.key.id;
+  if (msgId && isMsgProcessed(sessionId, msgId)) return;
+  if (msgId) markMsgProcessed(sessionId, msgId);
+
+  // Bersihkan pemicu dari teks: "@<nomor bot>" dan kata kunci di depan
+  for (const id of botIds) text = text.split(`@${id}`).join(' ');
+  if (prefixMatch) text = text.replace(GROUP_BOT_PREFIX_RE, '');
+  text = text.replace(/\s+/g, ' ').trim();
+
+  const senderJid = msg.key.participantAlt && !String(msg.key.participantAlt).includes('@lid')
+    ? msg.key.participantAlt
+    : msg.key.participant;
+  const quotedText = repliedToBot || ctx?.quotedMessage ? textOf(ctx?.quotedMessage).slice(0, 1500) : '';
+
+  const webhookUrl = process.env.GROUP_WEBHOOK_URL || getWebhookUrl(sessionId);
+  if (!webhookUrl) return;
+
+  const payload = {
+    is_group: true,
+    session_id: sessionId,
+    group_jid: groupJid,
+    sender_jid: senderJid || null,
+    sender_number: senderJid && !String(senderJid).includes('@lid') ? jidUser(senderJid) : null,
+    push_name: msg.pushName || null,
+    msg_id: msgId,
+    message: text,
+    quoted_text: quotedText || null,
+    trigger: mentioned ? 'mention' : repliedToBot ? 'reply' : 'keyword',
+    timestamp: msg.messageTimestamp,
+    secret: WEBHOOK_SECRET,
+  };
+
+  try {
+    const res = await fetch(webhookUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    console.log(`[${sessionId}] ↗ Group bot webhook (${groupJid}, ${payload.trigger}): ${res.status}`);
+  } catch(e) {
+    console.error(`[${sessionId}] Group bot webhook error:`, e.message);
   }
 }
 

@@ -95,3 +95,28 @@ pm2 status
 ```bash
 pm2 restart baileys-cs
 ```
+
+---
+
+## Bot Grup ADSY (jawab pertanyaan data di grup WA)
+
+Mati secara default. Server cuma neruskan pesan grup kalau bot di-mention,
+pesannya membalas pesan bot, atau diawali kata kunci (`bot,` `adsy:` `/bot` `/adsy`).
+
+1. Supabase → SQL Editor → jalankan `sql/2026-12-07-group-bot.sql`.
+2. Cari JID grup: `http://<VPS>:3000/groups?secret=<WEBHOOK_SECRET>&session_id=<session>`
+   (session = `products.wa_session_id` nomor WA yang ada di grup itu).
+3. Daftarkan grup:
+   `insert into group_bot_groups (group_jid, nama) values ('1203...@g.us', 'Tim ADSY');`
+4. Di `.env` VPS tambah lalu `pm2 restart baileys-cs`:
+   ```
+   GROUP_BOT_ENABLED=1
+   # opsional
+   GROUP_BOT_KEYWORDS=bot,adsy
+   GROUP_WEBHOOK_URL=https://<vercel-botwa>/api/webhook-baileys
+   ```
+5. Vercel (opsional): `GROUP_BOT_ANTHROPIC_KEY` (kalau kosong pakai anthropic_key user ADSY),
+   `GROUP_BOT_MAX_PER_HOUR` (default 30).
+
+Bot cuma bisa BACA data company `Adsy` (companies.assigned_user_ids). Data customer disamarkan,
+kecuali grup diset `allow_pii = true`. Riwayat tanya-jawab ada di tabel `group_bot_logs`.
