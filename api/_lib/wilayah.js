@@ -57,6 +57,107 @@ function normalizeAngkaWilayah(str) {
   return str.replace(/\b(\d{1,2})\b/g, (m, num) => ANGKA_MAP[num] || m);
 }
 
+/* ── VARIAN NAMA WILAYAH untuk pencarian Mengantar ─────────── */
+// DB lokal (wilayah_id) menulis angka sebagai kata: "Ilir Timur Satu", "Delapan-belas Ilir",
+// dan sering menggabung kata: "Sungaibuah", "Mustikajaya". Mengantar bisa pakai
+// "ILIR TIMUR I", "18 ILIR", "SUNGAI BUAH". Helper di bawah bikin varian tulisan
+// untuk dicari ulang + pembanding nama yang kebal beda tulisan.
+const KATA_SATUAN = { nol: 0, satu: 1, dua: 2, tiga: 3, empat: 4, lima: 5, enam: 6, tujuh: 7, delapan: 8, sembilan: 9 };
+const KATA_KHUSUS = { sepuluh: 10, sebelas: 11, seratus: 100 };
+const ROMAWI = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X',
+  'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX'];
+const ROMAWI_KE_ANGKA = Object.fromEntries(ROMAWI.map((r, i) => [r.toLowerCase(), i]).filter(([r]) => r));
+
+// "delapan-belas" → 18, "dua-puluh-delapan" → 28, "satu" → 1. Bukan angka → null
+function _kataKeAngka(kata) {
+  const parts = String(kata).toLowerCase().split('-').filter(Boolean);
+  if (!parts.length) return null;
+  let n = 0, adaAngka = false;
+  for (const p of parts) {
+    if (p in KATA_SATUAN) { n += KATA_SATUAN[p]; adaAngka = true; }
+    else if (p in KATA_KHUSUS) { n += KATA_KHUSUS[p]; adaAngka = true; }
+    else if (p === 'belas' && adaAngka && n < 10) n += 10;
+    else if (p === 'puluh' && adaAngka && n < 10) n *= 10;
+    else if (p === 'ratus' && adaAngka && n < 10) n *= 100;
+    else return null;
+  }
+  return adaAngka ? n : null;
+}
+
+// Pecah nama jadi token; "Dua Belas" / "Dua Puluh" disatukan dulu jadi "Dua-Belas"
+function _tokenWilayah(nama) {
+  return String(nama || '').trim()
+    .replace(/\b([a-z]+)\s+(belas|puluh|ratus)\b/gi, '$1-$2')
+    .replace(/\b([a-z]+-(?:puluh|ratus))\s+(satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan)\b/gi, '$1-$2')
+    .split(/\s+/).filter(Boolean);
+}
+
+// Bentuk baku untuk membandingkan: huruf kecil, angka-kata & romawi → digit, tanpa spasi/tanda baca.
+// "Ilir Timur Satu" = "ILIR TIMUR I" = "ilirtimur1"; "Delapan-belas Ilir" = "18 ILIR" = "18ilir"
+function kanonWilayah(nama) {
+  return _tokenWilayah(nama).map(t => {
+    const low = t.toLowerCase().replace(/[^a-z0-9-]/g, '');
+    const angka = _kataKeAngka(low);
+    if (angka !== null) return String(angka);
+    if (low in ROMAWI_KE_ANGKA) return String(ROMAWI_KE_ANGKA[low]);
+    return low;
+  }).join('').replace(/[^a-z0-9]/g, '');
+}
+
+// Nama sama? Cek tulisan polos dulu (perilaku lama), lalu bentuk baku
+function samaNamaWilayah(a, b) {
+  if (!a || !b) return false;
+  const polos = s => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (polos(a) && polos(a) === polos(b)) return true;
+  const ka = kanonWilayah(a), kb = kanonWilayah(b);
+  return !!ka && ka === kb;
+}
+
+// Kata depan/belakang umum di nama wilayah, untuk memecah nama gabung ("Mustikajaya" → "Mustika Jaya")
+const AWALAN_GABUNG = ['sungai', 'bukit', 'tanjung', 'kampung', 'kebon', 'kebun', 'karang', 'tegal', 'pasir', 'mekar', 'suka', 'sumber', 'tanah', 'batu', 'air', 'muara', 'kuala', 'padang', 'pulau', 'teluk', 'talang', 'rawa', 'jati', 'cempaka', 'pondok', 'mustika', 'bojong', 'cipta', 'harapan', 'margo', 'marga', 'sido'];
+const AKHIRAN_GABUNG = ['jaya', 'sari', 'mulya', 'mulia', 'makmur', 'baru', 'lama', 'indah', 'asri', 'raya', 'rejo', 'rejeki', 'harjo', 'agung', 'buah', 'timur', 'barat', 'utara', 'selatan', 'tengah', 'hilir', 'hulu', 'ilir', 'ulu', 'kidul', 'lor', 'wetan', 'kulon', 'mekar', 'permai', 'luhur', 'tani', 'pangeran'];
+
+function _pecahGabung(kata) {
+  const low = kata.toLowerCase();
+  if (low.length < 7 || !/^[a-z]+$/.test(low)) return null;
+  const kapital = s => s.charAt(0).toUpperCase() + s.slice(1);
+  for (const aw of AWALAN_GABUNG) {
+    if (low.startsWith(aw) && low.length - aw.length >= 3) return `${kapital(aw)} ${kapital(low.slice(aw.length))}`;
+  }
+  for (const ak of AKHIRAN_GABUNG) {
+    if (low.endsWith(ak) && low.length - ak.length >= 3) return `${kapital(low.slice(0, -ak.length))} ${kapital(ak)}`;
+  }
+  return null;
+}
+
+// Varian tulisan nama wilayah (tidak termasuk nama aslinya), urut dari yang paling mungkin
+function variasiNamaWilayah(nama) {
+  const asli = String(nama || '').trim();
+  if (!asli) return [];
+  const tokens = _tokenWilayah(asli);
+  const angkaDi = tokens.map(t => _kataKeAngka(t));
+  const hasil = [];
+  const tambah = s => { s = s.replace(/\s+/g, ' ').trim(); if (s && s.toLowerCase() !== asli.toLowerCase() && !hasil.some(h => h.toLowerCase() === s.toLowerCase())) hasil.push(s); };
+
+  if (angkaDi.some(n => n !== null)) {
+    const last = tokens.length - 1;
+    // Angka di akhir → romawi, sisanya digit: "Ilir Timur Satu" → "Ilir Timur I", "Dua-puluh Ilir Satu" → "20 Ilir I"
+    if (angkaDi[last] !== null && last > 0 && angkaDi[last] <= 20) {
+      tambah(tokens.map((t, i) => angkaDi[i] === null ? t : (i === last ? ROMAWI[angkaDi[i]] : String(angkaDi[i]))).join(' '));
+    }
+    // Semua angka → digit: "Delapan-belas Ilir" → "18 Ilir", "Ilir Timur Satu" → "Ilir Timur 1"
+    tambah(tokens.map((t, i) => angkaDi[i] === null ? t : String(angkaDi[i])).join(' '));
+  }
+  // Tanda hubung jadi spasi: "Demang-Lebardaun" → "Demang Lebardaun" (nama berangka sudah ditangani di atas)
+  if (asli.includes('-') && angkaDi.every(n => n === null)) tambah(asli.replace(/-/g, ' '));
+  // Nama gabung dipecah: "Sungaibuah" → "Sungai Buah", "Mustikajaya" → "Mustika Jaya"
+  const pecah = tokens.map(t => _pecahGabung(t) || t).join(' ');
+  if (pecah !== tokens.join(' ')) tambah(pecah);
+  // Dua kata disatukan: "Mustika Jaya" → "Mustikajaya"
+  if (tokens.length === 2 && angkaDi.every(n => n === null)) tambah(tokens[0] + tokens[1].toLowerCase());
+  return hasil;
+}
+
 /* ── VALIDASI WILAYAH via DB wilayah_id ────────────────────── */
 // Terima object dari Haiku extract, validasi & lengkapi dari DB
 // Return: { valid: true, row: {kelurahan,kecamatan,kabupaten,provinsi}, missing: [] }
@@ -477,48 +578,57 @@ async function hitungOngkir(wilayahInput, product, qty = 1, userMngOriginId = nu
     let queryDisplay = lokal ? formatWilayah(lokal) : String(wilayahInput || '');
     if (lokal) console.log(`[hitungOngkir] lokal: "${lokal.kelurahan}, ${lokal.kecamatan}, ${lokal.kabupaten}" → queries: ${queryFallbacks.join(' | ')}`);
 
-    // Kirim semua query fallback secara parallel
-    const searchResults = await Promise.all(
-      queryFallbacks.map(q =>
-        mengantarFetch(`address/autofill?keyword=${encodeURIComponent(q)}`, 10000)
-          .then(json => {
-            const res = Array.isArray(json) ? json : (json?.data || []);
-            console.log(`[hitungOngkir] search "${q}" → ${res.length} results`);
-            return res;
-          })
-          .catch(() => [])
-      )
-    );
-    const seenIds = new Set();
-    const allAreas = searchResults.flat().filter(a => {
-      const id = a._id || a.id;
-      if (!id || seenIds.has(id)) return false;
-      seenIds.add(id);
-      return true;
-    });
-
-    if (!allAreas.length) {
-      console.error(`[hitungOngkir] Semua search fallback gagal untuk "${queryDisplay}"`);
-      _ongkirCache.set(cacheKey, { result: null, ts: Date.now() });
-      return null;
-    }
-
-    // ── Pilih area terbaik — scoring ──
+    // ── Helper pencarian & skor area Mengantar ──
     const normStr = s => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
     const aSubdistrict = a => a.SUBDISTRICT_NAME || a.subdistrict || '';
     const aDistrict    = a => a.DISTRICT_NAME    || a.district    || '';
     const aCity        = a => a.CITY_NAME        || a.city        || a.regency || '';
     const aProvince    = a => a.PROVINCE_NAME    || a.province    || '';
+    const kotaPolos    = s => normStr(stripKab(s));
+    const memuat = (besar, kecil) => !!kecil && (
+      besar.toLowerCase().includes(kecil.toLowerCase()) ||
+      (kanonWilayah(kecil).length >= 3 && kanonWilayah(besar).includes(kanonWilayah(kecil)))
+    );
 
-    let bestArea = allAreas[0], bestScore = -1;
-    for (const a of allAreas) {
+    const triedQueries = new Set();
+    let adaRespons = false; // minimal 1 search dapat jawaban dari Mengantar (bukan error jaringan)
+    const cariArea = async (queries, timeoutMs = 10000) => {
+      const baru = queries.filter(q => q && !triedQueries.has(q.toLowerCase()));
+      baru.forEach(q => triedQueries.add(q.toLowerCase()));
+      const hasil = await Promise.all(
+        baru.map(q =>
+          mengantarFetch(`address/autofill?keyword=${encodeURIComponent(q)}`, timeoutMs)
+            .then(json => {
+              if (json) adaRespons = true;
+              const res = Array.isArray(json) ? json : (json?.data || []);
+              console.log(`[hitungOngkir] search "${q}" → ${res.length} results`);
+              return res;
+            })
+            .catch(() => [])
+        )
+      );
+      return hasil.flat();
+    };
+
+    const seenIds = new Set();
+    const allAreas = [];
+    const kumpulkan = areas => {
+      for (const a of areas) {
+        const id = a._id || a.id;
+        if (!id || seenIds.has(id)) continue;
+        seenIds.add(id);
+        allAreas.push(a);
+      }
+    };
+
+    const skorArea = a => {
       let score = 0;
       if (lokal) {
-        if (normStr(aSubdistrict(a)) === normStr(lokal.kelurahan)) score += 50;
-        else if (lokal.kelurahan && aSubdistrict(a).toLowerCase().includes(lokal.kelurahan.toLowerCase())) score += 30;
-        if (normStr(aDistrict(a)) === normStr(lokal.kecamatan)) score += 30;
-        else if (lokal.kecamatan && aDistrict(a).toLowerCase().includes(lokal.kecamatan.toLowerCase())) score += 15;
-        if (normStr(aCity(a)) === normStr(lokal.kabupaten)) score += 20;
+        if (samaNamaWilayah(aSubdistrict(a), lokal.kelurahan)) score += 50;
+        else if (memuat(aSubdistrict(a), lokal.kelurahan)) score += 30;
+        if (samaNamaWilayah(aDistrict(a), lokal.kecamatan)) score += 30;
+        else if (memuat(aDistrict(a), lokal.kecamatan)) score += 15;
+        if (normStr(aCity(a)) === normStr(lokal.kabupaten) || (kotaPolos(aCity(a)) && kotaPolos(aCity(a)) === kotaPolos(lokal.kabupaten))) score += 20;
         if (normStr(aProvince(a)) === normStr(lokal.provinsi)) score += 10;
       } else {
         const parts = String(wilayahInput || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
@@ -532,12 +642,71 @@ async function hitungOngkir(wilayahInput, product, qty = 1, userMngOriginId = nu
           if (normStr(aProvince(a)) === normStr(part)) score += 10;
         }
       }
-      if (score > bestScore) { bestScore = score; bestArea = a; }
+      return score;
+    };
+    const pilihTerbaik = () => {
+      let best = allAreas[0], bestSkor = -1;
+      for (const a of allAreas) {
+        const sk = skorArea(a);
+        if (sk > bestSkor) { bestSkor = sk; best = a; }
+      }
+      return { best, bestSkor };
+    };
+    // Hasil "lemah": tidak ada area yang cocok kelurahan/kecamatan-nya (misal "Ilir Timur Tiga" nyasar ke "CAMPANG TIGA ILIR")
+    const hasilLemah = () => {
+      if (!lokal) return false;
+      return !allAreas.some(a =>
+        samaNamaWilayah(aSubdistrict(a), lokal.kelurahan) || samaNamaWilayah(aDistrict(a), lokal.kecamatan));
+    };
+
+    // ── Tahap 1: query biasa (kirim semua secara parallel) ──
+    kumpulkan(await cariArea(queryFallbacks));
+
+    // ── Tahap 2: varian tulisan (angka romawi/digit, nama dipisah/digabung) ──
+    // Hanya jalan kalau tahap 1 kosong atau tidak ada area yang cocok kelurahan/kecamatan
+    if (lokal && (!allAreas.length || hasilLemah())) {
+      const kelVar = lokal.kelurahan_di_luar_db ? [] : variasiNamaWilayah(lokal.kelurahan);
+      const kecVar = variasiNamaWilayah(lokal.kecamatan);
+      const kabPolos = stripKab(lokal.kabupaten);
+      const kelPakai = kelVar[0] || (lokal.kelurahan_di_luar_db ? '' : lokal.kelurahan);
+      const kecPakai = kecVar[0] || lokal.kecamatan;
+      const queryVarian = (kelVar.length || kecVar.length) ? [
+        kelPakai && kecPakai ? `${kelPakai} ${kecPakai}` : null,
+        ...kelVar,
+        ...kecVar,
+        kecVar[0] && kabPolos ? `${kecVar[0]} ${kabPolos}` : null,
+      ].filter(q => q && !triedQueries.has(q.toLowerCase())).slice(0, 8) : [];
+      if (queryVarian.length) {
+        console.log(`[hitungOngkir] coba varian tulisan: ${queryVarian.join(' | ')}`);
+        kumpulkan(await cariArea(queryVarian, 6000));
+      }
     }
+
+    // ── Tahap 3: cadangan level kota — masih kosong sama sekali ──
+    // Ambil area di kota yang sama (ongkir antar kecamatan dalam 1 kota umumnya sama/mirip)
+    let fallbackKota = false;
+    if (lokal && !allAreas.length && lokal.kabupaten) {
+      const kabPolos = stripKab(lokal.kabupaten);
+      console.log(`[hitungOngkir] coba cadangan kota: ${kabPolos}`);
+      const areaKota = (await cariArea([kabPolos], 6000))
+        .filter(a => kotaPolos(aCity(a)) && kotaPolos(aCity(a)) === kotaPolos(lokal.kabupaten));
+      if (areaKota.length) { kumpulkan(areaKota); fallbackKota = true; }
+    }
+
+    if (!allAreas.length) {
+      console.error(`[hitungOngkir] Semua search fallback gagal untuk "${queryDisplay}"`);
+      // Cache null cuma kalau Mengantar memang menjawab "tidak ada"; error jaringan jangan di-cache
+      if (adaRespons) _ongkirCache.set(cacheKey, { result: null, ts: Date.now() });
+      return null;
+    }
+
+    // ── Pilih area terbaik — scoring ──
+    const { best: bestArea, bestSkor: bestScore } = pilihTerbaik();
+    if (fallbackKota) console.log(`[hitungOngkir] ⚠️ FALLBACK KOTA: pakai area di ${lokal.kabupaten} (kecamatan/kelurahan tidak ketemu di Mengantar)`);
     const areas = allAreas;
 
     const areaId  = bestArea._id || bestArea.id;
-    const areaNama = aSubdistrict(bestArea) || bestArea.name || wilayah;
+    const areaNama = aSubdistrict(bestArea) || bestArea.name || queryDisplay;
     console.log(`[hitungOngkir] best area: "${areaNama}" id=${areaId} score=${bestScore}`);
     if (!areaId) { console.error('[hitungOngkir] areaId null'); return null; }
 
@@ -647,6 +816,7 @@ async function hitungOngkir(wilayahInput, product, qty = 1, userMngOriginId = nu
       harga, allRates,
       _ongkirQty: qty,
       cod_available: codAvailable,
+      ...(fallbackKota ? { area_perkiraan_kota: true } : {}),
       ...(lokal?.kelurahan_di_luar_db ? { kelurahan_di_luar_db: true } : {}),
       area: {
         // Desa tidak ada di wilayah_id (kunci sampai kecamatan): jangan isi desa lain dari Mengantar
@@ -770,6 +940,9 @@ module.exports = {
   MENGANTAR_ORIGIN_ID,
   mengantarFetch,
   hitungOngkir,
+  variasiNamaWilayah,
+  kanonWilayah,
+  samaNamaWilayah,
   // Google Maps & geocoding
   extractGoogleMapsCoords,
   resolveGoogleMapsUrl,
