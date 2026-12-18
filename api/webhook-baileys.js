@@ -43,6 +43,10 @@ const WA_GROUP_JID       = process.env.WA_GROUP_JID;
 
 /* ── MAIN HANDLER ─────────────────────────────────────────── */
 module.exports = async function handler(req, res) {
+  // Batas Vercel 60 detik (vercel.json). Langkah yang bisa makan waktu lama (fallback vision,
+  // kirim foto testimoni) cek sisa waktu dulu supaya function tidak kena timeout.
+  const requestStart = Date.now();
+  const sisaWaktuMs = () => 60000 - (Date.now() - requestStart);
   // Vercel body size config
   if (req.method === 'POST' && !req.body) {
     return res.status(400).json({ ok: false, reason: 'no_body' });
@@ -357,7 +361,7 @@ rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null j
         // Panggil vision + parse JSON. Return { analysis } atau { gagal: 'alasan' }.
         // Sebelumnya error provider / jawaban kepotong / blok pertama bukan teks semuanya
         // jadi "Image analysis: null" tanpa jejak sebab.
-        const panggilVision = async (base, key, label) => {
+        const panggilVision = async (base, key, label, timeoutMs = 20000) => {
           const visionRes = await fetchWithTimeout(`${base}/v1/messages`, {
             method: 'POST',
             headers: {
@@ -366,7 +370,7 @@ rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null j
               'anthropic-version': '2023-06-01',
             },
             body: visionBody,
-          }, 20000); // 20 detik untuk vision analysis
+          }, timeoutMs); // default 20 detik untuk vision analysis
           const visionData = await visionRes.json().catch(() => ({}));
           if (!visionRes.ok || visionData.error) {
             return { gagal: `${label} error ${visionRes.status}: ${visionData.error?.message || visionData.error?.type || 'tanpa pesan'}` };
@@ -386,9 +390,13 @@ rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null j
         }
         if (hasil.gagal) {
           console.warn(`[vision] ${hasil.gagal}`);
-          if (!hasil.noFallback && aiFallback?.key) {
+          // Fallback hanya kalau masih ada waktu: sisanya dibutuhkan untuk balas chat (AI + kirim WA)
+          const fbTimeout = Math.min(15000, sisaWaktuMs() - 35000);
+          if (!hasil.noFallback && aiFallback?.key && fbTimeout < 5000) {
+            console.warn(`[vision] fallback dilewati, sisa waktu ${Math.round(sisaWaktuMs() / 1000)} detik`);
+          } else if (!hasil.noFallback && aiFallback?.key) {
             try {
-              const fb = await panggilVision(aiFallback.base, aiFallback.key, 'fallback');
+              const fb = await panggilVision(aiFallback.base, aiFallback.key, 'fallback', fbTimeout);
               if (fb.gagal) console.warn(`[vision] ${fb.gagal}`);
               else { hasil = fb; console.log('[vision] ✅ Fallback berhasil'); }
             } catch (e) {
@@ -1875,23 +1883,37 @@ Kalau pesan customer menjelaskan isi gambarnya (mis. "alamatnya yang ini"), mint
 
     // ── Auto-kirim foto testimoni ────
     // Trigger: customer minta ATAU bot reply menyebut testimoni/bukti
-    const tanyaTestimoni = /\b(testimoni\w*|testi\w*|bukti\w*|review\w*|hasil\w*|nyata|beneran|real|ada yang sudah|yang udah pakai|yang sudah pakai|ada hasilnya|ada fotonya|foto hasilnya|foto buktinya|sebelum sesudah|before after|ada reviewnya|ada buktiny)/i.test(message);
+    // "bukti" yang maksudnya bukti TF / bukti paket sampai bukan minta testimoni.
+    const pesanTanpaBuktiBayar = (message || '').replace(/\bbukti\s*(tf|transfer|trf|bayar|pembayaran|pengiriman|kirim|resi|sampai|terima|diterima)\w*/gi, '');
+    const tanyaTestimoni = messageType !== 'image' && /\b(testimoni\w*|testi\w*|bukti\w*|review\w*|hasil\w*|nyata|beneran|real|ada yang sudah|yang udah pakai|yang sudah pakai|ada hasilnya|ada fotonya|foto hasilnya|foto buktinya|sebelum sesudah|before after|ada reviewnya|ada buktiny)/i.test(pesanTanpaBuktiBayar);
     const botSebutTesti = /\b(testimoni\w*|testi\w*|bukti.*pakai|kirimkan.*testi|kirim.*testi|ini testimoni)/i.test(reply);
     const testiList = Array.isArray(product?.testimoni_urls) ? product.testimoni_urls.filter(Boolean) : [];
     const sudahKirimTesti = convState.testimoni_terkirim;
+    // Testimoni untuk meyakinkan calon pembeli; customer yang sudah order tidak perlu dikirimi.
+    const sudahOrder = !!(convState.closed_order_id || convState.order_placed);
 
-    if ((tanyaTestimoni || botSebutTesti) && testiList.length > 0 && !sudahKirimTesti) {
-      await new Promise(r => setTimeout(r, 800));
+    if ((tanyaTestimoni || botSebutTesti) && testiList.length > 0 && !sudahKirimTesti && !sudahOrder) {
+      // Tandai dulu sebelum kirim: kalau function kena timeout di tengah, foto tidak dikirim ulang lain kali.
+      await updateConvState(conversation.id, { testimoni_terkirim: true }).catch(() => {});
+      // Tiap foto makan ~10-14 detik di VPS (jeda manusiawi + typing + upload).
+      // Kirim selama sisa waktu cukup; sisanya dilewati supaya tidak kena timeout 60 detik.
+      const BUTUH_PER_FOTO_MS = 16000;
+      let terkirim = 0;
       try {
+        await new Promise(r => setTimeout(r, 800));
         for (let i = 0; i < testiList.length; i++) {
+          if (sisaWaktuMs() < BUTUH_PER_FOTO_MS) {
+            console.warn(`[TESTI] Sisa waktu ${Math.round(sisaWaktuMs() / 1000)} detik, ${testiList.length - i} foto dilewati`);
+            break;
+          }
           if (i > 0) await new Promise(r => setTimeout(r, 500));
           const caption = i === 0 ? `Ini testimoni dari customer kami kak 😊` : null;
           await sendWA(waSession, reply_jid, null, false, testiList[i], caption);
+          terkirim++;
         }
-        await updateConvState(conversation.id, { testimoni_terkirim: true });
-        console.log(`[TESTI] ${testiList.length} foto testimoni terkirim`);
+        console.log(`[TESTI] ${terkirim}/${testiList.length} foto testimoni terkirim`);
       } catch(e) {
-        console.error(`[TESTI] Gagal kirim testimoni:`, e.message);
+        console.error(`[TESTI] Gagal kirim testimoni (${terkirim} terkirim):`, e.message);
       }
     }
 
