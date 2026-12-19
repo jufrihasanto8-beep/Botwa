@@ -28,23 +28,63 @@ function resolveAI(product, userAnthropicKey) {
 }
 
 /* ── PANGGIL AI + CADANGAN (dipakai SEMUA panggilan AI) ─────────────────────
- * Coba primary (MWAPI/FableAI/Anthropic produk). Kalau gagal (HTTP error, 429,
- * timeout, jawaban kosong / tidak terpakai) → coba cadangan (Anthropic direct
- * dari key Settings user) kalau ada.
+ * Urutan:
+ *   1. Primary (MWAPI/FableAI/Anthropic produk), model sesuai pemanggil (biasanya Haiku).
+ *   2. Cadangan Sonnet MWAPI: HANYA kalau primary = MWAPI + model Haiku, dan primary
+ *      gagal dengan balasan HTTP (429 limit, 5xx, 529). Key dan base sama, cuma model
+ *      diganti ke MWAPI_SONNET_MODEL (default claude-sonnet-5). Timeout/putus jaringan
+ *      TIDAK ke Sonnet (MWAPI-nya sendiri yang lambat, Sonnet pasti ikut lambat).
+ *      Matikan tanpa ubah kode: env MWAPI_SONNET_MODEL=off.
+ *   3. Anthropic direct (key Settings user), kalau user punya.
  *
- * "Istirahat" primary: kalau primary kena limit/timeout/server error, key itu
- * dilewati 60 detik di instance ini → panggilan berikutnya (bantu wilayah,
- * balasan utama, dst) langsung ke cadangan tanpa nunggu primary gagal lagi.
- * 400/413/422 (request-nya sendiri bermasalah) tidak bikin istirahat.
+ * "Istirahat": model yang kena limit/timeout/server error dilewati 60 detik di
+ * instance ini (per key + model) → panggilan berikutnya langsung ke tingkat
+ * berikutnya tanpa nunggu gagal lagi. 400/413/422 (request-nya sendiri
+ * bermasalah) tidak bikin istirahat.
+ *
+ * Total waktu satu panggilan tidak lebih dari timeoutMs + fallbackTimeoutMs
+ * (sama seperti sebelum ada Sonnet), jadi tetap di bawah batas Vercel 60 detik.
  */
 const PRIMARY_ISTIRAHAT_MS = 60 * 1000;
-const _primaryIstirahatSampai = new Map(); // primary key → timestamp
+const _istirahatSampai = new Map(); // `${base}|${key}|${model}` → { sampai, http }
 
-function primaryLagiIstirahat(key) {
-  const t = _primaryIstirahatSampai.get(key);
-  if (!t) return false;
-  if (Date.now() >= t) { _primaryIstirahatSampai.delete(key); return false; }
-  return true;
+const MWAPI_SONNET_MODEL = (process.env.MWAPI_SONNET_MODEL || 'claude-sonnet-5').trim();
+const SONNET_MIN_MS = 5000; // kalau sisa waktu di bawah ini, Sonnet dilewati
+
+function kunciIstirahat(base, key, model) {
+  return `${base}|${key}|${model || '-'}`;
+}
+
+function cekIstirahat(kunci) {
+  const t = _istirahatSampai.get(kunci);
+  if (!t) return null;
+  if (Date.now() >= t.sampai) { _istirahatSampai.delete(kunci); return null; }
+  return t;
+}
+
+function setIstirahat(kunci, r) {
+  if (!r.ok && r.istirahat) {
+    _istirahatSampai.set(kunci, { sampai: Date.now() + PRIMARY_ISTIRAHAT_MS, http: r.status > 0 });
+  }
+}
+
+function bersihBase(base) {
+  return String(base || '').replace(/\/+$/, '');
+}
+
+// Body versi Sonnet kalau primary MWAPI + Haiku, selain itu null
+function bodySonnetMwapi(base, body) {
+  if (!MWAPI_SONNET_MODEL || /^(off|0|false|none)$/i.test(MWAPI_SONNET_MODEL)) return null;
+  if (bersihBase(base) !== MWAPI_BASE) return null;
+  let obj = body;
+  if (typeof body === 'string') { try { obj = JSON.parse(body); } catch { return null; } }
+  if (!obj || typeof obj !== 'object' || !/haiku/i.test(String(obj.model || ''))) return null;
+  return { ...obj, model: MWAPI_SONNET_MODEL };
+}
+
+function namaModel(body) {
+  if (body && typeof body === 'object') return body.model;
+  try { return JSON.parse(body).model; } catch { return undefined; }
 }
 
 // Satu request ke /v1/messages. Timeout juga menutup baca body (bukan cuma header).
@@ -89,41 +129,82 @@ function alasanTidakTerpakai(data) {
  * @param {object} o
  * @param {string} o.key           key primary
  * @param {string} [o.base]        base primary (default Anthropic)
- * @param {{key,base}|null} [o.fallback]  cadangan (dari resolveAI)
+ * @param {{key,base}|null} [o.fallback]  cadangan Anthropic direct (dari resolveAI)
  * @param {object|string} o.body   body /v1/messages (model, max_tokens, messages, ...)
- * @param {number} [o.timeoutMs]   timeout primary
- * @param {number} [o.fallbackTimeoutMs] timeout cadangan (default = timeoutMs)
+ * @param {number} [o.timeoutMs]   timeout primary (juga batas Sonnet)
+ * @param {number} [o.fallbackTimeoutMs] timeout cadangan Anthropic (default = timeoutMs)
  * @param {string} [o.label]       prefix log
  * @param {(data)=>boolean} [o.cek] true kalau jawaban bisa dipakai (default: ada teks)
- * @returns {Promise<{data, sumber:'primary'|'fallback'}|null>}
+ * @returns {Promise<{data, sumber:'primary'|'sonnet_mwapi'|'fallback'}|null>}
  */
 async function panggilAI({ key, base, fallback = null, body, timeoutMs = 10000, fallbackTimeoutMs, label = 'ai', cek }) {
   const bisaDipakai = cek || (data => !!teksPertama(data).trim());
   const adaCadangan = !!(fallback?.key && fallback.key !== key);
   const tFallback = fallbackTimeoutMs || timeoutMs;
+  const basePrimary = base || ANTHROPIC_BASE;
+  const sonnetBody = key ? bodySonnetMwapi(basePrimary, body) : null;
+  const adaJalanLain = adaCadangan || !!sonnetBody;
 
+  const mulai = Date.now();
+  const anggaran = timeoutMs + tFallback; // total sama seperti sebelum ada Sonnet
+  const sisa = () => anggaran - (Date.now() - mulai);
+
+  let keSonnet = false;
   if (key) {
-    if (adaCadangan && primaryLagiIstirahat(key)) {
+    const kPrimary = kunciIstirahat(basePrimary, key, namaModel(body));
+    // Lewati primary yang lagi istirahat hanya kalau memang ada tingkat berikutnya yang dipakai
+    const ist = cekIstirahat(kPrimary);
+    if (ist && (adaCadangan || (sonnetBody && ist.http))) {
       console.log(`[${label}] Primary lagi istirahat (baru gagal) → langsung cadangan`);
+      keSonnet = !!(sonnetBody && ist.http);
     } else {
-      const r = await kirimSekali(base || ANTHROPIC_BASE, key, body, timeoutMs);
+      const r = await kirimSekali(basePrimary, key, body, timeoutMs);
       if (r.ok && bisaDipakai(r.data)) return { data: r.data, sumber: 'primary' };
       const alasan = r.ok ? alasanTidakTerpakai(r.data) : r.alasan;
-      if (adaCadangan) {
-        console.log(`[${label}] Primary ${alasan}`);
-        if (!r.ok && r.istirahat) {
-          _primaryIstirahatSampai.set(key, Date.now() + PRIMARY_ISTIRAHAT_MS);
-        }
-      } else {
+      if (!adaJalanLain) {
         console.error(`[${label}] Primary ${alasan} (tidak ada cadangan)`);
         return null;
       }
+      console.log(`[${label}] Primary ${alasan}`);
+      setIstirahat(kPrimary, r);
+      keSonnet = !!(sonnetBody && !r.ok && r.istirahat && r.status > 0);
     }
   }
-  if (!adaCadangan) return null;
 
+  // ── Tingkat 2: Sonnet di MWAPI (key sama) ──
+  if (keSonnet) {
+    const kSonnet = kunciIstirahat(basePrimary, key, sonnetBody.model);
+    const tSonnet = Math.min(timeoutMs, sisa() - (adaCadangan ? tFallback : 0));
+    if (adaCadangan && cekIstirahat(kSonnet)) {
+      console.log(`[${label}] Sonnet MWAPI juga lagi istirahat → lewati`);
+    } else if (tSonnet < SONNET_MIN_MS) {
+      console.log(`[${label}] Sisa waktu ${tSonnet}ms, Sonnet MWAPI dilewati`);
+    } else {
+      console.log(`[${label}] 🔁 Cadangan Sonnet MWAPI (${sonnetBody.model}, timeout ${tSonnet}ms)...`);
+      const t0 = Date.now();
+      const s = await kirimSekali(basePrimary, key, sonnetBody, tSonnet);
+      if (s.ok && bisaDipakai(s.data)) {
+        console.log(`[${label}] ✅ Dijawab cadangan Sonnet MWAPI (${Date.now() - t0}ms)`);
+        return { data: s.data, sumber: 'sonnet_mwapi' };
+      }
+      const alasanS = s.ok ? alasanTidakTerpakai(s.data) : s.alasan;
+      setIstirahat(kSonnet, s);
+      if (!adaCadangan) {
+        console.error(`[${label}] Sonnet MWAPI juga gagal: ${alasanS} (tidak ada cadangan Anthropic)`);
+        return null;
+      }
+      console.log(`[${label}] Sonnet MWAPI gagal: ${alasanS}`);
+    }
+  }
+
+  // ── Tingkat 3: Anthropic direct ──
+  if (!adaCadangan) {
+    console.error(`[${label}] Tidak ada cadangan yang bisa dipakai`);
+    return null;
+  }
+  const tFb = Math.max(Math.min(tFallback, sisa()), 3000);
   console.log(`[${label}] ⚡ Fallback ke Anthropic direct...`);
-  const f = await kirimSekali(fallback.base || ANTHROPIC_BASE, fallback.key, body, tFallback);
+  const f = await kirimSekali(fallback.base || ANTHROPIC_BASE, fallback.key, body, tFb);
   if (f.ok && bisaDipakai(f.data)) {
     console.log(`[${label}] ✅ Fallback berhasil`);
     return { data: f.data, sumber: 'fallback' };
