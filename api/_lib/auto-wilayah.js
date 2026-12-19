@@ -55,7 +55,7 @@ const ALAMAT_DETAIL_MAX_TRIES = 3; // berhenti baca setelah 3 balasan berturut-t
  * Mutates: convState, customer
  * @returns {Promise<string|null>} detail yang tersimpan, atau null
  */
-async function bacaAlamatDetail({ message, convState, conversation, customer, aiKey, aiBase, sumber = 'chat' }) {
+async function bacaAlamatDetail({ message, convState, conversation, customer, aiKey, aiBase, aiFallback = null, sumber = 'chat' }) {
   const text = String(message || '').trim();
   if (!text || text.length < 4 || text.length > 500) return null;
   if (/^\[SISTEM/i.test(text)) return null;
@@ -82,7 +82,7 @@ async function bacaAlamatDetail({ message, convState, conversation, customer, ai
 
   let detail = null;
   let detailDinilaiHaiku = false;
-  const hasil = await bacaAlamatDetailHaiku(text, { wilayah: wilayahStr }, aiKey, aiBase).catch(() => null);
+  const hasil = await bacaAlamatDetailHaiku(text, { wilayah: wilayahStr }, aiKey, aiBase, aiFallback).catch(() => null);
   if (hasil) {
     console.log(`[bacaAlamat] Haiku (${sumber}) "${text.slice(0, 60)}" →`, JSON.stringify(hasil));
     if (hasil.is_alamat) { detail = hasil.detail; detailDinilaiHaiku = true; }
@@ -133,7 +133,7 @@ async function bacaAlamatDetail({ message, convState, conversation, customer, ai
  */
 async function resolveWilayahPreClaude({
   message, convState, conversation, customer, product,
-  history, aiKey, aiBase, userMngAreaId, userRekening, wa_number,
+  history, aiKey, aiBase, aiFallback = null, userMngAreaId, userRekening, wa_number,
 }) {
   let pendingKecResolvedWilayah = null;
   let precomputedOngkir = null;
@@ -212,7 +212,7 @@ async function resolveWilayahPreClaude({
       // Pesan panjang (>80 char): pakai Haiku extract dulu, baru search dengan term terstruktur
       let haikuExtracted = null;
       if (message.length > 80 && hasGeoKeyword) {
-        haikuExtracted = await extractLokasiHaiku(message, aiKey, aiBase).catch(() => null);
+        haikuExtracted = await extractLokasiHaiku(message, aiKey, aiBase, aiFallback).catch(() => null);
         console.log(`[wilayah] Long msg Haiku extract:`, haikuExtracted);
         // Jika Haiku berhasil extract kelurahan+kecamatan, coba validate langsung
         if (haikuExtracted?.kecamatan) {
@@ -315,7 +315,7 @@ async function resolveWilayahPreClaude({
         if (!byKel.length) {
           const allKel = byKel.length ? [] : await getKelurahanByKecamatan(pendingKec.kecamatan, pendingKec.kabupaten);
           if (allKel.length > 0) {
-            const aiMatch = await aiMatchKelurahan(message, allKel, pendingKec.kecamatan, pendingKec.kabupaten, aiKey, aiBase);
+            const aiMatch = await aiMatchKelurahan(message, allKel, pendingKec.kecamatan, pendingKec.kabupaten, aiKey, aiBase, aiFallback);
             if (aiMatch) {
               byKel = await sbGet('wilayah_id',
                 `?kelurahan=ilike.${encodeURIComponent(aiMatch)}&kecamatan=ilike.${encodeURIComponent(pendingKec.kecamatan)}&kabupaten=ilike.${encodeURIComponent(pendingKec.kabupaten)}&select=kelurahan,kecamatan,kabupaten,provinsi&limit=5`
@@ -505,7 +505,7 @@ async function resolveWilayahPreClaude({
   const longGeoNeedResolve = hasGeoKeyword && message.length > 80 && !convState.wilayah && kelurahanBelumTerisi;
   if ((convState.waiting_for_location || longGeoNeedResolve) && !convState.ongkir && !convState.wilayah_data && !isConfirmation(message) && !(proposedWilayah && containsConfirmation(message))) {
     console.log(`[location] waiting_for_location aktif, extract dari: "${message.slice(0,80)}"`);
-    const lokasi = await extractLokasiHaiku(message, aiKey, aiBase);
+    const lokasi = await extractLokasiHaiku(message, aiKey, aiBase, aiFallback);
     console.log(`[location] Haiku extract:`, lokasi);
 
     if (lokasi?.kecamatan || lokasi?.kabupaten || lokasi?.kelurahan) {
@@ -587,7 +587,7 @@ async function resolveWilayahPreClaude({
   // Pakai isConfirmation (strict) bukan containsConfirmation, agar "sudah cukup lama" dll tidak trigger
   if (!autoOngkirResult && proposedWilayah && isConfirmation(message) && !convState.ongkir) {
     console.log(`Auto-trigger ongkir untuk wilayah: ${proposedWilayah}`);
-    const lokasiParsed = await extractLokasiHaiku(proposedWilayah, aiKey, aiBase).catch(() => null);
+    const lokasiParsed = await extractLokasiHaiku(proposedWilayah, aiKey, aiBase, aiFallback).catch(() => null);
     const validasi = lokasiParsed ? await validateWilayahDB(lokasiParsed) : { valid: false };
 
     const ongkirInput = validasi.valid ? validasi.row : proposedWilayah;

@@ -37,6 +37,7 @@ const CRON_SECRET         = process.env.CRON_SECRET;
 const ANTHROPIC_KEY       = process.env.ANTHROPIC_KEY;
 const { isNoCOD, cariTawaranCOD, buangTawaranCOD } = require('./_lib/no-cod');
 const { saranStr } = require('./_lib/wilayah-matcher');
+const { panggilAI, teksPertama } = require('./_lib/ai');
 
 const MAX_PER_PRODUCT = 3;   // max FU per produk per 5 menit
 const MAX_FU_DAYS     = 3;   // stop FU setelah 3 hari tanpa response
@@ -140,12 +141,27 @@ async function flushQueueToVPS() {
 // ── Resolve AI endpoint (mwapi vs anthropic) ────────────
 const MWAPI_BASE     = 'https://api.mwapi.dev';
 const ANTHROPIC_BASE = 'https://api.anthropic.com';
-function resolveAI(product) {
+function resolveAI(product, userAnthropicKey = null) {
   if (product?.ai_api_key) {
     const base = product.ai_provider === 'mwapi' ? MWAPI_BASE : ANTHROPIC_BASE;
-    return { key: product.ai_api_key, base };
+    // Cadangan: key Anthropic dari Settings user (sama seperti bot utama)
+    const fallback = (base !== ANTHROPIC_BASE && userAnthropicKey)
+      ? { key: userAnthropicKey, base: ANTHROPIC_BASE }
+      : null;
+    return { key: product.ai_api_key, base, fallback };
   }
-  return { key: ANTHROPIC_KEY, base: ANTHROPIC_BASE };
+  return { key: ANTHROPIC_KEY, base: ANTHROPIC_BASE, fallback: null };
+}
+
+// Key Anthropic user (untuk cadangan), di-cache per run
+const _userKeyCache = new Map();
+async function ambilKeyCadangan(userId) {
+  if (!userId) return null;
+  if (_userKeyCache.has(userId)) return _userKeyCache.get(userId);
+  const rows = await sbGet('users', `?id=eq.${userId}&select=anthropic_key&limit=1`).catch(() => []);
+  const key = rows?.[0]?.anthropic_key || null;
+  _userKeyCache.set(userId, key);
+  return key;
 }
 
 // ── Stage Detection — tentuin delay berdasarkan state ────
@@ -173,8 +189,8 @@ function getStageDelay(state) {
 }
 
 // ── Generate pesan AI dari konteks percakapan ─────────────
-async function generateAIFollowup(messages, namaKak, namaProduk, csNama, isLast = false, isFormLead = false, convState = {}, product = null) {
-  const ai = resolveAI(product);
+async function generateAIFollowup(messages, namaKak, namaProduk, csNama, isLast = false, isFormLead = false, convState = {}, product = null, userId = null) {
+  const ai = resolveAI(product, product?.ai_api_key ? await ambilKeyCadangan(userId) : null);
   const apiKey = ai.key || ANTHROPIC_KEY;
   if (!apiKey) return null;
 
@@ -236,21 +252,17 @@ Buat SATU pesan follow-up WhatsApp:
 Tulis pesannya langsung tanpa penjelasan.`;
 
   try {
-    const res = await fetchWithTimeout(`${ai.base}/v1/messages`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01',
-      },
-      body: JSON.stringify({
+    // Primary 20 detik → cadangan 15 detik
+    const hasil = await panggilAI({
+      key: apiKey, base: ai.base, fallback: ai.fallback, label: 'followup',
+      timeoutMs: 20000, fallbackTimeoutMs: 15000,
+      body: {
         model: 'claude-haiku-4-5-20251001',
         max_tokens: 150,
         messages: [{ role: 'user', content: prompt }],
-      }),
-    }, 20000);
-    const data = await res.json();
-    return data.content?.[0]?.text?.trim() || null;
+      },
+    });
+    return teksPertama(hasil?.data).trim() || null;
   } catch(e) {
     console.error('generateAIFollowup error:', e.message);
     return null;
@@ -395,7 +407,7 @@ async function kirimFollowup(conv, customer, namaProduk, csNama, schedule, now, 
 
   if (!isStageHandled) {
     if (tipe === 'ai') {
-      message = await generateAIFollowup(recentMsgs, namaKak, namaProduk, csNama, isLastDay, isFormLead, state, product);
+      message = await generateAIFollowup(recentMsgs, namaKak, namaProduk, csNama, isLastDay, isFormLead, state, product, conv.user_id);
       // Wilayah tanpa COD → buang kalimat yang masih menawarkan COD
       if (message && isNoCOD(state?.ongkir) && cariTawaranCOD(message).length) {
         message = buangTawaranCOD(message);

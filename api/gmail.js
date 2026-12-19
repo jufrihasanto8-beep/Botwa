@@ -323,7 +323,7 @@ async function siapkanWilayahLead(userId, prod, alamat) {
   const siap = await siapkanWilayah(alamat, {
     product, qty: 1,
     userMngAreaId: userRows[0]?.mengantar_area_id || MENGANTAR_ORIGIN_ID,
-    aiKey: ai.key, aiBase: ai.base,
+    aiKey: ai.key, aiBase: ai.base, aiFallback: ai.fallback,
   });
   return siap ? { ...siap, product } : null;
 }

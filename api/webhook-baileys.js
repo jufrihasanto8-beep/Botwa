@@ -6,7 +6,7 @@
 
 // ── Modules ──
 const { SUPABASE_URL, SUPABASE_SERVICE_KEY, fetchWithTimeout, sbGet, sbPost, sbPatch, normalizeWA } = require('./_lib/helpers');
-const { resolveAI, callClaude, extractLokasiHaiku, updateRingkasan } = require('./_lib/ai');
+const { resolveAI, callClaude, panggilAI, teksPertama, extractLokasiHaiku, updateRingkasan } = require('./_lib/ai');
 const { findOrCreateCustomer, findOrCreateConversation, resolveProduct, getContextMessages, saveMessage, updateConvState } = require('./_lib/customer');
 const { validateWilayahDB, isAlamatLengkapConv, hitungOngkir, resolveGoogleMapsUrl, reverseGeocode, resolveHargaBundling, MENGANTAR_ORIGIN_ID } = require('./_lib/wilayah');
 const { transcribeAudio } = require('./_lib/media');
@@ -354,48 +354,17 @@ rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null j
             }],
         });
 
-        // Panggil vision + parse JSON. Return { analysis } atau { gagal: 'alasan' }.
-        // Sebelumnya error provider / jawaban kepotong / blok pertama bukan teks semuanya
-        // jadi "Image analysis: null" tanpa jejak sebab.
-        const panggilVision = async (base, key, label) => {
-          const visionRes = await fetchWithTimeout(`${base}/v1/messages`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-api-key': key,
-              'anthropic-version': '2023-06-01',
-            },
-            body: visionBody,
-          }, 20000); // 20 detik untuk vision analysis
-          const visionData = await visionRes.json().catch(() => ({}));
-          if (!visionRes.ok || visionData.error) {
-            return { gagal: `${label} error ${visionRes.status}: ${visionData.error?.message || visionData.error?.type || 'tanpa pesan'}` };
-          }
-          const raw = (visionData.content || []).filter(b => b.type === 'text').map(b => b.text || '').join('\n');
-          const parsed = parseVisionJSON(raw);
-          if (parsed) return { analysis: parsed };
-          return { gagal: `${label} jawaban bukan JSON (stop_reason=${visionData.stop_reason || '-'}, ${raw.length} char): ${raw.slice(0, 200).replace(/\s+/g, ' ')}` };
-        };
-
-        let hasil = null;
-        try {
-          hasil = await panggilVision(aiBase, aiKey, 'primary');
-        } catch (e) {
-          // Timeout/abort primary: jangan fallback (budget 60 detik Vercel)
-          hasil = { gagal: `primary exception: ${e.message}`, noFallback: true };
-        }
-        if (hasil.gagal) {
-          console.warn(`[vision] ${hasil.gagal}`);
-          if (!hasil.noFallback && aiFallback?.key) {
-            try {
-              const fb = await panggilVision(aiFallback.base, aiFallback.key, 'fallback');
-              if (fb.gagal) console.warn(`[vision] ${fb.gagal}`);
-              else { hasil = fb; console.log('[vision] ✅ Fallback berhasil'); }
-            } catch (e) {
-              console.warn(`[vision] fallback exception: ${e.message}`);
-            }
-          }
-        }
+        // Panggil vision lewat panggilAI: primary 20 detik → kalau error/429/timeout/jawaban bukan JSON,
+        // pindah ke cadangan (Anthropic direct) 15 detik. Dulu timeout primary tidak di-fallback.
+        const jawabVision = await panggilAI({
+          key: aiKey, base: aiBase, fallback: aiFallback, label: 'vision',
+          body: visionBody, timeoutMs: 20000, fallbackTimeoutMs: 15000,
+          cek: data => !!parseVisionJSON((data?.content || []).filter(b => b.type === 'text').map(b => b.text || '').join('\n')),
+        });
+        const hasil = jawabVision
+          ? { analysis: parseVisionJSON((jawabVision.data.content || []).filter(b => b.type === 'text').map(b => b.text || '').join('\n')) }
+          : {};
+        if (!jawabVision) console.warn('[vision] analisis gambar gagal (primary + cadangan)');
         imageAnalysis = hasil.analysis || null;
         console.log('Image analysis:', JSON.stringify(imageAnalysis));
       } catch(e) {
@@ -662,10 +631,10 @@ rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null j
 
         let hasil = 'kosong';
         try {
-          const extractRes = await fetchWithTimeout(`${aiBase}/v1/messages`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'x-api-key': aiKey, 'anthropic-version': '2023-06-01' },
-            body: JSON.stringify({
+          // Primary 12 detik → cadangan 12 detik (dulu 15 detik tanpa cadangan)
+          const jawabKoreksi = await panggilAI({
+            key: aiKey, base: aiBase, fallback: aiFallback, label: 'koreksi', timeoutMs: 12000,
+            body: {
               model: 'claude-haiku-5-5',
               max_tokens: 300,
               messages: [{ role: 'user', content:
@@ -690,18 +659,14 @@ Format JSON:
 Isi field yang berubah saja, sisanya null. "qty" berupa angka (misal "dua box" → 2). "metode" isi "COD" atau "Transfer".
 Kalau customer cuma membetulkan sebagian alamat (misal salah ketik nama jalan), isi "alamat" dengan alamat LENGKAP versi yang sudah dibetulkan: ganti bagian yang salah saja, sisanya tetap sama seperti Data saat ini.
 Kalau pesan customer tidak menyebut data pengganti (misal cuma "salah kak" atau "ada yang salah"), semua field null.` }],
-            }),
-          }, 15000).catch(e => { console.error(`[koreksi] Extract AI gagal: ${e.message}`); return null; });
+            },
+          }).catch(e => { console.error(`[koreksi] Extract AI gagal: ${e.message}`); return null; });
 
           // Baca hasil AI. Dulu kalau API balas error (overload/timeout) atau JSON tidak kebaca, hasilnya
           // diam-diam 'kosong' tanpa log → bot cuma bilang "Bagian mana yang perlu diperbaiki?" berulang.
           let koreksi = null;
-          if (extractRes) {
-            const extractData = await extractRes.json().catch(() => null);
-            if (!extractRes.ok || extractData?.error) {
-              console.error(`[koreksi] Extract AI error HTTP ${extractRes.status}: ${extractData?.error?.message || extractData?.error?.type || '-'}`);
-            }
-            const raw = extractData?.content?.find?.(b => b.type === 'text')?.text || '';
+          if (jawabKoreksi) {
+            const raw = teksPertama(jawabKoreksi.data);
             const jsonMatch = raw.match(/\{[\s\S]*\}/);
             if (jsonMatch) {
               try { koreksi = JSON.parse(jsonMatch[0]); }
@@ -1093,7 +1058,7 @@ Kata seperti "tidak", "bukan", "salah" belum tentu KOREKSI — lihat maksudnya. 
       let terkunciMatcher = false;
       if (hasFormAlamat && !convState.matcher_cek) {
         const siap = await siapkanWilayah(convState.form_alamat, {
-          product, qty: parseInt(convState.qty) || 1, userMngAreaId, aiKey, aiBase,
+          product, qty: parseInt(convState.qty) || 1, userMngAreaId, aiKey, aiBase, aiFallback,
         }).catch(e => { console.error('[auto-load] matcher error:', e.message); return null; });
         if (siap?.stateUpdate) {
           await updateConvState(conversation.id, siap.stateUpdate);
@@ -1108,7 +1073,7 @@ Kata seperti "tidak", "bukan", "salah" belum tentu KOREKSI — lihat maksudnya. 
               await sbPatch('customers', `?id=eq.${customer.id}`, { alamat: alamatBaru }).catch(() => {});
               customer.alamat = alamatBaru;
             }
-            await bacaAlamatDetail({ message: convState.form_alamat, convState, conversation, customer, aiKey, aiBase, sumber: 'form' })
+            await bacaAlamatDetail({ message: convState.form_alamat, convState, conversation, customer, aiKey, aiBase, aiFallback, sumber: 'form' })
               .catch(e => console.error('[auto-load] bacaAlamat form error:', e.message));
           }
         }
@@ -1116,11 +1081,11 @@ Kata seperti "tidak", "bukan", "salah" belum tentu KOREKSI — lihat maksudnya. 
 
       // Prioritas 1: form_alamat dari form lead — pakai Haiku AI extract (alur lama, kalau pencocok tidak mengunci)
       if (hasFormAlamat && !terkunciMatcher) {
-        lokasi = await extractLokasiHaiku(convState.form_alamat, aiKey, aiBase).catch(() => null);
+        lokasi = await extractLokasiHaiku(convState.form_alamat, aiKey, aiBase, aiFallback).catch(() => null);
         console.log(`[auto-load] Haiku extract form_alamat: "${convState.form_alamat}" →`, lokasi);
         sumber = 'form_alamat';
         // Simpan juga detail jalan/dusun/RT/patokan dari form (dulu terbuang, cuma wilayah admin yang disimpan)
-        await bacaAlamatDetail({ message: convState.form_alamat, convState, conversation, customer, aiKey, aiBase, sumber: 'form' })
+        await bacaAlamatDetail({ message: convState.form_alamat, convState, conversation, customer, aiKey, aiBase, aiFallback, sumber: 'form' })
           .catch(e => console.error('[auto-load] bacaAlamat form error:', e.message));
       }
 
@@ -1220,7 +1185,7 @@ Kata seperti "tidak", "bukan", "salah" belum tentu KOREKSI — lihat maksudnya. 
 
     // ── Baca alamat detail (jalan/RT/dusun/patokan) dari balasan customer → simpan sebelum prompt dibangun ──
     // Haiku 4.5 hanya dipanggil saat bot nunggu alamat detail / pesan jelas berisi alamat (hemat token)
-    await bacaAlamatDetail({ message, convState, conversation, customer, aiKey, aiBase, sumber: 'chat' })
+    await bacaAlamatDetail({ message, convState, conversation, customer, aiKey, aiBase, aiFallback, sumber: 'chat' })
       .catch(e => console.error('[bacaAlamat] error:', e.message));
 
     // ── Build system prompt + inject ringkasan ────────────────
@@ -1700,7 +1665,7 @@ Kalau pesan customer menjelaskan isi gambarnya (mis. "alamatnya yang ini"), mint
     // ── Auto-resolve wilayah & ongkir sebelum call Claude ──
     const { pendingKecResolvedWilayah, precomputedOngkir, precomputedFirst, autoOngkirResult } = await resolveWilayahPreClaude({
       message, convState, conversation, customer, product,
-      history, aiKey, aiBase, userMngAreaId, userRekening, wa_number,
+      history, aiKey, aiBase, aiFallback, userMngAreaId, userRekening, wa_number,
     });
     // Safety: pastikan history tidak berakhir dengan assistant sebelum call Claude
     if (!history.length || history[history.length - 1].role === 'assistant') {

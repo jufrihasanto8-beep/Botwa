@@ -11,14 +11,22 @@ const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY;
 const MWAPI_BASE     = 'https://api.mwapi.dev';
 const ANTHROPIC_BASE = 'https://api.anthropic.com';
 
+const { panggilAI, teksPertama } = require('./_lib/ai');
+
 function resolveAI(product, userAnthropicKey) {
   if (product?.ai_api_key) {
     const base = product.ai_provider === 'mwapi' ? MWAPI_BASE : ANTHROPIC_BASE;
-    return { key: product.ai_api_key, base };
+    // Cadangan: key Anthropic dari Settings user (sama seperti bot utama)
+    const fallback = (base !== ANTHROPIC_BASE && userAnthropicKey)
+      ? { key: userAnthropicKey, base: ANTHROPIC_BASE }
+      : null;
+    return { key: product.ai_api_key, base, fallback };
   }
-  if (userAnthropicKey) return { key: userAnthropicKey, base: ANTHROPIC_BASE };
-  return { key: ANTHROPIC_KEY, base: ANTHROPIC_BASE };
+  if (userAnthropicKey) return { key: userAnthropicKey, base: ANTHROPIC_BASE, fallback: null };
+  return { key: ANTHROPIC_KEY, base: ANTHROPIC_BASE, fallback: null };
 }
+
+const GAGAL_AI = 'AI tidak menjawab (utama dan cadangan gagal), coba lagi sebentar';
 
 /* ── FETCH WITH TIMEOUT ───────────────────────────────────── */
 async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
@@ -223,18 +231,17 @@ Tulis pesannya langsung, tanpa penjelasan.`;
       : prompt;
 
     try {
-      const response = await fetchWithTimeout(`${aiBase}/v1/messages`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-        body: JSON.stringify({
+      const hasil = await panggilAI({
+        key: apiKey, base: aiBase, fallback: ai.fallback, label: 'ai-suggest followup-text',
+        timeoutMs: 20000, fallbackTimeoutMs: 20000,
+        body: {
           model: image_url ? 'claude-sonnet-4-6' : 'claude-haiku-4-5-20251001',
           max_tokens: 150,
           messages: [{ role: 'user', content: userContent }],
-        }),
-      }, 20000);
-      const data = await response.json();
-      if (data.error) return res.status(500).json({ error: data.error.message });
-      return res.status(200).json({ text: data.content?.[0]?.text?.trim() || '' });
+        },
+      });
+      if (!hasil) return res.status(500).json({ error: GAGAL_AI });
+      return res.status(200).json({ text: teksPertama(hasil.data).trim() });
     } catch(e) {
       return res.status(500).json({ error: e.message });
     }
@@ -245,14 +252,13 @@ Tulis pesannya langsung, tanpa penjelasan.`;
     const { prompt: insightPrompt } = body;
     if (!insightPrompt) return res.status(400).json({ error: 'prompt wajib' });
     try {
-      const response = await fetchWithTimeout(`${aiBase}/v1/messages`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-        body: JSON.stringify({ model: 'claude-haiku-4-5-20251001', max_tokens: 400, messages: [{ role: 'user', content: insightPrompt }] }),
-      }, 20000);
-      const data = await response.json();
-      if (data.error) return res.status(500).json({ error: data.error.message });
-      return res.status(200).json({ text: data.content?.[0]?.text?.trim() || '' });
+      const hasil = await panggilAI({
+        key: apiKey, base: aiBase, fallback: ai.fallback, label: 'ai-suggest insights',
+        timeoutMs: 20000, fallbackTimeoutMs: 20000,
+        body: { model: 'claude-haiku-4-5-20251001', max_tokens: 400, messages: [{ role: 'user', content: insightPrompt }] },
+      });
+      if (!hasil) return res.status(500).json({ error: GAGAL_AI });
+      return res.status(200).json({ text: teksPertama(hasil.data).trim() });
     } catch(e) {
       return res.status(500).json({ error: e.message });
     }
@@ -439,23 +445,19 @@ Rules:
 - Baca seluruh konteks percakapan dan buat balasan yang RELEVAN dengan pesan terakhir${stateContext}${extraContext}${ongkirContext}`;
 
   try {
-    const response = await fetchWithTimeout(`${aiBase}/v1/messages`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01',
-      },
-      body: JSON.stringify({
+    // Primary 20 detik → cadangan 20 detik
+    const hasil = await panggilAI({
+      key: apiKey, base: aiBase, fallback: ai.fallback, label: 'ai-suggest reply',
+      timeoutMs: 20000, fallbackTimeoutMs: 20000,
+      body: {
         model: 'claude-haiku-4-5-20251001',
         max_tokens: 200,
         system: sysPrompt,
         messages: alternating,
-      }),
-    }, 20000); // 20 detik timeout
-    const data = await response.json();
-    if (data.error) return res.status(500).json({ error: data.error.message });
-    return res.status(200).json({ reply: data.content?.[0]?.text || '' });
+      },
+    });
+    if (!hasil) return res.status(500).json({ error: GAGAL_AI });
+    return res.status(200).json({ reply: teksPertama(hasil.data) });
   } catch(e) {
     return res.status(500).json({ error: e.message });
   }
