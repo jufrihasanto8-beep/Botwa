@@ -101,7 +101,7 @@ async function validateOrder(order) {
 
   const chatLog = msgs.map(m => {
     const role = m.role === 'customer' ? 'CUSTOMER' : (m.role === 'cs' ? 'CS' : 'BOT');
-    return `${role}: ${(m.isi || '').slice(0, 400)}`;
+    return `${role}: ${Array.from(m.isi || '').slice(0, 400).join('')}`;
   }).join('\n');
 
   // 3. Data order saat ini
