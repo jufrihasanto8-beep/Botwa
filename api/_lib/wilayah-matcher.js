@@ -15,6 +15,7 @@ const { SUPABASE_URL, sbH, sbGet, fetchWithTimeout } = require('./helpers');
 const { hitungOngkir } = require('./wilayah');
 const { buildOngkirInjeksi } = require('./prompt-builder');
 const { isNoCOD } = require('./no-cod');
+const { panggilAI } = require('./ai');
 
 const ANTHROPIC_BASE = 'https://api.anthropic.com';
 const MODEL_PILIH = 'claude-sonnet-4-6'; // model yang sama dengan tes 12 Des (via mwapi)
@@ -65,20 +66,20 @@ function promptPilih(teks, kecKand, kelKand) {
  * Minta AI memilih nomor kandidat. Nomor di luar daftar ditolak (dianggap null).
  * @returns {{kec: object|null, kel: object|null, yakin: string}|null}
  */
-async function aiPilihWilayah(teks, kecKand, kelKand, { aiKey, aiBase } = {}) {
+async function aiPilihWilayah(teks, kecKand, kelKand, { aiKey, aiBase, aiFallback = null } = {}) {
   if (!aiKey || !kecKand?.length) return null;
   const base = aiBase || ANTHROPIC_BASE;
   try {
-    const res = await fetchWithTimeout(`${base}/v1/messages`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-api-key': aiKey, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({
+    // Normal (log 18 Des, MWAPI): 1,2–1,5 detik → timeout 10 detik (dulu 20), cadangan 10 detik
+    const jawab = await panggilAI({
+      key: aiKey, base, fallback: aiFallback, label: 'matcher-ai', timeoutMs: 10000,
+      body: {
         model: MODEL_PILIH, max_tokens: 200, temperature: 0, system: SYS_PILIH,
         messages: [{ role: 'user', content: promptPilih(teks, kecKand, kelKand) }],
-      }),
-    }, 20000);
-    if (!res.ok) { console.error(`[matcher-ai] HTTP ${res.status}`); return null; }
-    const data = await res.json();
+      },
+    });
+    if (!jawab) return null;
+    const data = jawab.data;
     const raw = (data.content || []).filter(b => b.type === 'text').map(b => b.text).join('').trim();
     const jsonStr = raw.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').match(/\{[\s\S]*\}/)?.[0];
     if (!jsonStr) return null;
@@ -89,7 +90,7 @@ async function aiPilihWilayah(teks, kecKand, kelKand, { aiKey, aiBase } = {}) {
       kel: ambil(kelKand, p.kel),
       yakin: ['tinggi', 'sedang', 'rendah'].includes(p.yakin) ? p.yakin : 'rendah',
     };
-    console.log(`[matcher-ai] kec=${hasil.kec ? `${hasil.kec.kecamatan}/${hasil.kec.kabupaten}` : '-'} kel=${hasil.kel?.kelurahan || '-'} yakin=${hasil.yakin} (usage in=${data.usage?.input_tokens} out=${data.usage?.output_tokens})`);
+    console.log(`[matcher-ai] kec=${hasil.kec ? `${hasil.kec.kecamatan}/${hasil.kec.kabupaten}` : '-'} kel=${hasil.kel?.kelurahan || '-'} yakin=${hasil.yakin} (${jawab.sumber}, usage in=${data.usage?.input_tokens} out=${data.usage?.output_tokens})`);
     return hasil;
   } catch (e) {
     console.error('[matcher-ai] error:', e.message);
@@ -126,7 +127,7 @@ function ambilDesaTeks(teks) {
  *   ai_dipanggil: boolean
  * }>}
  */
-async function cocokkanAlamat(teks, { aiKey, aiBase, pakaiAI = true } = {}) {
+async function cocokkanAlamat(teks, { aiKey, aiBase, aiFallback = null, pakaiAI = true } = {}) {
   const db = await cariWilayahTeks(teks);
   if (!db) return null;
   console.log(`[matcher] "${String(teks).slice(0, 80)}" → ${db.status} kec=${db.kecamatan || '-'} kab=${db.kabupaten || '-'} desa=${db.desa || '-'}`);
@@ -149,7 +150,7 @@ async function cocokkanAlamat(teks, { aiKey, aiBase, pakaiAI = true } = {}) {
   const tanya = { status: 'TANYA', sumber: 'db', ai_dipanggil: false, kabupaten: db.status === 'KAB_SAJA' ? db.kabupaten : null, provinsi: db.provinsi || null };
   if (!pakaiAI || !aiKey || !kecKand.length) return tanya;
 
-  const ai = await aiPilihWilayah(teks, kecKand, kelKand, { aiKey, aiBase });
+  const ai = await aiPilihWilayah(teks, kecKand, kelKand, { aiKey, aiBase, aiFallback });
   tanya.ai_dipanggil = true;
   if (!ai?.kec) return tanya;
 
@@ -190,8 +191,8 @@ function saranStr(s) {
  * saat pesan pertama customer kalau belum dicek (webhook).
  * @returns {Promise<null | {hasil, ongkir, stateUpdate}>} stateUpdate siap di-merge ke conversations.state
  */
-async function siapkanWilayah(teks, { product, qty = 1, userMngAreaId = null, aiKey, aiBase, pakaiAI = true } = {}) {
-  const hasil = await cocokkanAlamat(teks, { aiKey, aiBase, pakaiAI });
+async function siapkanWilayah(teks, { product, qty = 1, userMngAreaId = null, aiKey, aiBase, aiFallback = null, pakaiAI = true } = {}) {
+  const hasil = await cocokkanAlamat(teks, { aiKey, aiBase, aiFallback, pakaiAI });
   if (!hasil) return null;
   const cek = { status: hasil.status, sumber: hasil.sumber, ai: hasil.ai_dipanggil, at: new Date().toISOString() };
 

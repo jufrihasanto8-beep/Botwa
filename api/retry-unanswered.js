@@ -159,7 +159,7 @@ module.exports = async function handler(req, res) {
       // Auto-resolve wilayah
       const { pendingKecResolvedWilayah, precomputedOngkir, precomputedFirst, autoOngkirResult } = await resolveWilayahPreClaude({
         message: isi, convState, conversation: conv, customer, product,
-        history, aiKey: ai.key, aiBase: ai.base, userMngAreaId, userRekening: user.rekening, wa_number: customer.wa_number,
+        history, aiKey: ai.key, aiBase: ai.base, aiFallback: ai.fallback, userMngAreaId, userRekening: user.rekening, wa_number: customer.wa_number,
       });
 
       // Safety: pastikan history tidak berakhir dengan assistant

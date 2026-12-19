@@ -753,7 +753,7 @@ ${ongkirInfo}`;
         // 2b. Fallback AI: alamat tanpa koma / split gagal → pakai Haiku extract wilayah
         if (!localAreaFallback) {
           console.log(`[ORDER_CONFIRMED] Split koma gagal (${alamatParts.length} part), coba AI extract...`);
-          const aiExtract = await extractLokasiHaiku(orderDataParsed.alamat, aiKey, aiBase).catch(() => null);
+          const aiExtract = await extractLokasiHaiku(orderDataParsed.alamat, aiKey, aiBase, aiFallback).catch(() => null);
           if (aiExtract) {
             const bagian = [aiExtract.kelurahan, aiExtract.kecamatan, aiExtract.kabupaten]
               .map(s => String(s || '').trim()).filter(Boolean);
