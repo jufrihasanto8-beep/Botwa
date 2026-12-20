@@ -631,8 +631,11 @@ async function resolveWilayahPreClaude({
   }
 
   // ── Deteksi qty berubah → recalc ongkir (berat beda = ongkir beda) ──
-  if (convState.ongkir && !autoOngkirResult) {
-    const qtyMatch = message.match(/\b(\d+)\s*(?:box|botol|pcs|buah|paket|biji|butir)\b/i)
+  // Lagi nunggu konfirmasi / koreksi ringkasan → ganti qty lewat alur koreksi (webhook), bukan di sini.
+  // Kasus: "jgn nti peot 2 kotak nya" saat konfirmasi pesanan 8 box jangan bikin qty jadi 2.
+  const lagiKonfirmasiOrder = convState.awaiting_order_confirm || convState.awaiting_order_correction;
+  if (convState.ongkir && !autoOngkirResult && !lagiKonfirmasiOrder) {
+    const qtyMatch = message.match(/\b(\d+)\s*(?:box|botol|pcs|buah|paket|biji|butir|kotak|dus|kardus|pack)\b/i)
                    || message.match(/\b(?:mau|beli|ambil|pesan|order|qty)\s*(\d+)\b/i);
     if (qtyMatch) {
       const qtyBaru = parseInt(qtyMatch[1] || qtyMatch[2]);
@@ -671,6 +674,11 @@ async function resolveWilayahPreClaude({
   if (convState.ongkir && !autoOngkirResult) {
     const pilihCOD = /\bcod\b/i.test(message);
     const pilihTF  = /\btransfer\b|\btf\b|\bbank\b/i.test(message);
+    // "KLO TF brp" / "bisa cod?" = baru NANYA, belum memilih. Dulu dianggap pilih → bot kirim rekening
+    // dan disuruh langsung closing. "Cod aja lah" / "mau tf" = memilih.
+    const RE_PILIH_METODE = /\b(aja|ajah|saja|ajalah|sajalah|pilih|mau|jadi|ambil|deh|lah|pakai|pake|lewat)\b/i;
+    const RE_TANYA_METODE = /\?|\b(brp|berapa|brapa|brpa|kalau|kalo|klo|klw|kl|bisa|bisakah|apa|apakah|ada|gimana|gmn|bagaimana|total|totalnya)\b/i;
+    const tanyaMetodeSaja = (pilihCOD || pilihTF) && RE_TANYA_METODE.test(message) && !RE_PILIH_METODE.test(message);
     if (pilihCOD || pilihTF) {
       const fmt = n => `Rp ${Number(n||0).toLocaleString('id-ID')}`;
       const d = convState.ongkir;
@@ -700,6 +708,15 @@ async function resolveWilayahPreClaude({
           + `Via ${ekspLabel} ya kak 🚗\n\n`
           + `DILARANG tulis total COD, DILARANG tanya "COD atau transfer?", DILARANG tanya ekspedisi pilihan customer, DILARANG tulis [ORDER_CONFIRMED] di pesan ini.`;
         console.log(`[metode-hint] COD diminta tapi wilayah tanpa COD — arahkan Transfer`);
+      } else if (tanyaMetodeSaja) {
+        const barisTF  = `💳 Transfer\n${product?.nama || 'Produk'} ${fmt(d.harga)} + ongkir ${ongkirDisplay} = TOTAL ${fmt(d.totalTransfer)}`;
+        const barisCOD = `📦 COD\n${product?.nama || 'Produk'} ${fmt(d.harga)} + ongkir ${fmt((d.ongkirPromo || 0) + (d.feeCOD || 0))} = TOTAL ${fmt(d.totalCOD)}`;
+        const baris = [pilihTF ? barisTF : '', pilihCOD && !isNoCOD(d) ? barisCOD : ''].filter(Boolean).join('\n\n');
+        hint = `[SISTEM] Customer baru NANYA soal ${[pilihTF ? 'Transfer' : '', pilihCOD ? 'COD' : ''].filter(Boolean).join(' dan ')}, BELUM memilih metode bayar.\n`
+          + `Jawab pertanyaannya dengan total ini:\n\n${baris}\nVia ${ekspLabel} ya kak 🚗\n\n`
+          + `Lalu tanya singkat kakak mau pakai COD atau Transfer. JANGAN bilang "transfer ya" / "COD ya" seolah customer sudah memilih, `
+          + `JANGAN kirim nomor rekening, JANGAN tulis [ORDER_CONFIRMED] atau [ORDER_DATA] di pesan ini.`;
+        console.log(`[metode-hint] ${metode} — customer baru nanya, belum memilih`);
       } else if (dataLengkap) {
         if (pilihCOD) {
           hint = `[SISTEM] Customer memilih COD. Data sudah LENGKAP:\n`

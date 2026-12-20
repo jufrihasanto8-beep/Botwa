@@ -13,7 +13,7 @@ const { transcribeAudio } = require('./_lib/media');
 const { sendWA } = require('./_lib/send');
 const { buildTemplatePrompt, buildOngkirInjeksi } = require('./_lib/prompt-builder');
 const { buildCustomerConfirmMsg, handleCODClosing } = require('./_lib/order');
-const { isSetujuSingkat, isPesanMintaKonfirmasi } = require('./_lib/confirm-fastpath');
+const { isSetujuSingkat, isPesanMintaKonfirmasi, isTanyaTanpaSetuju } = require('./_lib/confirm-fastpath');
 const { processMarkers } = require('./_lib/process-markers');
 const { getChatModel } = require('./_lib/source-config');
 const { resolveWilayahPreClaude, bacaAlamatDetail } = require('./_lib/auto-wilayah');
@@ -658,7 +658,8 @@ Format JSON:
 
 Isi field yang berubah saja, sisanya null. "qty" berupa angka (misal "dua box" → 2). "metode" isi "COD" atau "Transfer".
 Kalau customer cuma membetulkan sebagian alamat (misal salah ketik nama jalan), isi "alamat" dengan alamat LENGKAP versi yang sudah dibetulkan: ganti bagian yang salah saja, sisanya tetap sama seperti Data saat ini.
-Kalau pesan customer tidak menyebut data pengganti (misal cuma "salah kak" atau "ada yang salah"), semua field null.` }],
+Kalau pesan customer tidak menyebut data pengganti (misal cuma "salah kak" atau "ada yang salah"), semua field null.
+Angka di pesan yang BUKAN permintaan ganti jumlah (misal "jangan sampai 2 kotaknya peot", "berapa hari sampai", "3 hari lagi di rumah") BUKAN qty → qty null. Pertanyaan atau permintaan packing/pengiriman tanpa data pengganti → semua field null.` }],
             },
           }).catch(e => { console.error(`[koreksi] Extract AI gagal: ${e.message}`); return null; });
 
@@ -824,6 +825,8 @@ Kalau pesan customer tidak menyebut data pengganti (misal cuma "salah kak" atau 
       // Pesan KOREKSI saat awaiting_order_confirm:
       // kalau pesannya sudah berisi pembenaran → langsung terapkan + kirim konfirmasi baru.
       // Kalau belum ada data pengganti yang kebaca → baru tanya "Bagian mana...".
+      // Kalau pesannya ternyata pertanyaan / permintaan (misal "jgn sampai peot kotaknya", "berapa hari sampai")
+      // → return null: dijawab Claude sebagai TANYA, konfirmasi tetap menunggu.
       const tanganiKoreksi = async (actionTanya) => {
         const hasil = await terapkanKoreksi();
         if (hasil === 'berubah') {
@@ -833,6 +836,11 @@ Kalau pesan customer tidak menyebut data pengganti (misal cuma "salah kak" atau 
         if (hasil === 'cod_tidak_tersedia') {
           await kirimTeks(`Mohon maaf kak, untuk wilayah kakak belum tersedia pengiriman COD 🙏\n\nPesanannya tetap bisa lanjut dengan *Transfer* ya kak. Kalau data di ringkasan tadi sudah sesuai, tinggal konfirmasi saja 😊`);
           return res.status(200).json({ ok: true, action: 'cod_not_available' });
+        }
+        if (hasil === 'kosong' && isTanyaTanpaSetuju(message)) {
+          console.log(`[koreksi] "${String(message).slice(0, 80)}" tanpa data pengganti dan berupa pertanyaan/permintaan → jawab sebagai TANYA`);
+          await lanjutTanya();
+          return null;
         }
         await updateConvState(conversation.id, {
           awaiting_order_confirm: false,
@@ -875,7 +883,11 @@ Kalau pesan customer tidak menyebut data pengganti (misal cuma "salah kak" atau 
           return res.status(200).json({ ok: true, action: `${prefix}cod_not_available` });
         }
         // ✅ COD → langsung Closing!
-        const closingResult = await handleCODClosing({ conversation, convState, customer, product, userId, waSession, reply_jid, wa_number, userGroupJid, aiKey, aiBase, aiFallback, req, res });
+        if (convState.awaiting_order_correction) {
+          await updateConvState(conversation.id, { awaiting_order_correction: false });
+          convState.awaiting_order_correction = false;
+        }
+        const closingResult = await handleCODClosing({ conversation, convState, customer, product, userId, waSession, reply_jid, wa_number, userGroupJid, aiKey, aiBase, aiFallback, req, res, pesanCustomer: message });
         console.log(`[confirm] ${prefix}COD closing: ${closingResult.action}`);
         return res.status(200).json({ ok: true, action: `${prefix}${closingResult.action}`, orderId: closingResult.orderId });
       };
@@ -921,7 +933,9 @@ Klasifikasi pesan customer terbaru (pakai konteks percakapan):
 - BATAL = tidak jadi beli / batal order
 
 PENTING: SETUJU hanya kalau customer menyetujui RINGKASAN PESANAN. Kalau pesan CS terakhir bukan ringkasan/permintaan konfirmasi pesanan tapi pertanyaan atau penjelasan lain (misal CS tanya "sudah berapa lama merasa kondisi ini?" atau "mau dijelaskan cara minumnya?"), jawaban customer atas pertanyaan itu = TANYA, walau diawali "iya", "sudah", "oke" (contoh: "Sudah lama", "iya pernah", "sudah biasa minum kopi").
-Kata seperti "tidak", "bukan", "salah" belum tentu KOREKSI — lihat maksudnya. Jawab SATU KATA saja.` }],
+Kata seperti "tidak", "bukan", "salah" belum tentu KOREKSI — lihat maksudnya.
+Pertanyaan soal pengiriman/produk ("berapa hari sampai", "kurirnya apa", "kapan dikirim") atau permintaan packing ("jangan sampai kotaknya peot/penyok") TANPA kata setuju = TANYA, BUKAN SETUJU dan BUKAN KOREKSI. Angka di kalimat seperti itu (misal "jangan sampai 2 kotaknya peot") bukan permintaan ganti jumlah.
+Jawab SATU KATA saja.` }],
           'claude-haiku-5-5',
           aiKey, aiBase, aiFallback
         );
@@ -964,6 +978,10 @@ Kata seperti "tidak", "bukan", "salah" belum tentu KOREKSI — lihat maksudnya. 
         let jenis = 'KOREKSI';
         try { jenis = await klasifikasiJawaban(); } catch(e) { console.error('[koreksi-classify] error:', e.message); }
         console.log(`[koreksi-classify] "${message}" → ${jenis}`);
+        if ((jenis === 'SETUJU' || jenis === 'KOREKSI') && isTanyaTanpaSetuju(message)) {
+          console.log(`[koreksi-classify] "${String(message).slice(0, 80)}" berupa pertanyaan/permintaan tanpa kata setuju → TANYA`);
+          jenis = 'TANYA';
+        }
         if (jenis === 'TANYA') {
           // Customer nanya / ragu / nawar → jawab via Claude, state tetap awaiting_order_correction
           await lanjutTanya();
@@ -973,6 +991,12 @@ Kata seperti "tidak", "bukan", "salah" belum tentu KOREKSI — lihat maksudnya. 
         } else {
           // KOREKSI / SETUJU → extract koreksi lalu kirim ulang konfirmasi
           const hasil = await terapkanKoreksi();
+          // "Dah pas alamat itu" (SETUJU, tanpa data pengganti) → data di ringkasan sudah benar → proses order,
+          // jangan kirim ulang ringkasan yang sama dan minta konfirmasi lagi
+          if (jenis === 'SETUJU' && hasil === 'kosong') {
+            console.log(`[koreksi] Customer bilang data sudah benar → proses order`);
+            return prosesSetuju('koreksi_');
+          }
           if (hasil === 'wilayah_kurang') {
             // Tetap di awaiting_order_correction, minta kecamatan/desa
             await kirimTeks(TANYA_WILAYAH_KOREKSI);
@@ -992,10 +1016,18 @@ Kata seperti "tidak", "bukan", "salah" belum tentu KOREKSI — lihat maksudnya. 
         let jenis = 'TANYA';
         try { jenis = await klasifikasiJawaban(); } catch(e) { console.error('[confirm-classify] error:', e.message); }
         console.log(`[confirm-classify] "${message}" → ${jenis}`);
+        // Pertanyaan tanpa kata setuju ("BRP hari Sampek nys") jangan langsung diproses jadi order:
+        // jawab dulu, konfirmasi tetap menunggu
+        if (jenis === 'SETUJU' && isTanyaTanpaSetuju(message)) {
+          console.log(`[confirm-classify] "${String(message).slice(0, 80)}" berupa pertanyaan/permintaan tanpa kata setuju → TANYA`);
+          jenis = 'TANYA';
+        }
         if (jenis === 'SETUJU') {
           return prosesSetuju('ai_');
         } else if (jenis === 'KOREKSI') {
-          return await tanganiKoreksi('awaiting_correction');
+          const hasilKoreksi = await tanganiKoreksi('awaiting_correction');
+          if (hasilKoreksi !== null) return hasilKoreksi;
+          // null → pertanyaan/permintaan, lanjut dijawab Claude (catatanKonfirmasi = 'tanya')
         } else if (jenis === 'BATAL') {
           await prosesBatal();
           // Fall through ke Claude — bot respon natural ("baik kak, tidak apa-apa" dll)
