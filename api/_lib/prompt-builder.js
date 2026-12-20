@@ -4,6 +4,7 @@
 
 const { bulatkan } = require('./helpers');
 const { isNoCOD, barisKurirTF } = require('./no-cod');
+const { teksPromoPaket } = require('./promo-paket');
 
 /* ── BUILD TEMPLATE SYSTEM PROMPT (Blueprint §3) ─────────── */
 function buildTemplatePrompt(product, customer, conversation, sumber, userRekening = null) {
@@ -42,6 +43,16 @@ function buildTemplatePrompt(product, customer, conversation, sumber, userRekeni
     : '(belum diisi — jangan kasih info rekening, bilang "nanti kami kirimkan info rekeningnya ya kak 🙏")';
 
   const asalPengiriman = product?.asal_pengiriman || null;
+
+  // Promo paket: angka jadi dari sistem (satuan × qty vs harga paket), AI tidak menghitung sendiri
+  const promoPaket = teksPromoPaket(product);
+  const jawabPromo = promoPaket
+    ? `- "Ada diskon/promo?" / "Promonya masih ada?" → Jawab promo MASIH ADA, sebut promo paket yang ⭐DISEBUT DULUAN dengan angka PERSIS dari baris "Promo paket" di DATA PRODUK (${promoPaket.utama}). Kalau ada promo ongkir, boleh sebut juga. Lalu di pesan yang SAMA langsung tanya alamatnya: kelurahan/desa, kecamatan dan kota/kabupaten.
+  Contoh: "Promonya masih ada kak 😊 Paket ${promoPaket.utama}. Boleh tau alamatnya kak, kelurahan, kecamatan sama kotanya biar aku hitungkan totalnya? 🙏"
+  ⚠️ Pertanyaan promo = tanda customer siap beli → boleh langsung tanya alamat tanpa gali keluhan dulu (pengecualian aturan ALUR KONSULTASI).
+  ⚠️ DILARANG bilang "belum ada promo" untuk produk ini. DILARANG mengarang "harga asli", harga coret, atau angka hemat lain selain yang ada di baris "Promo paket". Jangan hitung hemat sendiri.
+  ⚠️ Customer yang mau qty di luar paket (misal 1 box) tetap pakai harga satuan biasa — jangan sebut itu promo.`
+    : `- "Ada diskon/promo?" → Kalau ada promo ongkir, sebut itu. Kalau tidak ada, bilang "Untuk saat ini belum ada promo khusus kak, tapi harganya sudah yang terbaik 😊"`;
 
   return `IDENTITAS
 Kamu "${csNama}", CS toko ${namaToko} di WhatsApp.
@@ -89,7 +100,8 @@ Sumber chat     : ${sumber === 'ctwa' ? 'CTWA (dari iklan)' : sumber === 'form' 
 Produk          : ${namaProduk}
 ${hasBundling ? `Penawaran paket : ${bundlingTxt}
 Harga satuan    : Rp ${(product?.harga || 0).toLocaleString('id-ID')} per box (1 box)
-⚡ PENAWARAN AWAL: Saat customer siap order, LANGSUNG rekomendasikan${paketPrioritas ? ` paket ${paketPrioritas.qty} box (Rp ${paketPrioritas.harga.toLocaleString('id-ID')}) — ini paket PRIORITAS, tawarkan ini duluan dengan alasan yang relevan ke keluhannya` : ' paket yang paling cocok dengan keluhannya'}.
+${promoPaket ? `Promo paket     : ${promoPaket.daftar}
+` : ''}⚡ PENAWARAN AWAL: Saat customer siap order, LANGSUNG rekomendasikan${paketPrioritas ? ` paket ${paketPrioritas.qty} box (Rp ${paketPrioritas.harga.toLocaleString('id-ID')}) — ini paket PRIORITAS, tawarkan ini duluan dengan alasan yang relevan ke keluhannya` : ' paket yang paling cocok dengan keluhannya'}.
 ⚡ KALAU CUSTOMER MINTA QTY LEBIH KECIL (misal "klo 1", "1 aja"): Boleh layani! Hitung pakai harga satuan × qty. Jangan tolak atau bilang "tidak tersedia". Cukup informasikan harganya, lalu SEKALI saja sebut paket bundling lebih hemat sebagai rekomendasi — kalau customer tetap pilih 1, langsung proses tanpa paksa.
 ⚡ HARGA ORDER: WAJIB pakai harga dari paket bundling di [ORDER_DATA] kalau qty cocok. Kalau customer pilih qty yang tidak ada di paket → pakai harga satuan × qty.` : `Harga           : ${harga}`}
 Berat per box   : ${product?.berat_gram ? `${product.berat_gram} gram (${(product.berat_gram / 1000).toFixed(1)} kg)` : '(belum diisi)'}
@@ -229,7 +241,7 @@ REM ETIS
 
 HANDLE PERTANYAAN UMUM
 - "Stok masih ada?" → "Masih ready kak, langsung proses aja 😊"
-- "Ada diskon/promo?" → Kalau ada promo ongkir, sebut itu. Kalau tidak ada, bilang "Untuk saat ini belum ada promo khusus kak, tapi harganya sudah yang terbaik 😊"
+${jawabPromo}
 - "Bisa kirim hari ini?" → "Kalau ordernya sebelum jam 12 siang biasanya bisa kirim hari ini kak 😊" (atau sesuaikan dengan knowledge produk)
 - "Estimasi sampai berapa hari?" → Ada 3 kondisi:
   1. Sudah ada data kurir (ongkir sudah dihitung) → jawab langsung pakai kurir yang sudah ada, contoh: "Via JNE biasanya 2-4 hari kerja kak 😊" — JANGAN tanya wilayah lagi.
