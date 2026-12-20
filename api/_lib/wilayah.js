@@ -114,7 +114,7 @@ function samaNamaWilayah(a, b) {
 }
 
 // Kata depan/belakang umum di nama wilayah, untuk memecah nama gabung ("Mustikajaya" → "Mustika Jaya")
-const AWALAN_GABUNG = ['sungai', 'bukit', 'tanjung', 'kampung', 'kebon', 'kebun', 'karang', 'tegal', 'pasir', 'mekar', 'suka', 'sumber', 'tanah', 'batu', 'air', 'muara', 'kuala', 'padang', 'pulau', 'teluk', 'talang', 'rawa', 'jati', 'cempaka', 'pondok', 'mustika', 'bojong', 'cipta', 'harapan', 'margo', 'marga', 'sido'];
+const AWALAN_GABUNG = ['sungai', 'bukit', 'tanjung', 'kampung', 'kebon', 'kebun', 'karang', 'tegal', 'pasir', 'mekar', 'suka', 'sumber', 'tanah', 'batu', 'air', 'muara', 'kuala', 'padang', 'pulau', 'teluk', 'talang', 'rawa', 'jati', 'cempaka', 'pondok', 'mustika', 'bojong', 'cipta', 'harapan', 'margo', 'marga', 'sido', 'gajah'];
 const AKHIRAN_GABUNG = ['jaya', 'sari', 'mulya', 'mulia', 'makmur', 'baru', 'lama', 'indah', 'asri', 'raya', 'rejo', 'rejeki', 'harjo', 'agung', 'buah', 'timur', 'barat', 'utara', 'selatan', 'tengah', 'hilir', 'hulu', 'ilir', 'ulu', 'kidul', 'lor', 'wetan', 'kulon', 'mekar', 'permai', 'luhur', 'tani', 'pangeran'];
 
 function _pecahGabung(kata) {
