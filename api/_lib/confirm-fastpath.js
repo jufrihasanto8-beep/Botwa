@@ -26,7 +26,7 @@ const KATA_PELENGKAP = [
 
 const RE_SETUJU_JELAS = new RegExp(`^(${KATA_SETUJU_JELAS})\\b`, 'i');
 const RE_AMBIGU_SAJA  = new RegExp(`^(${KATA_AMBIGU})(\\s+(${KATA_PELENGKAP}))*$`, 'i');
-const RE_PENOLAK = /\b(cod|transfer|tf|box|pcs|salah|ganti|ubah|bukan|koreksi|ralat|perbaiki|tapi|tp|tpi|cuma|cm|kalau|klw|kalo|takut|mahal|kurang|tidak|tdk|gak|ga|gk|nggak|ngga|enggak|belum|blm|batal|cancel|jangan)\b/i;
+const RE_PENOLAK = /\b(cod|transfer|tf|box|pcs|kotak|dus|salah|ganti|ubah|bukan|koreksi|ralat|perbaiki|tapi|tp|tpi|cuma|cm|kalau|klw|kalo|takut|mahal|kurang|tidak|tdk|gak|ga|gk|nggak|ngga|enggak|belum|blm|batal|cancel|jangan)\b/i;
 
 // Normalize: huruf berulang "yaa"→"ya", "sipp"→"sip", singkatan "sdh"→"sudah"
 function normalisasiKonfirmasi(message) {
@@ -54,6 +54,31 @@ function isSetujuSingkat(message) {
   return RE_SETUJU_JELAS.test(msgExpand) || RE_AMBIGU_SAJA.test(msgExpand);
 }
 
+// ── Pesan customer berupa pertanyaan / permintaan (bukan setuju, bukan koreksi data) ──
+// Kasus: "BRP hari Sampek nys" saat menunggu konfirmasi dulu diklasifikasi SETUJU → order langsung
+// diproses dan pertanyaannya tidak dijawab. "jgn nti peot 2 kotak nya" diklasifikasi KOREKSI →
+// bot balas "Bagian mana yang perlu diperbaiki?".
+const RE_KATA_TANYA = /\?|\b(berapa|brp|brapa|brpa|kapan|kpn|gimana|gmn|gmna|bagaimana|apakah|apa|kenapa|knp|mengapa|bisakah|bolehkah|adakah|dimana|dmn|siapa)\b/i;
+const RE_KATA_PERMINTAAN = /\b(jangan|jgn|tolong|tlg|mohon|minta|semoga|usahakan|pastikan|dibungkus|bungkus|packing|dipacking|bubble)\b/i;
+const RE_KATA_KOREKSI = /\b(salah|ganti|ubah|diubah|ralat|koreksi|keliru|perbaiki|benerin|betulin|bukan|tukar|batal|cancel)\b/i;
+
+function isPertanyaan(message) {
+  return RE_KATA_TANYA.test(normalisasiKonfirmasi(message));
+}
+
+// Diawali kata setuju yang jelas ("iya kak, berapa hari sampai?") → tetap dianggap setuju
+function diawaliSetuju(message) {
+  const t = normalisasiKonfirmasi(message).replace(/[^\p{L}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+  return RE_SETUJU_JELAS.test(t) || /^(udah|sudah) (pas|benar|bener|betul|sesuai|oke|ok)\b/i.test(t);
+}
+
+// Pertanyaan / permintaan (packing, pengiriman) TANPA kata setuju dan TANPA kata koreksi
+function isTanyaTanpaSetuju(message) {
+  const t = normalisasiKonfirmasi(message);
+  if (diawaliSetuju(message) || RE_KATA_KOREKSI.test(t)) return false;
+  return RE_KATA_TANYA.test(t) || RE_KATA_PERMINTAAN.test(t);
+}
+
 // Pesan toko (ai/cs) ini ringkasan / permintaan konfirmasi pesanan?
 function isPesanMintaKonfirmasi(isi) {
   const t = String(isi || '').trim();
@@ -64,4 +89,4 @@ function isPesanMintaKonfirmasi(isi) {
     || /sudah (bener|benar|sesuai) kak\?\s*\S{0,4}\s*$/i.test(t); // penutup ringkasan "Sudah bener kak? 😊"
 }
 
-module.exports = { normalisasiKonfirmasi, isSetujuSingkat, isPesanMintaKonfirmasi };
+module.exports = { normalisasiKonfirmasi, isSetujuSingkat, isPesanMintaKonfirmasi, isPertanyaan, diawaliSetuju, isTanyaTanpaSetuju };

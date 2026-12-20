@@ -15,6 +15,15 @@ const { applyVoucherToOngkir, applyVoucherToHarga } = require('./voucher');
 const { isNoCOD } = require('./no-cod');
 const { clearStalePendingKec } = require('./auto-wilayah');
 
+// Kelurahan di kecamatan yang sama sudah terkunci (wilayah_data / ongkir.area) dan ongkir sudah dihitung?
+function sudahKunciKelurahanDiKec(convState, first) {
+  if (!convState?.ongkir || !first?.kecamatan) return false;
+  const nrmW = v => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const kel = convState.wilayah_data?.kelurahan || convState.ongkir?.area?.kelurahan;
+  const kec = convState.wilayah_data?.kecamatan || convState.ongkir?.area?.kecamatan;
+  return !!kel && !!kec && nrmW(kec) === nrmW(first.kecamatan);
+}
+
 /**
  * Process all AI markers in rawReply and handle order confirmation flow.
  *
@@ -195,11 +204,11 @@ async function processMarkers({
         // Coba deteksi qty dari: 1) pesan customer, 2) reply AI, 3) state, 4) bundling prioritas
         let qtyFromReply = null;
         // 1. Dari pesan customer (misal: "2 botol", "mau 3 box")
-        const qtyMsgMatch = message.match(/\b(\d+)\s*(?:box|botol|pcs|buah|paket|biji|butir)\b/i);
+        const qtyMsgMatch = message.match(/\b(\d+)\s*(?:box|botol|pcs|buah|paket|biji|butir|kotak|dus|kardus|pack)\b/i);
         if (qtyMsgMatch) qtyFromReply = parseInt(qtyMsgMatch[1]);
         // 2. Dari reply AI (misal: "4 box", "qty=4")
         if (!qtyFromReply) {
-          const qtyReplyMatch = rawReply.match(/\b(\d+)\s*(?:box|pcs|buah|paket)\b/i) || rawReply.match(/qty=(\d+)/i);
+          const qtyReplyMatch = rawReply.match(/\b(\d+)\s*(?:box|pcs|buah|paket|kotak|dus)\b/i) || rawReply.match(/qty=(\d+)/i);
           if (qtyReplyMatch) qtyFromReply = parseInt(qtyReplyMatch[1]);
         }
         // 3. Dari state (kalau sudah di-set sebelumnya)
@@ -217,8 +226,21 @@ async function processMarkers({
         // Pakai object first (dari cariWilayah) agar Mengantar query lebih akurat
         const hasil = await hitungOngkir(first, product, qtyState, userMngAreaId);
         if (hasil) {
-          await updateConvState(conversation.id, { ongkir: hasil });
-          convState.ongkir = hasil;
+          // Kunci wilayah juga di wilayah_data + bersihkan sisa flag "nunggu kelurahan".
+          // Dulu cuma ongkir yang disimpan → guard wilayahSudahBeres tidak jalan, dan kalau AI menulis
+          // [WILAYAH_OK] lagi dengan nama desa lain/singkatan, bot nanya kelurahan ulang setelah ringkasan.
+          const wdKunci = {
+            kelurahan: hasil.area?.kelurahan || first.kelurahan,
+            kecamatan: hasil.area?.kecamatan || first.kecamatan,
+            kabupaten: hasil.area?.kota      || first.kabupaten,
+            provinsi:  hasil.area?.provinsi  || first.provinsi,
+          };
+          const kunciPatch = {
+            ongkir: hasil, wilayah_data: wdKunci,
+            wilayah_missing: null, wilayah_candidates: null, wilayah_data_partial: null, waiting_for_location: false,
+          };
+          await updateConvState(conversation.id, kunciPatch);
+          Object.assign(convState, kunciPatch);
 
           // Step 2: Update customers.alamat dengan data ongkir (hanya overwrite field non-null dari API)
           if (customer?.id) {
@@ -312,6 +334,13 @@ ${ongkirInfo}`;
           rawReply = await callClaude(systemPrompt, histFail, chatModel, aiKey, aiBase, aiFallback);
         }
 
+      } else if (sudahKunciKelurahanDiKec(convState, first)) {
+        // Marker cuma kebaca sampai kecamatan (misal AI tulis "Padang Bulan Selayang II" padahal di DB
+        // "P Bulan Selayang II"), tapi kelurahan di kecamatan yang sama sudah terkunci + ongkir sudah ada
+        // → pakai wilayah tersimpan, jangan tanya kelurahan ulang.
+        const kelKunci = convState.wilayah_data?.kelurahan || convState.ongkir?.area?.kelurahan;
+        console.log(`[WILAYAH_OK] "${wilayah}" cuma sampai kecamatan, kelurahan "${kelKunci}" sudah terkunci + ongkir ada → tidak tanya ulang`);
+        rawReply = rawReply.replace(/\[WILAYAH_OK:[^\]]+\]/g, '').trim();
       } else {
         // Kelurahan belum spesifik (hanya kecamatan) → tanya kelurahan dulu
         const kelurahanList = await getKelurahanByKecamatan(first.kecamatan, first.kabupaten);

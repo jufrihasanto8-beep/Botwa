@@ -103,7 +103,7 @@ Sudah bener kak? 😊`;
 }
 
 /* ── HANDLE COD CLOSING ──────────────────────────────────── */
-async function handleCODClosing({ conversation, convState, customer, product, userId, waSession, reply_jid, wa_number, userGroupJid, aiKey, aiBase, aiFallback, req, res }) {
+async function handleCODClosing({ conversation, convState, customer, product, userId, waSession, reply_jid, wa_number, userGroupJid, aiKey, aiBase, aiFallback, req, res, pesanCustomer = '' }) {
   const nomorUrutClosing = await getOrderNumber(userId);
   await sbPatch('conversations', `?id=eq.${conversation.id}`, { status: 'selesai' });
   await updateConvState(conversation.id, { awaiting_order_confirm: false, order_placed: true });
@@ -111,17 +111,31 @@ async function handleCODClosing({ conversation, convState, customer, product, us
   // Generate closing personal
   const keluhanSnap = convState.order_snapshot?.keluhan || convState.keluhan || '';
   const namaSnap    = customer?.nama || 'kak';
+  // Pesan terakhir customer bisa berisi pertanyaan / permintaan ("berapa hari sampai", "jangan sampai
+  // kotaknya peot") → dijawab di pesan penutup, jangan cuma ucapan terima kasih.
+  const potong = (t, n) => Array.from(String(t || '')).slice(0, n).join('');
+  const pesanTerakhir = potong(pesanCustomer, 300).trim();
+  const keluhanDiketahui = keluhanSnap && !/belum disebutkan|tidak diketahui|^-$/i.test(keluhanSnap);
+  const snapAreaClosing = convState.order_snapshot?.area || convState.ongkir?.area || {};
+  const infoKirim = [
+    snapAreaClosing.kota || snapAreaClosing.kabupaten ? `Tujuan: ${[snapAreaClosing.kecamatan, snapAreaClosing.kota || snapAreaClosing.kabupaten, snapAreaClosing.provinsi].filter(Boolean).join(', ')}` : '',
+    product?.asal_pengiriman ? `Dikirim dari: ${product.asal_pengiriman}` : '',
+    (convState.order_snapshot?.ekspedisi || convState.ongkir?.ekspedisi) ? `Kurir: ${convState.order_snapshot?.ekspedisi || convState.ongkir?.ekspedisi}` : '',
+  ].filter(Boolean).join('\n');
   const closingPrompt = `Buat pesan penutup WhatsApp yang hangat dan personal untuk customer yang baru saja order.
 Nama customer: ${namaSnap}
-Keluhan/kondisi customer: ${keluhanSnap || 'tidak diketahui'}
+Keluhan/kondisi customer: ${keluhanDiketahui ? keluhanSnap : 'tidak diketahui'}
+${pesanTerakhir ? `Pesan terakhir customer: "${pesanTerakhir}"\n` : ''}${infoKirim ? `${infoKirim}\n` : ''}Info produk (pakai hanya kalau perlu untuk menjawab pertanyaan customer):
+${potong(product?.product_knowledge, 1500) || '(tidak ada)'}
 
 Isi pesan:
-1. Konfirmasi pesanan sedang diproses
-2. Doakan kesembuhan customer sesuai keluhannya (natural, tidak lebay)
-3. Bilang akan dikabari kalau sudah dikirim
-4. Ucapan terima kasih
+1. Kalau pesan terakhir customer berisi pertanyaan atau permintaan (misal lama pengiriman, minta packing aman), JAWAB DULU dengan singkat dan jujur pakai info di atas. Kalau infonya tidak ada, bilang akan kami sampaikan ke tim pengiriman. Jangan mengarang angka.
+2. Konfirmasi pesanan sedang diproses
+3. ${keluhanDiketahui ? 'Doakan kesembuhan customer sesuai keluhannya (natural, tidak lebay)' : 'Keluhan tidak diketahui: jangan doakan kesembuhan atau sebut sakit'}
+4. Bilang akan dikabari kalau sudah dikirim
+5. Ucapan terima kasih
 
-Gaya: hangat, santai, WhatsApp, 3-4 kalimat. Gunakan "kak". Jangan pakai bullet point.`;
+Gaya: hangat, santai, WhatsApp, 3-5 kalimat. Gunakan "kak". Jangan pakai bullet point.`;
 
   let closingCustomer;
   try {
