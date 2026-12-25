@@ -497,6 +497,69 @@ async function mengantarFetch(path, timeoutMs = 20000) {
 }
 
 /* ── HITUNG ONGKIR via Mengantar public API ───────────────── */
+// ── Provinsi untuk saring hasil Mengantar di jalur string (lokal null) ──
+// Kunci → nama/singkatan yang biasa ditulis customer atau dipakai Mengantar.
+const PROVINSI_ALIAS = {
+  aceh: ['aceh', 'nad', 'nanggroe aceh darussalam'],
+  sumut: ['sumatera utara', 'sumatra utara', 'sumut'],
+  sumbar: ['sumatera barat', 'sumatra barat', 'sumbar'],
+  riau: ['riau'],
+  kepri: ['kepulauan riau', 'kepri'],
+  jambi: ['jambi'],
+  sumsel: ['sumatera selatan', 'sumatra selatan', 'sumsel'],
+  babel: ['kepulauan bangka belitung', 'bangka belitung', 'babel'],
+  bengkulu: ['bengkulu'],
+  lampung: ['lampung'],
+  dki: ['dki jakarta', 'daerah khusus ibukota jakarta', 'daerah khusus jakarta', 'jakarta', 'dki'],
+  jabar: ['jawa barat', 'jabar'],
+  banten: ['banten'],
+  jateng: ['jawa tengah', 'jateng'],
+  diy: ['di yogyakarta', 'daerah istimewa yogyakarta', 'yogyakarta', 'jogjakarta', 'jogja', 'diy'],
+  jatim: ['jawa timur', 'jatim'],
+  bali: ['bali'],
+  ntb: ['nusa tenggara barat', 'ntb'],
+  ntt: ['nusa tenggara timur', 'ntt'],
+  kalbar: ['kalimantan barat', 'kalbar'],
+  kalteng: ['kalimantan tengah', 'kalteng'],
+  kalsel: ['kalimantan selatan', 'kalsel'],
+  kaltim: ['kalimantan timur', 'kaltim'],
+  kaltara: ['kalimantan utara', 'kaltara'],
+  sulut: ['sulawesi utara', 'sulut'],
+  gorontalo: ['gorontalo'],
+  sulteng: ['sulawesi tengah', 'sulteng'],
+  sulbar: ['sulawesi barat', 'sulbar'],
+  sulsel: ['sulawesi selatan', 'sulsel'],
+  sultra: ['sulawesi tenggara', 'sultra'],
+  maluku: ['maluku'],
+  malut: ['maluku utara', 'malut'],
+  papua: ['papua', 'papua barat', 'papua barat daya', 'papua tengah', 'papua pegunungan', 'papua selatan', 'pabar'],
+};
+// Provinsi hasil pemekaran: data kurir bisa masih pakai provinsi induk → dianggap cocok juga
+const PROVINSI_INDUK = { kaltara: 'kaltim', sulbar: 'sulsel', malut: 'maluku', kepri: 'riau', babel: 'sumsel', banten: 'jabar', gorontalo: 'sulut' };
+const _nrmProv = s => String(s || '').toLowerCase().replace(/^\s*(provinsi|propinsi|prov\.?)\s*/, '').replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
+const _PROV_LIST = Object.entries(PROVINSI_ALIAS)
+  .flatMap(([k, al]) => al.map(a => [a, k]))
+  .sort((a, b) => b[0].length - a[0].length); // nama terpanjang dulu ("kepulauan riau" sebelum "riau")
+
+/** Kunci provinsi dari teks yang isinya HANYA nama provinsi ("Kalimantan Utara", "Prov. Jatim"). */
+function kunciProvinsiPersis(teks) {
+  const t = _nrmProv(teks);
+  if (!t) return null;
+  const hit = _PROV_LIST.find(([a]) => a === t);
+  return hit ? hit[1] : null;
+}
+/** Kunci provinsi dari nama provinsi Mengantar ("KALIMANTAN UTARA", "DI YOGYAKARTA"). */
+function kunciProvinsiArea(nama) {
+  const t = _nrmProv(nama);
+  if (!t) return null;
+  const hit = _PROV_LIST.find(([a]) => a === t) || _PROV_LIST.find(([a]) => a.length >= 4 && (` ${t} `).includes(` ${a} `));
+  return hit ? hit[1] : null;
+}
+function provinsiCocok(kunciInput, kunciArea) {
+  if (!kunciInput || !kunciArea) return false;
+  return kunciInput === kunciArea || PROVINSI_INDUK[kunciInput] === kunciArea || PROVINSI_INDUK[kunciArea] === kunciInput;
+}
+
 // Request-level cache: hindari lookup Mengantar berulang untuk wilayah yang sama (termasuk null/gagal)
 const _ongkirCache = new Map(); // key → { result, ts }
 const ONGKIR_CACHE_TTL = 60_000; // 60 detik — cukup untuk 1 request + retry
@@ -679,6 +742,39 @@ async function hitungOngkir(wilayahInput, product, qty = 1, userMngOriginId = nu
       if (queryVarian.length) {
         console.log(`[hitungOngkir] coba varian tulisan: ${queryVarian.join(' | ')}`);
         kumpulkan(await cariArea(queryVarian, 6000));
+      }
+    }
+
+    // ── Jalur string tanpa data lokal: saring area per provinsi / kota yang disebut ──
+    // Dulu "Tanjung Selor Hilir, Bulungan, Kalimantan Utara" → area skor tertinggi desa BULUNGAN
+    // (Tayu, Pati, Jateng) karena cocok persis dengan bagian "Bulungan", provinsi tidak dicek.
+    if (!lokal && allAreas.length) {
+      const bagianMentah = String(wilayahInput || '').split(',').map(x => x.trim()).filter(Boolean);
+      const provDisebut = [...new Set(bagianMentah.map(kunciProvinsiPersis).filter(Boolean))];
+      const bagianKota = bagianMentah.filter(x => /^(kota|kabupaten|kab\.?)\s+\S/i.test(x));
+      const kotaDisebut = bagianKota.map(x => kotaPolos(x)).filter(x => x.length >= 3);
+      let saring = allAreas;
+      if (provDisebut.length === 1) {
+        saring = saring.filter(a => provinsiCocok(provDisebut[0], kunciProvinsiArea(aProvince(a))));
+      }
+      if (kotaDisebut.length) {
+        saring = saring.filter(a => kotaDisebut.includes(kotaPolos(aCity(a))));
+        // "Kabupaten Bogor" vs "Kota Bogor": kalau data kurir membedakan, ambil yang jenisnya sama
+        if (bagianKota.length === 1) {
+          const mauKota = /^kota\s/i.test(bagianKota[0]);
+          const sejenis = saring.filter(a => /^kota\s/i.test(aCity(a)) === mauKota);
+          if (sejenis.length && saring.some(a => /^kota\s/i.test(aCity(a)))) saring = sejenis;
+        }
+      }
+      if (saring.length !== allAreas.length) {
+        console.log(`[hitungOngkir] saring provinsi=${provDisebut.join('/') || '-'} kota=${kotaDisebut.join('/') || '-'}: ${allAreas.length} → ${saring.length} area`);
+        if (!saring.length) {
+          console.warn(`[hitungOngkir] Tidak ada area Mengantar di provinsi/kota yang disebut untuk "${queryDisplay}" → null (bot tanya ulang, tidak menebak)`);
+          _ongkirCache.set(cacheKey, { result: null, ts: Date.now() });
+          return null;
+        }
+        allAreas.length = 0;
+        allAreas.push(...saring);
       }
     }
 
