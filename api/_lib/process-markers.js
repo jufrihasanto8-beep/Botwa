@@ -14,6 +14,7 @@ const { extractProposedWilayah } = require('./media');
 const { applyVoucherToOngkir, applyVoucherToHarga } = require('./voucher');
 const { isNoCOD } = require('./no-cod');
 const { clearStalePendingKec } = require('./auto-wilayah');
+const { cariWilayahTeks, ambilDesaTeks, wilayahStr: fmtWilayahMatcher } = require('./wilayah-matcher');
 
 // Kelurahan di kecamatan yang sama sudah terkunci (wilayah_data / ongkir.area) dan ongkir sudah dihitung?
 function sudahKunciKelurahanDiKec(convState, first) {
@@ -22,6 +23,63 @@ function sudahKunciKelurahanDiKec(convState, first) {
   const kel = convState.wilayah_data?.kelurahan || convState.ongkir?.area?.kelurahan;
   const kec = convState.wilayah_data?.kecamatan || convState.ongkir?.area?.kecamatan;
   return !!kel && !!kec && nrmW(kec) === nrmW(first.kecamatan);
+}
+
+/**
+ * Marker [WILAYAH_OK] tidak ketemu di DB lokal (misal customer tulis kelurahan sebagai kecamatan:
+ * "Tanjung Selor Hilir, Bulungan, Kalimantan Utara"). Sebelum jatuh ke pencarian mentah Mengantar
+ * (yang bisa nyasar ke desa senama di provinsi lain), coba pencocok teks cari_wilayah_teks.
+ * Hanya dipakai kalau statusnya TERKUNCI (kecamatan pasti).
+ * @returns {Promise<null | {rows: object[], wilayahStr: string}>}
+ *   rows berbentuk sama dengan hasil cariWilayah: 1 baris = desa sudah jelas,
+ *   banyak baris (semua desa 1 kecamatan) = alur tanya kelurahan.
+ */
+async function wilayahDariMatcher(teksList) {
+  const nrm = v => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const sudah = new Set();
+  for (const teks of teksList) {
+    const t = String(teks || '').trim();
+    if (t.length < 4 || sudah.has(nrm(t))) continue;
+    sudah.add(nrm(t));
+    const db = await cariWilayahTeks(t, 8000);
+    if (!db || db.status !== 'TERKUNCI' || !db.kecamatan || !db.kabupaten) {
+      console.log(`[WILAYAH_OK matcher] "${t.slice(0, 80)}" → ${db?.status || 'null'} (tidak dipakai)`);
+      continue;
+    }
+    const base = { kecamatan: db.kecamatan, kabupaten: db.kabupaten, provinsi: db.provinsi || '' };
+    let kel = db.desa || '';
+    if (!kel) {
+      // Desa tidak dikunci fungsi SQL, tapi kandidat desa di kecamatan yang sama ditulis utuh di teks
+      // (contoh "Tanjung Selor Hilir"). Nama desa yang sama/bagian dari nama kecamatan/kabupaten diabaikan.
+      const nt = nrm(t), nKec = nrm(db.kecamatan), nKab = nrm(db.kabupaten);
+      const cocok = (Array.isArray(db.kel_kand) ? db.kel_kand : [])
+        .filter(k => nrm(k.kecamatan) === nKec && nrm(k.kabupaten) === nKab)
+        .filter(k => { const n = nrm(k.kelurahan); return n.length >= 3 && nt.includes(n) && !nKec.includes(n) && !nKab.includes(n); })
+        .sort((a, b) => nrm(b.kelurahan).length - nrm(a.kelurahan).length);
+      kel = cocok[0]?.kelurahan || '';
+    }
+    if (kel) {
+      const row = { kelurahan: kel, ...base };
+      console.log(`[WILAYAH_OK matcher] "${t.slice(0, 80)}" → TERKUNCI ${fmtWilayahMatcher(row)}`);
+      return { rows: [row], wilayahStr: fmtWilayahMatcher(row) };
+    }
+    // Desa ditulis jelas ("Desa X") tapi tidak ada di DB → kunci sampai kecamatan, desa dari teks
+    const desaTeks = ambilDesaTeks(t);
+    if (desaTeks) {
+      const row = { kelurahan: desaTeks, ...base, kelurahan_di_luar_db: true };
+      console.log(`[WILAYAH_OK matcher] "${t.slice(0, 80)}" → TERKUNCI kec ${db.kecamatan}, desa "${desaTeks}" di luar DB`);
+      return { rows: [row], wilayahStr: fmtWilayahMatcher(row) };
+    }
+    // Desa belum jelas → semua desa di kecamatan itu, supaya alur tanya kelurahan yang jalan
+    const rows = await sbGet('wilayah_id',
+      `?kecamatan=eq.${encodeURIComponent(db.kecamatan)}&kabupaten=eq.${encodeURIComponent(db.kabupaten)}&select=kelurahan,kecamatan,kabupaten,provinsi&limit=300`
+    ).catch(() => []);
+    if (rows.length) {
+      console.log(`[WILAYAH_OK matcher] "${t.slice(0, 80)}" → TERKUNCI kec ${db.kecamatan}, ${db.kabupaten} (${rows.length} desa, tanya kelurahan)`);
+      return { rows, wilayahStr: fmtWilayahMatcher(base) };
+    }
+  }
+  return null;
 }
 
 /**
@@ -138,7 +196,7 @@ async function processMarkers({
   }
 
   if (wilayahOkMatch && !autoOngkirResult && !precomputedOngkir && !wilayahSudahBeres) {
-    const wilayah = wilayahOkMatch[1].trim();
+    let wilayah = wilayahOkMatch[1].trim();
     console.log(`[WILAYAH_OK] detected: ${wilayah}`);
 
     // Guard: keyword terlalu pendek (< 5 karakter) → kemungkinan nama orang/kata umum, skip
@@ -149,7 +207,19 @@ async function processMarkers({
     } else {
 
     // Cek apakah wilayah sudah spesifik (minimal kecamatan level)
-    const lokalCek = await cariWilayah(wilayah, 100);
+    let lokalCek = await cariWilayah(wilayah, 100);
+
+    // DB lokal kosong → coba pencocok teks dulu (marker, lalu pesan customer). Kalau terkunci, alur di
+    // bawah jalan seperti biasa (hitung ongkir pakai object / tanya kelurahan). Pencarian mentah
+    // Mengantar (fallback paling bawah) hanya kalau pencocok juga tidak yakin.
+    if (!lokalCek.length) {
+      const dariMatcher = await wilayahDariMatcher([wilayah, message]).catch(e => { console.error('[WILAYAH_OK matcher] error:', e.message); return null; });
+      if (dariMatcher) {
+        console.log(`[WILAYAH_OK] "${wilayah}" tidak ada di DB lokal → pakai pencocok teks: ${dariMatcher.wilayahStr}`);
+        lokalCek = dariMatcher.rows;
+        wilayah = dariMatcher.wilayahStr;
+      }
+    }
     const kecamatanUnik = [...new Set(lokalCek.map(r => `${r.kecamatan}||${r.kabupaten}`))];
 
     if (lokalCek.length > 0 && kecamatanUnik.length > 1) {
@@ -234,6 +304,7 @@ async function processMarkers({
             kecamatan: hasil.area?.kecamatan || first.kecamatan,
             kabupaten: hasil.area?.kota      || first.kabupaten,
             provinsi:  hasil.area?.provinsi  || first.provinsi,
+            ...(hasil.kelurahan_di_luar_db ? { kelurahan_di_luar_db: true } : {}),
           };
           const kunciPatch = {
             ongkir: hasil, wilayah_data: wdKunci,
