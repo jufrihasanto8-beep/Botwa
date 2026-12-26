@@ -11,6 +11,7 @@ const { sendWA } = require('./send');
 const { buildOngkirInjeksi } = require('./prompt-builder');
 const { buildCustomerConfirmMsg } = require('./order');
 const { extractProposedWilayah } = require('./media');
+const { adaPenandaFoto, hapusPenandaFoto } = require('./penanda-foto');
 const { applyVoucherToOngkir, applyVoucherToHarga } = require('./voucher');
 const { isNoCOD } = require('./no-cod');
 const { clearStalePendingKec } = require('./auto-wilayah');
@@ -91,7 +92,7 @@ async function wilayahDariMatcher(teksList) {
  *   reply: cleaned reply text to send to customer
  *   rawReply: potentially modified rawReply (after marker handling)
  */
-async function processMarkers({
+async function processMarkersInti({
   rawReply: _rawReply,
   conversation, convState, customer, product,
   history, systemPrompt, chatModel, aiKey, aiBase, aiFallback,
@@ -1152,6 +1153,28 @@ ${ongkirInfo}`;
   }
 
   return { earlyReturn: null, reply, rawReply };
+}
+
+/**
+ * Pembungkus: tangani penanda [KIRIM_FOTO] sebelum & sesudah proses marker lain.
+ * - Penanda dibuang dari rawReply SEBELUM diproses, jadi tidak ada jalur kirim
+ *   (termasuk jalur internal yang kirim sendiri) yang membawa penanda ke customer.
+ * - Kalau panggilan Claude kedua di dalam proses (mis. setelah ongkir) juga menulis
+ *   penanda, ikut dibuang dari reply akhir dan tetap dihitung.
+ * @returns {{ earlyReturn, reply, rawReply, kirimFoto: boolean }}
+ */
+async function processMarkers(args) {
+  const rawAwal = args.rawReply || '';
+  let kirimFoto = adaPenandaFoto(rawAwal);
+  const hasil = await processMarkersInti({ ...args, rawReply: hapusPenandaFoto(rawAwal) });
+  if (adaPenandaFoto(hasil.reply) || adaPenandaFoto(hasil.rawReply)) kirimFoto = true;
+  if (kirimFoto) console.log('[FOTO] AI menulis penanda [KIRIM_FOTO]');
+  return {
+    ...hasil,
+    reply: hapusPenandaFoto(hasil.reply),
+    rawReply: hapusPenandaFoto(hasil.rawReply),
+    kirimFoto,
+  };
 }
 
 module.exports = { processMarkers };

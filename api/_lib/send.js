@@ -4,6 +4,7 @@
 
 const { fetchWithTimeout } = require('./helpers');
 const { logGroupSendFail, isGroupJid } = require('./group-fail-log');
+const { hapusPenandaFoto } = require('./penanda-foto');
 
 const BAILEYS_URL    = process.env.BAILEYS_URL;
 const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET;
@@ -12,6 +13,9 @@ const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET;
 // Note: VPS Baileys sudah handle typing indicator + humanDelay built-in di sendMessage()
 async function sendWA(sessionId, waNumber, message, isOutbound = false, imageUrl = null, caption = null) {
   if (!BAILEYS_URL) throw new Error('BAILEYS_URL belum diset');
+  // Pengaman terakhir: penanda [KIRIM_FOTO] tidak boleh sampai ke WA (jalur mana pun)
+  message = hapusPenandaFoto(message);
+  caption = hapusPenandaFoto(caption);
   let res;
   try {
   res = await fetchWithTimeout(`${BAILEYS_URL}/send`, {

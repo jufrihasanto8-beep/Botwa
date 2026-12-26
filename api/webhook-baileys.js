@@ -15,6 +15,8 @@ const { buildTemplatePrompt, buildOngkirInjeksi } = require('./_lib/prompt-build
 const { buildCustomerConfirmMsg, handleCODClosing } = require('./_lib/order');
 const { isSetujuSingkat, isPesanMintaKonfirmasi, isTanyaTanpaSetuju } = require('./_lib/confirm-fastpath');
 const { processMarkers } = require('./_lib/process-markers');
+const { customerMintaFoto } = require('./_lib/penanda-foto');
+const { kirimFotoProduk } = require('./_lib/foto-produk');
 const { getChatModel } = require('./_lib/source-config');
 const { resolveWilayahPreClaude, bacaAlamatDetail } = require('./_lib/auto-wilayah');
 const { siapkanWilayah, saranStr, cocokkanAlamat } = require('./_lib/wilayah-matcher');
@@ -1736,11 +1738,19 @@ Kalau pesan customer menjelaskan isi gambarnya (mis. "alamatnya yang ini"), mint
       userMngAreaId, userRekening,
       precomputedOngkir, precomputedFirst, autoOngkirResult, pendingKecResolvedWilayah,
     });
-    if (markerResult.earlyReturn) return res.status(200).json(markerResult.earlyReturn);
+    if (markerResult.earlyReturn) {
+      // Balasan sudah dikirim di dalam processMarkers — foto tetap ikut kalau AI menulis [KIRIM_FOTO]
+      if (markerResult.kirimFoto) await kirimFotoProduk({ waSession, reply_jid, conversation, product, alasan: 'penanda' });
+      return res.status(200).json(markerResult.earlyReturn);
+    }
     let reply = markerResult.reply;
     if (markerResult.rawReply) rawReply = markerResult.rawReply;
 
-    if (!reply) return res.status(200).json({ ok: true, skipped: 'empty_reply' });
+    if (!reply) {
+      // AI cuma tulis penanda tanpa teks → foto tetap dikirim
+      if (markerResult.kirimFoto) await kirimFotoProduk({ waSession, reply_jid, conversation, product, alasan: 'penanda' });
+      return res.status(200).json({ ok: true, skipped: 'empty_reply' });
+    }
 
     // ── Pengaman terakhir: wilayah tanpa COD → balasan tidak boleh menawarkan COD ──
     if (isNoCOD(convState.ongkir) && !convState.order_placed && cariTawaranCOD(reply).length) {
@@ -1774,57 +1784,18 @@ Kalau pesan customer menjelaskan isi gambarnya (mis. "alamatnya yang ini"), mint
       }
     }
 
-    // ── Auto-kirim gambar produk kalau customer tanya foto ────
-    const tanyaFoto = /\b(foto\w*|gambar\w*|pic|photo\w*|tampilan\w*|bentuk\w*|wujud\w*|lihat produk|kirim dong|kirimnya|mana foto|mana gambar|belum terkirim|belum muncul|kirim ulang|kirim lagi)/i.test(message);
-    const adaGambarProduk = product?.gambar_url;
-    const sudahKirimFoto  = convState.foto_terkirim;
-
-    if (tanyaFoto) console.log(`[FOTO] adaGambar=${!!adaGambarProduk} url=${adaGambarProduk||'null'}`);
+    // ── Kirim gambar produk: AI tulis [KIRIM_FOTO] (utama) ATAU pesan customer jelas minta foto (cadangan) ──
+    const mintaFotoKataKunci = customerMintaFoto(message);
+    const kirimFoto = markerResult.kirimFoto || mintaFotoKataKunci;
+    if (kirimFoto) console.log(`[FOTO] penanda=${!!markerResult.kirimFoto} kataKunci=${mintaFotoKataKunci} adaGambar=${!!product?.gambar_url}`);
 
     // Kirim teks reply dulu — capture wamid untuk fitur edit/hapus
     const { wamid: wamid_reply } = await sendWA(waSession, reply_jid, reply).catch(()=>({}));
     await saveMessage(conversation.id, 'ai', reply, wamid_reply);
 
-    // Kalau customer tanya foto dan ada gambar produk → selalu kirim (tidak peduli sudah pernah)
-    if (tanyaFoto && adaGambarProduk) {
-      await new Promise(r => setTimeout(r, 800));
-      try {
-        const manfaat = (() => {
-          // Prioritas 1: keluhan_cocok array
-          if (Array.isArray(product.keluhan_cocok) && product.keluhan_cocok.length)
-            return product.keluhan_cocok.slice(0, 3).join(' • ');
-          // Prioritas 2: cari baris manfaat/kegunaan di product_knowledge
-          if (product.product_knowledge) {
-            const lines = product.product_knowledge.split('\n').map(l => l.trim()).filter(Boolean);
-            // Cari section manfaat/kegunaan/khasiat
-            let inManfaat = false;
-            const bullets = [];
-            for (const line of lines) {
-              if (/manfaat|kegunaan|khasiat|fungsi|benefit/i.test(line)) { inManfaat = true; continue; }
-              if (inManfaat && /^[-•✅*\d]/.test(line)) {
-                bullets.push(line.replace(/^[-•✅*\d.)\s]+/, '').slice(0, 50));
-                if (bullets.length >= 3) break;
-              }
-              if (inManfaat && line.length < 3) break; // baris kosong = section selesai
-            }
-            if (bullets.length) return bullets.join(' • ');
-            // Fallback: ambil semua baris yang ada bullet
-            const allBullets = lines
-              .filter(l => /^[-•✅*]/.test(l))
-              .map(l => l.replace(/^[-•✅*\s]+/, '').slice(0, 50))
-              .slice(0, 3);
-            if (allBullets.length) return allBullets.join(' • ');
-          }
-          return '';
-        })();
-        const caption = manfaat ? `${product.nama} bermanfaat untuk mengatasi:\n\n✅ ${manfaat}` : product.nama;
-        console.log(`[FOTO] caption="${caption}"`);
-        await sendWA(waSession, reply_jid, null, false, product.gambar_url, caption);
-        await updateConvState(conversation.id, { foto_terkirim: true });
-        console.log(`[FOTO] Gambar terkirim: ${product.gambar_url}`);
-      } catch(e) {
-        console.error(`[FOTO] Gagal kirim gambar:`, e.message);
-      }
+    // Selalu kirim tiap diminta (tidak peduli sudah pernah), lalu simpan ke riwayat chat
+    if (kirimFoto) {
+      await kirimFotoProduk({ waSession, reply_jid, conversation, product, alasan: markerResult.kirimFoto ? 'penanda' : 'kata-kunci' });
     }
 
     // ── Detect cancel ────
