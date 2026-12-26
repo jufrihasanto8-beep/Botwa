@@ -393,6 +393,9 @@ async function processLead(userId, { nama, hp, alamat, produk, keluhan }, overri
   if (existingConv.length) {
     convId = existingConv[0].id;
     await sbPatch('conversations', `?id=eq.${convId}`, {
+      // Email form = sumber pasti. Chat yang masuk duluan (label inbound) ikut jadi form.
+      // CTWA tetap CTWA karena datang dari iklan.
+      ...(existingConv[0].sumber === 'ctwa' ? {} : { sumber: 'form' }),
       state: { ...existingConv[0].state, ...convState },
     });
   } else {
