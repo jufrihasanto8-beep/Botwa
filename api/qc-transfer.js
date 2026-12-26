@@ -16,6 +16,7 @@ const WEBHOOK_SECRET       = process.env.WEBHOOK_SECRET;
 const CRON_SECRET          = process.env.CRON_SECRET;
 
 const { logGroupSendFail } = require('./_lib/group-fail-log');
+const { kirimClosingDiBelakang } = require('./_lib/orderadsy');
 
 const sbH = {
   'Content-Type': 'application/json',
@@ -359,6 +360,8 @@ module.exports = async function handler(req, res) {
           if (insertedOrderId) {
             const updState = { ...newState, closed_order_id: insertedOrderId };
             await sbPatch('conversations', `?id=eq.${qc.conversation_id}`, { state: updState }).catch(() => {});
+            // Kabari order ADSY (lead → closing + CAPI Purchase)
+            kirimClosingDiBelakang(insertedOrderId);
           }
 
           // 10. Update customer stats

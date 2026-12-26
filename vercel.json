@@ -44,7 +44,12 @@
     },
     "api/retry-unanswered.js": {
       "maxDuration": 60
+    },
+    "api/orderadsy-closing.js": {
+      "maxDuration": 60
     }
   },
-  "crons": []
+  "crons": [
+    { "path": "/api/orderadsy-closing", "schedule": "*/5 * * * *" }
+  ]
 }

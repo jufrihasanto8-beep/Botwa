@@ -5,6 +5,7 @@
 const SUPABASE_URL        = process.env.SUPABASE_URL;
 const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY;
 const CRON_SECRET          = process.env.CRON_SECRET;
+const { kirimClosingDiBelakang } = require('./_lib/orderadsy');
 
 const sbH = {
   'Content-Type': 'application/json',
@@ -418,6 +419,8 @@ if (body.userId && body.table === 'users_template' && body.payload) {
           headers: { 'Content-Type': 'application/json', 'x-cron-secret': CRON_SECRET || '' },
           body: JSON.stringify({ order_id: data[0].id }),
         }).catch(e => console.error('[validate-trigger] Error:', e.message));
+        // Kabari order ADSY (lead → closing + CAPI Purchase)
+        kirimClosingDiBelakang(data[0].id);
       }
     } else if (action === 'update') {
       if (!id) return res.status(400).json({ error: 'id wajib untuk update' });
