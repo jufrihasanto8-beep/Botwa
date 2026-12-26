@@ -1,4 +1,5 @@
 const { SUPABASE_URL, sbH, sbGet, sbPost, sbPatch, normalizeWA } = require('./helpers');
+const { hapusPenandaFoto } = require('./penanda-foto');
 
 /* ── FIND / CREATE CUSTOMER ───────────────────────────────── */
 async function findOrCreateCustomer(userId, waNumber, nama, replyJid = null) {
@@ -211,7 +212,7 @@ async function getContextMessages(conversationId, afterTimestamp = null, limit =
 }
 
 async function saveMessage(conversationId, role, isi, wamid = null, media = null) {
-  const payload = { conversation_id: conversationId, role, isi };
+  const payload = { conversation_id: conversationId, role, isi: role === 'customer' ? isi : hapusPenandaFoto(isi) };
   if (wamid) payload.wamid = wamid;
   if (media) payload.media = media;
   try {

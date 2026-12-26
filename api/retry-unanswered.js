@@ -19,6 +19,8 @@ const { getContextMessages, saveMessage, updateConvState } = require('./_lib/cus
 const { sendWA } = require('./_lib/send');
 const { buildTemplatePrompt, buildOngkirInjeksi } = require('./_lib/prompt-builder');
 const { processMarkers } = require('./_lib/process-markers');
+const { customerMintaFoto } = require('./_lib/penanda-foto');
+const { kirimFotoProduk } = require('./_lib/foto-produk');
 const { getChatModel } = require('./_lib/source-config');
 const { resolveWilayahPreClaude } = require('./_lib/auto-wilayah');
 
@@ -198,6 +200,7 @@ module.exports = async function handler(req, res) {
       // earlyReturn = markers sudah handle sendWA+saveMessage internal (order confirm dll)
       if (markerResult.earlyReturn) {
         console.log(`[retry] ${customer.wa_number} — markers handled internally (earlyReturn)`);
+        if (markerResult.kirimFoto) await kirimFotoProduk({ waSession, reply_jid, conversation: conv, product, alasan: 'penanda' });
         await updateConvState(conv.id, { last_retry_msg_id: lastCustomerMsg.id }).catch(() => {});
         retried++;
         details.push({ nama: customer.nama, wa: customer.wa_number, pesan: isi.slice(0, 60), earlyReturn: true });
@@ -205,6 +208,13 @@ module.exports = async function handler(req, res) {
       }
 
       let reply = markerResult.reply;
+      if (!reply && markerResult.kirimFoto) {
+        // AI cuma tulis penanda tanpa teks → foto tetap dikirim
+        await kirimFotoProduk({ waSession, reply_jid, conversation: conv, product, alasan: 'penanda' });
+        await updateConvState(conv.id, { last_retry_msg_id: lastCustomerMsg.id }).catch(() => {});
+        retried++;
+        continue;
+      }
       if (!reply) {
         console.log(`[retry] ${customer.wa_number} — reply kosong setelah markers, coba lagi nanti`);
         skipped++;
@@ -219,6 +229,11 @@ module.exports = async function handler(req, res) {
       // Kirim
       const { wamid } = await sendWA(waSession, reply_jid, reply).catch(() => ({}));
       await saveMessage(conv.id, 'ai', reply, wamid);
+
+      // Foto produk: AI tulis [KIRIM_FOTO] atau pesan customer jelas minta foto
+      if (markerResult.kirimFoto || customerMintaFoto(isi)) {
+        await kirimFotoProduk({ waSession, reply_jid, conversation: conv, product, alasan: markerResult.kirimFoto ? 'penanda' : 'kata-kunci' });
+      }
 
       // Set flag waiting_for_location kalau AI nanya alamat
       if (!convState.ongkir && !convState.waiting_for_location) {
