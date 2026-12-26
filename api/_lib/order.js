@@ -7,6 +7,7 @@ const { callClaude } = require('./ai');
 const { sendWA } = require('./send');
 const { updateConvState, saveMessage } = require('./customer');
 const { redeemVoucher } = require('./voucher');
+const { kirimClosingDiBelakang } = require('./orderadsy');
 
 /* ── GET ORDER NUMBER ────────────────────────────────────── */
 async function getOrderNumber(userId) {
@@ -209,6 +210,8 @@ Gaya: hangat, santai, WhatsApp, 3-5 kalimat. Gunakan "kak". Jangan pakai bullet 
 
   if (insertedOrderId) {
     await updateConvState(conversation.id, { closed_order_id: insertedOrderId }).catch(() => {});
+    // Kabari order ADSY (lead → closing + CAPI Purchase). Jalan di belakang, tidak blok balasan bot.
+    kirimClosingDiBelakang(insertedOrderId);
     // Redeem voucher kalau ada
     const activeVoucher = convState.active_voucher;
     if (activeVoucher?.code) {

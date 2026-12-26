@@ -328,7 +328,7 @@ async function siapkanWilayahLead(userId, prod, alamat) {
   return siap ? { ...siap, product } : null;
 }
 
-async function processLead(userId, { nama, hp, alamat, produk, keluhan }, overrideProduct = null, opts = {}) {
+async function processLead(userId, { nama, hp, alamat, produk, keluhan, orderId }, overrideProduct = null, opts = {}) {
   const waNumber = normalizeWA(hp);
 
   // Parse alamat
@@ -385,6 +385,8 @@ async function processLead(userId, { nama, hp, alamat, produk, keluhan }, overri
     form_produk: produk || null,
     form_alamat: alamat || null,
     form_keluhan: keluhan || null,
+    // Order ID lead di order ADSY (dari email form). Dipakai buat nyocokin closing → order ADSY.
+    ...(orderId ? { form_order_id: String(orderId).trim() } : {}),
     alamat_lengkap: alamatLengkap,
     followed_up: false,
     order_placed: existingConv[0]?.state?.order_placed || false,
@@ -648,7 +650,7 @@ module.exports = async function handler(req, res) {
     }
 
     // ── Form Lead (dari OrderAdsy / n8n / manual) ──────────────
-    const { form_token, nama, hp, alamat, produk, keluhan } = body;
+    const { form_token, nama, hp, alamat, produk, keluhan, order_id } = body;
     if (form_token) {
       if (!hp) return res.status(400).json({ error: 'hp wajib diisi' });
 
@@ -656,14 +658,14 @@ module.exports = async function handler(req, res) {
       const prods = await sbGet('products', `?form_token=eq.${form_token}&aktif=eq.true&select=id,nama,user_id,wa_session_id,template_form_lead,persona_cs_nama&limit=1`).catch(() => []);
       if (prods.length) {
         const prod = prods[0];
-        const result = await processLead(prod.user_id, { nama, hp, alamat, produk: produk || prod.nama, keluhan }, prod);
+        const result = await processLead(prod.user_id, { nama, hp, alamat, produk: produk || prod.nama, keluhan, orderId: order_id }, prod);
         return res.status(200).json({ ok: true, ...result });
       }
 
       // Fallback: cek di users table (legacy)
       const users = await sbGet('users', `?form_token=eq.${form_token}&select=id&limit=1`);
       if (!users.length) return res.status(401).json({ error: 'form_token tidak valid' });
-      const result = await processLead(users[0].id, { nama, hp, alamat, produk, keluhan });
+      const result = await processLead(users[0].id, { nama, hp, alamat, produk, keluhan, orderId: order_id });
       return res.status(200).json({ ok: true, ...result });
     }
 
