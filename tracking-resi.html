@@ -1,0 +1,824 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<link rel="icon" type="image/png" href="img/logo-adsy.png">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tracking Resi · Admin</title>
+<script>if(localStorage.getItem('cs_theme')==='light')document.documentElement.classList.add('light');</script>
+<link rel="stylesheet" href="css/style.css">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,'Inter','Segoe UI',sans-serif;background:var(--bg);color:var(--text);font-size:13px}
+body.light{--bg:#f1f5f9;--white:#ffffff;--border:rgba(0,0,0,.07);--text:#0f172a;--text-2:#475569;--text-3:#94a3b8}
+
+.page-wrap{display:flex;flex-direction:column;height:100vh;overflow:hidden;background:var(--bg)}
+
+/* Top bar */
+.top-bar{background:var(--white);border-bottom:1px solid var(--border);padding:12px 24px;display:flex;align-items:center;gap:10px;flex-shrink:0;flex-wrap:wrap}
+.page-title{font-size:18px;font-weight:700;color:var(--text);letter-spacing:-.4px;margin-right:4px}
+.live-dot{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--text-2)}
+.live-dot::before{content:'';width:6px;height:6px;border-radius:50%;background:#22c55e;display:inline-block;animation:pulse 2s infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
+.btn-export{display:inline-flex;align-items:center;gap:6px;padding:7px 16px;border-radius:8px;border:none;color:#fff;font-size:12px;font-weight:600;cursor:pointer;transition:all .15s}
+.btn-csv{background:#22c55e;}.btn-csv:hover{background:#16a34a}
+.btn-xlsx{background:#3b82f6;}.btn-xlsx:hover{background:#2563eb}
+.theme-btn{width:32px;height:32px;border-radius:8px;border:1px solid var(--border);background:var(--white);color:var(--text-2);font-size:14px;cursor:pointer;display:flex;align-items:center;justify-content:center}
+
+/* Product filter */
+.filter-select{padding:7px 12px;border-radius:8px;border:1px solid var(--border);background:var(--white);color:var(--text);font-size:12px;font-weight:500;cursor:pointer;outline:none;min-width:160px}
+.filter-select:focus{border-color:#3b82f6}
+
+/* Date range picker */
+.drp-trigger{display:flex;align-items:center;gap:7px;padding:7px 14px;border-radius:8px;border:1px solid var(--border);background:var(--white);color:var(--text);font-size:12px;font-weight:500;cursor:pointer;transition:all .15s;white-space:nowrap}
+.drp-trigger:hover{border-color:#3b82f6}
+.drp-icon{color:#3b82f6;font-size:13px}
+.drp-wrap{position:relative}
+.drp-dropdown{position:fixed;z-index:9999;background:var(--white);border:1px solid var(--border);border-radius:14px;box-shadow:0 8px 32px rgba(0,0,0,.25);display:none;overflow:hidden;min-width:540px}
+body.light .drp-dropdown{box-shadow:0 8px 32px rgba(0,0,0,.12)}
+.drp-dropdown.open{display:flex}
+.drp-presets{width:160px;border-right:1px solid var(--border);padding:10px 0;flex-shrink:0}
+.drp-preset{display:block;width:100%;text-align:left;padding:8px 16px;font-size:12px;color:var(--text-2);border:none;background:none;cursor:pointer;transition:all .12s}
+.drp-preset:hover{background:rgba(59,130,246,.08);color:#3b82f6}
+.drp-preset.active{color:#3b82f6;font-weight:600;background:rgba(59,130,246,.08)}
+.drp-cal{padding:16px;flex:1}
+.drp-cal-hdr{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+.drp-cal-title{font-size:14px;font-weight:600;color:var(--text)}
+.drp-nav{width:28px;height:28px;border-radius:7px;border:1px solid var(--border);background:none;color:var(--text-2);cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:14px;transition:all .12s}
+.drp-nav:hover{border-color:#3b82f6;color:#3b82f6}
+.drp-days-hdr{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;margin-bottom:6px}
+.drp-days-hdr span{text-align:center;font-size:11px;font-weight:600;color:var(--text-3);padding:4px 0}
+.drp-days{display:grid;grid-template-columns:repeat(7,1fr);gap:2px}
+.drp-day{height:34px;border-radius:7px;border:none;background:none;color:var(--text);font-size:12px;cursor:pointer;transition:all .12s;display:flex;align-items:center;justify-content:center}
+.drp-day:hover:not(.empty){background:rgba(59,130,246,.12);color:#3b82f6}
+.drp-day.other-month{color:var(--text-3)}
+.drp-day.today{font-weight:700;color:#3b82f6}
+.drp-day.selected{background:#3b82f6!important;color:#fff!important;font-weight:600}
+.drp-day.in-range{background:rgba(59,130,246,.1);border-radius:0;color:var(--text)}
+.drp-day.range-start{border-radius:7px 0 0 7px;background:#3b82f6;color:#fff;font-weight:600}
+.drp-day.range-end{border-radius:0 7px 7px 0;background:#3b82f6;color:#fff;font-weight:600}
+.drp-day.range-start.range-end{border-radius:7px}
+.drp-footer{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-top:1px solid var(--border)}
+.drp-selected-txt{font-size:11px;color:var(--text-3)}
+.drp-apply{padding:6px 16px;border-radius:7px;border:none;background:#3b82f6;color:#fff;font-size:12px;font-weight:600;cursor:pointer}
+.drp-apply:hover{background:#2563eb}
+.drp-cancel{padding:6px 12px;border-radius:7px;border:1px solid var(--border);background:none;color:var(--text-2);font-size:12px;cursor:pointer}
+
+/* Summary bar */
+.summary-bar{display:flex;gap:16px;padding:12px 24px;flex-shrink:0;flex-wrap:wrap;align-items:center;background:var(--white);border-bottom:1px solid var(--border)}
+.sum-item{font-size:12px;color:var(--text-2)}
+.sum-item b{color:var(--text);font-weight:700}
+
+/* Table vars dark */
+:root {
+  --tbl-bg:       #0f172a;
+  --tbl-head-bg:  #0f172a;
+  --tbl-border:   rgba(255,255,255,.05);
+  --tbl-row-bdr:  rgba(255,255,255,.04);
+  --tbl-hover:    rgba(255,255,255,.03);
+  --tbl-text:     #cbd5e1;
+  --tbl-text-2:   #94a3b8;
+  --tbl-text-3:   #475569;
+  --tbl-bold:     #e2e8f0;
+  --tbl-head-txt: #64748b;
+  --sb-thumb:     rgba(255,255,255,.1);
+}
+body.light {
+  --tbl-bg:       #ffffff;
+  --tbl-head-bg:  #f8fafc;
+  --tbl-border:   rgba(0,0,0,.07);
+  --tbl-row-bdr:  rgba(0,0,0,.05);
+  --tbl-hover:    rgba(59,130,246,.03);
+  --tbl-text:     #334155;
+  --tbl-text-2:   #475569;
+  --tbl-text-3:   #94a3b8;
+  --tbl-bold:     #0f172a;
+  --tbl-head-txt: #94a3b8;
+  --sb-thumb:     rgba(0,0,0,.1);
+}
+
+/* Table */
+.tbl-wrap{flex:1;overflow:auto;margin:16px 24px 24px;background:var(--tbl-bg);border:1px solid var(--tbl-border);border-radius:14px}
+.tbl-wrap::-webkit-scrollbar{width:4px;height:6px}
+.tbl-wrap::-webkit-scrollbar-thumb{background:var(--sb-thumb);border-radius:4px}
+
+table{width:100%;border-collapse:collapse;min-width:1500px}
+thead th{
+  padding:12px 16px;text-align:left;
+  font-size:10px;font-weight:700;color:var(--tbl-head-txt);
+  text-transform:uppercase;letter-spacing:.8px;
+  background:var(--tbl-head-bg);border-bottom:1px solid var(--tbl-border);
+  position:sticky;top:0;white-space:nowrap;z-index:2;
+}
+tbody tr{border-bottom:1px solid var(--tbl-row-bdr);transition:background .1s}
+tbody tr:last-child{border-bottom:none}
+tbody tr:hover td{background:var(--tbl-hover)}
+tbody td{padding:14px 16px;font-size:12.5px;vertical-align:middle;color:var(--tbl-text)}
+
+.td-no{font-size:11px;font-weight:600;color:var(--tbl-text-3);white-space:nowrap}
+.td-name{font-weight:600;color:var(--tbl-bold);white-space:nowrap;max-width:140px;overflow:hidden;text-overflow:ellipsis}
+.td-wrap{max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--tbl-text-2)}
+.td-wrap-sm{max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--tbl-text-2)}
+.td-bold{font-weight:500;color:var(--tbl-bold)}
+.td-phone{font-family:monospace;font-size:12px;color:var(--tbl-text-2);white-space:nowrap}
+.td-num{font-weight:700;color:var(--tbl-bold);text-align:right;white-space:nowrap}
+
+/* Badges */
+.bdg{display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:800;letter-spacing:.5px;padding:4px 10px;border-radius:20px;white-space:nowrap}
+.bdg-cod{background:rgba(34,197,94,.15);color:#22c55e;border:1px solid rgba(34,197,94,.3)}
+.bdg-tf{background:rgba(139,92,246,.15);color:#a78bfa;border:1px solid rgba(139,92,246,.3)}
+body.light .bdg-cod{background:rgba(34,197,94,.1);color:#16a34a;border-color:rgba(34,197,94,.25)}
+body.light .bdg-tf{background:rgba(99,102,241,.1);color:#4f46e5;border-color:rgba(99,102,241,.25)}
+
+.empty-cell{text-align:center;padding:80px 20px;color:var(--tbl-text-3)}
+.empty-cell h4{font-size:15px;font-weight:700;margin-bottom:8px;color:var(--tbl-text-2)}
+.empty-cell p{font-size:13px;line-height:1.6}
+
+/* Phone link */
+.td-phone-link{font-family:monospace;font-size:12px;color:#3b82f6;white-space:nowrap;cursor:pointer;text-decoration:none;border-bottom:1px dashed rgba(59,130,246,.4);transition:all .15s}
+.td-phone-link:hover{color:#2563eb;border-bottom-color:#2563eb}
+
+/* Chat Modal */
+.chat-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9999;align-items:center;justify-content:center}
+.chat-overlay.open{display:flex}
+.chat-modal{background:var(--white);border-radius:14px;width:420px;max-width:95vw;height:80vh;max-height:80vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.3)}
+body.light .chat-modal{box-shadow:0 20px 60px rgba(0,0,0,.15)}
+.chat-modal-head{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--border);flex-shrink:0}
+.chat-modal-head h3{font-size:14px;font-weight:700;color:var(--text)}
+.chat-modal-head .chat-close{background:none;border:none;font-size:18px;cursor:pointer;color:var(--text-2);line-height:1;padding:4px}
+.chat-modal-body{flex:1;overflow-y:auto;padding:12px 14px;display:flex;flex-direction:column;gap:4px;min-height:0}
+.chat-modal-body::-webkit-scrollbar{width:4px}
+.chat-modal-body::-webkit-scrollbar-thumb{background:rgba(100,100,100,.2);border-radius:4px}
+.chat-bubble{max-width:78%;min-width:40px;padding:7px 11px;border-radius:10px;font-size:13px;line-height:1.5;word-break:break-word;white-space:pre-wrap;text-align:left}
+.chat-row{display:flex;margin-bottom:1px}
+.chat-row.from-customer{justify-content:flex-start}
+.chat-row.from-bot{justify-content:flex-end}
+.chat-row.from-customer .chat-bubble{background:#f0f0f0;color:#1a1a1a;border-bottom-left-radius:3px}
+.chat-row.from-bot .chat-bubble{background:#3b82f6;color:#fff;border-bottom-right-radius:3px}
+.chat-row.from-system{justify-content:center}
+.chat-row.from-system .chat-bubble{background:rgba(100,116,139,.08);color:var(--text-2);font-size:11px;max-width:90%;text-align:center;border-radius:8px}
+.chat-time-inline{font-size:10px;color:rgba(0,0,0,.35);float:right;margin:6px 0 -3px 10px;line-height:1}
+.chat-time-bot{color:rgba(255,255,255,.55)}
+.chat-label{font-size:10px;font-weight:600;display:block;margin-bottom:2px}
+.chat-label.ai{color:rgba(255,255,255,.7)}
+.chat-label.cs{color:#fbbf24}
+.chat-loading{text-align:center;padding:40px;color:var(--text-3);font-size:13px}
+.chat-empty{text-align:center;padding:40px;color:var(--text-3);font-size:13px}
+.chat-date-div{text-align:center;font-size:10px;color:var(--text-3);margin:8px 0;font-weight:600}
+body.light .chat-row.from-customer .chat-bubble{background:#f0f0f0;color:#1a1a1a}
+body.light .chat-row.from-bot .chat-bubble{background:#2563eb}
+
+/* Responsive */
+@media(max-width:768px){
+  .top-bar{padding:10px 14px;gap:8px}
+  .summary-bar{padding:10px 14px;gap:10px}
+  .tbl-wrap{margin:10px 14px 14px}
+  .page-title{font-size:15px}
+}
+
+/* Login overlay */
+.login-overlay{position:fixed;inset:0;z-index:9999;background:var(--bg);display:flex;align-items:center;justify-content:center}
+.login-box{background:var(--white);border:1px solid var(--border);border-radius:16px;padding:40px 36px;width:100%;max-width:380px;text-align:center}
+.login-box h2{font-size:20px;font-weight:800;color:var(--text);margin-bottom:6px}
+.login-box p{font-size:13px;color:var(--text-3);margin-bottom:24px}
+.login-input{width:100%;padding:10px 14px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font-size:13px;margin-bottom:12px;outline:none;box-sizing:border-box}
+.login-input:focus{border-color:#3b82f6}
+.login-btn{width:100%;padding:10px;border:none;border-radius:8px;background:#3b82f6;color:#fff;font-size:14px;font-weight:700;cursor:pointer;transition:all .15s}
+.login-btn:hover{background:#2563eb}
+.login-btn:disabled{opacity:.5;cursor:not-allowed}
+.login-error{color:#ef4444;font-size:12px;margin-top:10px;display:none}
+.logout-btn{padding:7px 14px;border-radius:8px;border:1px solid var(--border);background:var(--white);color:var(--text-2);font-size:12px;font-weight:500;cursor:pointer}.logout-btn:hover{border-color:#ef4444;color:#ef4444}
+.company-name{font-size:12px;font-weight:600;color:#3b82f6;padding:4px 10px;background:rgba(59,130,246,.08);border-radius:8px}
+
+/* ── Tracking resi ── */
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;padding:14px 24px 0;flex-shrink:0}
+.card{background:var(--white);border:1px solid var(--border);border-radius:12px;padding:12px 14px;cursor:pointer;transition:all .15s;text-align:left;font-family:inherit;color:var(--text)}
+.card:hover{border-color:#3b82f6}
+.card.active{border-color:#3b82f6;box-shadow:0 0 0 1px #3b82f6 inset}
+.card-lbl{font-size:11px;font-weight:600;color:var(--text-2);display:flex;align-items:center;gap:6px}
+.card-lbl i{width:8px;height:8px;border-radius:50%;display:inline-block}
+.card-val{font-size:22px;font-weight:800;letter-spacing:-.5px;margin-top:4px}
+.card-sub{font-size:11px;color:var(--text-3);margin-top:2px}
+.filter-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:12px 24px 0;flex-shrink:0}
+.filter-row .filter-select{min-width:140px}
+.btn-refresh{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border-radius:8px;border:1px solid var(--border);background:var(--white);color:var(--text);font-size:12px;font-weight:600;cursor:pointer}
+.btn-refresh:hover{border-color:#3b82f6;color:#3b82f6}
+.btn-refresh:disabled{opacity:.5;cursor:wait}
+.upd-txt{font-size:11px;color:var(--text-3)}
+.st{display:inline-flex;align-items:center;gap:5px;font-size:10.5px;font-weight:700;padding:3px 9px;border-radius:20px;white-space:nowrap;border:1px solid transparent}
+.st-pickup{background:rgba(148,163,184,.15);color:#94a3b8;border-color:rgba(148,163,184,.3)}
+.st-jalan{background:rgba(59,130,246,.13);color:#60a5fa;border-color:rgba(59,130,246,.3)}
+.st-sampai{background:rgba(34,197,94,.13);color:#22c55e;border-color:rgba(34,197,94,.3)}
+.st-masalah{background:rgba(245,158,11,.14);color:#f59e0b;border-color:rgba(245,158,11,.3)}
+.st-retur{background:rgba(239,68,68,.13);color:#ef4444;border-color:rgba(239,68,68,.3)}
+.st-batal{background:rgba(100,116,139,.13);color:#64748b;border-color:rgba(100,116,139,.3)}
+body.light .st-jalan{color:#2563eb}
+body.light .st-sampai{color:#16a34a}
+body.light .st-masalah{color:#d97706}
+body.light .st-retur{color:#dc2626}
+.raw-st{display:block;font-size:10.5px;color:var(--tbl-text-3);margin-top:3px;white-space:nowrap}
+.macet{display:inline-block;font-size:10px;font-weight:700;color:#ef4444;margin-left:4px}
+.resi-link{font-family:monospace;font-size:11.5px;color:#3b82f6;text-decoration:none;border-bottom:1px dashed rgba(59,130,246,.4)}
+.resi-link:hover{color:#2563eb}
+.sub{display:block;font-size:11px;color:var(--tbl-text-3);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:170px}
+.days{font-weight:700;color:var(--tbl-bold);white-space:nowrap}
+.more-row td{text-align:center;padding:14px}
+.load-err{margin:12px 24px 0;padding:10px 14px;border-radius:10px;background:rgba(239,68,68,.1);color:#ef4444;font-size:12px;display:none}
+@media(max-width:768px){.cards{padding:10px 14px 0}.filter-row{padding:10px 14px 0}}
+</style>
+</head>
+<body>
+
+<!-- LOGIN OVERLAY -->
+<div class="login-overlay" id="login-overlay" style="display:none">
+  <div class="login-box">
+    <h2>Tracking Resi</h2>
+    <p>Login untuk melihat data</p>
+    <input class="login-input" id="login-user" type="text" placeholder="Username" autocomplete="username">
+    <input class="login-input" id="login-pass" type="password" placeholder="Password" autocomplete="current-password">
+    <button class="login-btn" id="login-btn" onclick="doLogin()">Login</button>
+    <div class="login-error" id="login-error"></div>
+  </div>
+</div>
+
+<div class="page-wrap">
+
+  <!-- TOP BAR -->
+  <div class="top-bar">
+    <div>
+      <div class="page-title">Tracking Resi</div>
+      <div class="live-dot" style="margin-top:2px">Status paket semua CS, dari data tracking Botwa</div>
+    </div>
+
+    <!-- Date range picker (tanggal kirim) -->
+    <div class="drp-wrap">
+      <button class="drp-trigger" onclick="drpToggle()" id="drp-trigger" title="Tanggal kirim">
+        <span class="drp-icon">&#x1F4C5;</span>
+        <span id="drp-label">30 hari terakhir</span>
+        <span style="color:var(--text-3)">&#x25BE;</span>
+      </button>
+      <div class="drp-dropdown" id="drp-dropdown">
+        <div class="drp-presets">
+          <button class="drp-preset" onclick="drpPreset(7,'7 hari terakhir',this)">7 Hari Terakhir</button>
+          <button class="drp-preset" onclick="drpPreset(14,'14 hari terakhir',this)">14 Hari Terakhir</button>
+          <button class="drp-preset active" onclick="drpPreset(30,'30 hari terakhir',this)">30 Hari Terakhir</button>
+          <button class="drp-preset" onclick="drpPreset(90,'90 hari terakhir',this)">90 Hari Terakhir</button>
+          <button class="drp-preset" onclick="drpPresetThisMonth(this)">Bulan Ini</button>
+          <button class="drp-preset" onclick="drpPresetLastMonth(this)">Bulan Lalu</button>
+          <hr style="border:none;border-top:1px solid var(--border);margin:6px 0">
+          <button class="drp-preset" onclick="drpPreset(1,'Hari ini',this)">Hari Ini</button>
+          <button class="drp-preset" onclick="drpPresetYesterday(this)">Kemarin</button>
+        </div>
+        <div style="display:flex;flex-direction:column;flex:1">
+          <div class="drp-cal" id="drp-cal"></div>
+          <div class="drp-footer">
+            <div class="drp-selected-txt">
+              <span id="drp-sel-start">&mdash;</span> &rarr; <span id="drp-sel-end">&mdash;</span>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button class="drp-cancel" onclick="drpClose()">Batal</button>
+              <button class="drp-apply" onclick="drpApply()">Terapkan</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <button class="btn-refresh" id="refresh-btn" onclick="loadData()" title="Ambil data terbaru">&#x21bb; Muat ulang</button>
+    <span class="upd-txt" id="upd-txt"></span>
+
+    <div style="display:flex;gap:8px;align-items:center;margin-left:auto">
+      <button class="btn-export btn-csv" onclick="exportCSV()">&#x2B07; CSV</button>
+      <span class="company-name" id="company-label" style="display:none"></span>
+      <button class="theme-btn" onclick="toggleTheme()" title="Ganti tema" id="theme-btn">&#x1F319;</button>
+      <button class="logout-btn" id="logout-btn" style="display:none" onclick="doLogout()">Logout</button>
+    </div>
+  </div>
+
+  <!-- SUMMARY CARDS (klik = filter status) -->
+  <div class="cards" id="cards"></div>
+
+  <!-- FILTERS -->
+  <div class="filter-row">
+    <select class="filter-select" id="filter-user" onchange="onUserChange()"><option value="">Semua CS</option></select>
+    <select class="filter-select" id="filter-product" onchange="render()"><option value="">Semua Produk</option></select>
+    <select class="filter-select" id="filter-adv" onchange="render()"><option value="">Semua Advertiser</option></select>
+    <select class="filter-select" id="filter-eksp" onchange="render()"><option value="">Semua Ekspedisi</option></select>
+    <select class="filter-select" id="filter-status" onchange="syncCards();render()">
+      <option value="">Semua Status</option>
+      <option value="pickup">Belum pickup</option>
+      <option value="jalan">Dalam perjalanan</option>
+      <option value="sampai">Sampai</option>
+      <option value="masalah">Bermasalah</option>
+      <option value="retur">Retur</option>
+      <option value="batal">Dibatalkan</option>
+      <option value="macet">Tanpa update &gt;3 hari</option>
+    </select>
+    <select class="filter-select" id="filter-metode" onchange="render()" style="min-width:110px">
+      <option value="">COD + TF</option>
+      <option value="cod">COD</option>
+      <option value="tf">TF</option>
+    </select>
+    <div style="position:relative;margin-left:auto">
+      <input type="text" id="search-box" class="filter-select" placeholder="Cari nama, no HP, resi..." oninput="render()" style="min-width:240px;padding-left:32px">
+      <span style="position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--text-3);font-size:13px;pointer-events:none">&#x1F50D;</span>
+    </div>
+  </div>
+
+  <div class="load-err" id="load-err"></div>
+
+  <!-- TABLE -->
+  <div class="tbl-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th style="width:40px">#</th>
+          <th>Tgl Kirim</th>
+          <th>Customer</th>
+          <th>CS / Produk</th>
+          <th>Advertiser</th>
+          <th>Ekspedisi</th>
+          <th>No Resi</th>
+          <th>Status</th>
+          <th>Lokasi Terakhir</th>
+          <th>Update Terakhir</th>
+          <th>Hari</th>
+          <th>Metode</th>
+          <th>Total</th>
+        </tr>
+      </thead>
+      <tbody id="tbody">
+        <tr><td colspan="13" class="empty-cell">Memuat data...</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+</div>
+
+<script>
+// ── HELPERS ────────────────────────────────────────────────
+function rp(n) { return 'Rp ' + (n||0).toLocaleString('id-ID'); }
+function escH(s) { return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function pad(n){ return String(n).padStart(2,'0'); }
+function fmtD(iso) {
+  if (!iso) return '\u2014';
+  const d = new Date(iso);
+  return `${pad(d.getDate())}/${pad(d.getMonth()+1)}/${String(d.getFullYear()).slice(2)}`;
+}
+function fmtDt(iso) {
+  if (!iso) return '\u2014';
+  const d = new Date(iso);
+  return `${fmtD(iso)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function fmtAgo(ms) {
+  if (ms == null) return '\u2014';
+  const m = Math.floor(ms / 60000);
+  if (m < 60) return `${Math.max(m,0)} mnt lalu`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h} jam lalu`;
+  return `${Math.floor(h / 24)} hari lalu`;
+}
+function fmtPhone(p) { return String(p||'').replace(/@.*$/,'').replace(/^62/,'0'); }
+
+// ── THEME ──────────────────────────────────────────────────
+function toggleTheme() {
+  const isLight = document.body.classList.toggle('light');
+  document.documentElement.classList.toggle('light', isLight);
+  localStorage.setItem('cs_theme', isLight ? 'light' : 'dark');
+  document.getElementById('theme-btn').textContent = isLight ? '\u2600\uFE0F' : '\uD83C\uDF19';
+}
+(function(){
+  if (localStorage.getItem('cs_theme') === 'light') {
+    document.body.classList.add('light');
+    document.documentElement.classList.add('light');
+    document.getElementById('theme-btn').textContent = '\u2600\uFE0F';
+  }
+})();
+
+// ── DATE RANGE PICKER ──────────────────────────────────────
+let filterStart = null, filterEnd = null;
+let drpSelStart = null, drpSelEnd = null;
+let drpViewYear = new Date().getFullYear(), drpViewMonth = new Date().getMonth();
+const MONTHS_ID = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+const DAYS_ID = ['Mo','Tu','We','Th','Fr','Sa','Su'];
+
+(function(){
+  filterStart = new Date(Date.now()-29*864e5); filterStart.setHours(0,0,0,0);
+  filterEnd   = new Date(); filterEnd.setHours(23,59,59,999);
+  drpSelStart = new Date(filterStart); drpSelEnd = new Date(filterEnd);
+})();
+
+function drpFmt(d){ if(!d) return '\u2014'; return d.toLocaleDateString('id-ID',{day:'numeric',month:'short',year:'numeric'}); }
+function drpToggle(){
+  const dd=document.getElementById('drp-dropdown'),tr=document.getElementById('drp-trigger'),rect=tr.getBoundingClientRect();
+  dd.style.top=(rect.bottom+8)+'px'; dd.style.left=rect.left+'px'; dd.style.right='auto';
+  dd.classList.toggle('open');
+  if(dd.classList.contains('open')){drpRender();drpUpdateSel();document.addEventListener('click',drpOutside);}
+  else document.removeEventListener('click',drpOutside);
+}
+function drpClose(){document.getElementById('drp-dropdown').classList.remove('open');document.removeEventListener('click',drpOutside);}
+function drpOutside(e){const dd=document.getElementById('drp-dropdown'),tr=document.getElementById('drp-trigger');if(!dd.contains(e.target)&&!tr.contains(e.target))drpClose();}
+function drpPreset(days,label,btn){
+  drpSelStart=new Date(Date.now()-(days-1)*864e5);drpSelStart.setHours(0,0,0,0);
+  drpSelEnd=new Date();drpSelEnd.setHours(23,59,59,999);
+  document.querySelectorAll('.drp-preset').forEach(b=>b.classList.remove('active'));btn.classList.add('active');
+  drpUpdateSel();drpRender();
+}
+function drpPresetThisMonth(btn){
+  drpSelStart=new Date(new Date().getFullYear(),new Date().getMonth(),1);
+  drpSelEnd=new Date();drpSelEnd.setHours(23,59,59,999);
+  document.querySelectorAll('.drp-preset').forEach(b=>b.classList.remove('active'));btn.classList.add('active');
+  drpUpdateSel();drpRender();
+}
+function drpPresetLastMonth(btn){
+  const n=new Date();
+  drpSelStart=new Date(n.getFullYear(),n.getMonth()-1,1);
+  drpSelEnd=new Date(n.getFullYear(),n.getMonth(),0);drpSelEnd.setHours(23,59,59,999);
+  document.querySelectorAll('.drp-preset').forEach(b=>b.classList.remove('active'));btn.classList.add('active');
+  drpUpdateSel();drpRender();
+}
+function drpPresetYesterday(btn){
+  drpSelStart=new Date(Date.now()-864e5);drpSelStart.setHours(0,0,0,0);
+  drpSelEnd=new Date(Date.now()-864e5);drpSelEnd.setHours(23,59,59,999);
+  document.querySelectorAll('.drp-preset').forEach(b=>b.classList.remove('active'));btn.classList.add('active');
+  drpUpdateSel();drpRender();
+}
+function drpUpdateSel(){
+  document.getElementById('drp-sel-start').textContent=drpFmt(drpSelStart);
+  document.getElementById('drp-sel-end').textContent=drpFmt(drpSelEnd);
+}
+function drpApply(){
+  if(!drpSelStart)return;
+  filterStart=new Date(drpSelStart);filterEnd=drpSelEnd?new Date(drpSelEnd):new Date(drpSelStart);
+  filterEnd.setHours(23,59,59,999);
+  document.getElementById('drp-label').textContent=`${drpFmt(filterStart)} \u2014 ${drpFmt(filterEnd)}`;
+  drpClose();loadData();
+}
+function drpClickDay(y,m,d){
+  const clicked=new Date(y,m,d);
+  if(!drpSelStart||(drpSelStart&&drpSelEnd)){drpSelStart=clicked;drpSelEnd=null;}
+  else{if(clicked<drpSelStart){drpSelEnd=drpSelStart;drpSelStart=clicked;}else drpSelEnd=clicked;}
+  drpUpdateSel();drpRender();
+}
+function drpRender(){
+  const y=drpViewYear,m=drpViewMonth;
+  const firstDay=new Date(y,m,1).getDay(),startPad=firstDay===0?6:firstDay-1;
+  const daysInMonth=new Date(y,m+1,0).getDate(),prevDays=new Date(y,m,0).getDate();
+  const today=new Date();today.setHours(0,0,0,0);
+  let html=`<div class="drp-cal-hdr"><button class="drp-nav" onclick="drpNav(-1)">\u2039</button><div class="drp-cal-title">${MONTHS_ID[m]} ${y}</div><button class="drp-nav" onclick="drpNav(1)">\u203A</button></div><div class="drp-days-hdr">${DAYS_ID.map(d=>`<span>${d}</span>`).join('')}</div><div class="drp-days">`;
+  for(let i=startPad;i>0;i--) html+=`<button class="drp-day other-month" onclick="drpNav(-1)">${prevDays-i+1}</button>`;
+  for(let d=1;d<=daysInMonth;d++){
+    const cur=new Date(y,m,d);
+    const isToday=cur.getTime()===today.getTime();
+    const isStart=drpSelStart&&cur.getTime()===new Date(drpSelStart.getFullYear(),drpSelStart.getMonth(),drpSelStart.getDate()).getTime();
+    const isEnd=drpSelEnd&&cur.getTime()===new Date(drpSelEnd.getFullYear(),drpSelEnd.getMonth(),drpSelEnd.getDate()).getTime();
+    const inRange=drpSelStart&&drpSelEnd&&cur>drpSelStart&&cur<drpSelEnd;
+    let cls='drp-day';
+    if(isStart&&isEnd)cls+=' selected';else if(isStart)cls+=' range-start';else if(isEnd)cls+=' range-end';else if(inRange)cls+=' in-range';
+    if(isToday)cls+=' today';
+    html+=`<button class="${cls}" onclick="drpClickDay(${y},${m},${d})">${d}</button>`;
+  }
+  const total=startPad+daysInMonth,rem=total%7===0?0:7-(total%7);
+  for(let d=1;d<=rem;d++) html+=`<button class="drp-day other-month" onclick="drpNav(1)">${d}</button>`;
+  html+='</div>';
+  document.getElementById('drp-cal').innerHTML=html;
+}
+function drpNav(dir){
+  drpViewMonth+=dir;
+  if(drpViewMonth>11){drpViewMonth=0;drpViewYear++;}
+  if(drpViewMonth<0){drpViewMonth=11;drpViewYear--;}
+  drpRender();
+}
+
+
+// ── AUTH (sama dengan All Orders: login perusahaan via /api/rekap) ──
+const API_BASE = '/api/rekap';
+async function apiPost(action, body) {
+  const r = await fetch(`${API_BASE}?action=${action}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    credentials: 'include', body: JSON.stringify(body),
+  });
+  return r.json();
+}
+async function apiGet(action, qs) {
+  const r = await fetch(`${API_BASE}?action=${action}${qs||''}`, { credentials: 'include' });
+  const data = await r.json().catch(() => ({}));
+  data._status = r.status;
+  return data;
+}
+function showLoggedIn(name) {
+  document.getElementById('login-overlay').style.display = 'none';
+  document.getElementById('company-label').textContent = name || '';
+  document.getElementById('company-label').style.display = name ? '' : 'none';
+  document.getElementById('logout-btn').style.display = '';
+}
+async function checkAuth() {
+  const data = await apiGet('company-check');
+  if (!data.logged_in) { document.getElementById('login-overlay').style.display = 'flex'; return false; }
+  showLoggedIn(data.name);
+  return true;
+}
+async function doLogin() {
+  const btn = document.getElementById('login-btn');
+  const errEl = document.getElementById('login-error');
+  const user = document.getElementById('login-user').value.trim();
+  const pass = document.getElementById('login-pass').value;
+  if (!user || !pass) { errEl.textContent = 'Isi username dan password'; errEl.style.display = 'block'; return; }
+  btn.disabled = true; btn.textContent = 'Loading...'; errEl.style.display = 'none';
+  const data = await apiPost('company-login', { username: user, password: pass });
+  btn.disabled = false; btn.textContent = 'Login';
+  if (data.error) { errEl.textContent = data.error; errEl.style.display = 'block'; return; }
+  showLoggedIn(data.name);
+  loadData();
+}
+async function doLogout() {
+  await apiPost('company-logout', {});
+  allOrders = [];
+  document.getElementById('login-overlay').style.display = 'flex';
+  document.getElementById('company-label').style.display = 'none';
+  document.getElementById('logout-btn').style.display = 'none';
+  document.getElementById('login-user').value = '';
+  document.getElementById('login-pass').value = '';
+}
+document.getElementById('login-pass').addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
+document.getElementById('login-user').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('login-pass').focus(); });
+
+// ── STATUS ─────────────────────────────────────────────────
+const ST_LABEL = { pickup:'Belum pickup', jalan:'Dalam perjalanan', sampai:'Sampai', masalah:'Bermasalah', retur:'Retur', batal:'Dibatalkan' };
+const ST_CLASS = { pickup:'st-pickup', jalan:'st-jalan', sampai:'st-sampai', masalah:'st-masalah', retur:'st-retur', batal:'st-batal' };
+const ST_COLOR = { pickup:'#94a3b8', jalan:'#3b82f6', sampai:'#22c55e', masalah:'#f59e0b', retur:'#ef4444', batal:'#64748b' };
+const S_BATAL   = ['CANCELLED','CANCELED','CNX','CSTCNC'];
+const S_RETUR   = ['RTS','RETURN TO SHIPPER','DELIVERY RETURN','PACKAGE RETURNED TO SELLER'];
+const S_SAMPAI  = ['DELIVERED','POD','PAKET TELAH DITERIMA'];
+const S_MASALAH = ['UNDELIVERED','DELIVERY PROBLEM','SHIPPING PROBLEM','PICKUP FAILED','REJECTED','DEX'];
+const S_PICKUP  = ['MENUNGGU_PICKUP','PENDING PICKUP','ACTIVE','MANIFESTED','WAITING NEXT PROCESS','PICKUP_TRUCKING','DROPOFF_TRUCKING'];
+const MACET_MS = 3 * 864e5;
+
+// Kategori dari status terakhir (status_tracking), event jadi cadangan kalau status kosong
+function kategori(o) {
+  const st = String(o.status_tracking || '').trim().toUpperCase();
+  const ev = o.tracking_events || {};
+  if (String(o.status||'').toLowerCase() === 'cancelled' || S_BATAL.includes(st)) return 'batal';
+  if (S_RETUR.includes(st) || st.includes('RETUR')) return 'retur';
+  if (o.sampai || S_SAMPAI.includes(st)) return 'sampai';
+  if (S_MASALAH.includes(st)) return 'masalah';
+  if (S_PICKUP.includes(st)) return 'pickup';
+  if (!st || st === '-') {
+    if (ev.dibatalkan) return 'batal';
+    if (ev.retur) return 'retur';
+    if (ev.delivered) return 'sampai';
+    const last = lastEventKey(ev);
+    if (last === 'bermasalah') return 'masalah';
+    if (!ev.dikirim && !ev.tiba_kota && !ev.out_for_delivery) return 'pickup';
+  }
+  return 'jalan';
+}
+function lastEventKey(ev) {
+  let best = null, bt = 0;
+  for (const [k, v] of Object.entries(ev || {})) { const t = Date.parse(v); if (t > bt) { bt = t; best = k; } }
+  return best;
+}
+function tglKirim(o) { return o.mengantar_sent_at || o.created_at; }
+function lastUpdate(o) {
+  let t = Date.parse(tglKirim(o)) || 0;
+  for (const v of Object.values(o.tracking_events || {})) { const x = Date.parse(v); if (x > t) t = x; }
+  if (o.sampai_at) { const x = Date.parse(o.sampai_at); if (x > t) t = x; }
+  return t || null;
+}
+function hariDiJalan(o) {
+  const start = Date.parse(tglKirim(o));
+  if (!start) return null;
+  const ev = o.tracking_events || {};
+  let end = Date.now();
+  if (o._k === 'sampai') end = Date.parse(o.sampai_at || ev.delivered) || lastUpdate(o) || end;
+  else if (o._k === 'retur' || o._k === 'batal') end = lastUpdate(o) || end;
+  return Math.max(0, Math.floor((end - start) / 864e5));
+}
+function isMacet(o) { return ['pickup','jalan','masalah'].includes(o._k) && o._upd && (Date.now() - o._upd > MACET_MS); }
+
+// ── DATA ───────────────────────────────────────────────────
+let allOrders = [], prodMap = {}, userMap = {};
+let loading = false, loadedAt = null;
+const PAGE_ROWS = 300;
+let showRows = PAGE_ROWS;
+
+async function loadData() {
+  if (loading) return;
+  loading = true;
+  const btn = document.getElementById('refresh-btn');
+  btn.disabled = true;
+  document.getElementById('load-err').style.display = 'none';
+  try {
+    const qs = `&from=${encodeURIComponent(filterStart.toISOString())}&to=${encodeURIComponent(filterEnd.toISOString())}`;
+    const data = await apiGet('resi-list', qs);
+    if (data._status === 401) { document.getElementById('login-overlay').style.display = 'flex'; return; }
+    if (!data.ok) throw new Error(data.error || 'Gagal ambil data');
+    prodMap = {}; userMap = {};
+    (data.products || []).forEach(p => { prodMap[p.id] = p; });
+    (data.users || []).forEach(u => { userMap[u.id] = u; });
+    allOrders = (data.orders || []).map(o => {
+      o.tracking_events = o.tracking_events || {};
+      o._k = kategori(o);
+      o._upd = lastUpdate(o);
+      o._hari = hariDiJalan(o);
+      o._macet = isMacet(o);
+      const p = prodMap[o.product_id] || {};
+      o._adv = (p.advertiser || '').trim();
+      o._cs = (userMap[o.user_id] || {}).name || '';
+      o._persona = (p.persona_cs_nama || '').trim();
+      o._prod = o.product_nama || p.nama || '';
+      o._eksp = String(o.ekspedisi || '').trim().toUpperCase();
+      return o;
+    });
+    loadedAt = new Date();
+    fillFilters();
+    render();
+  } catch (e) {
+    const el = document.getElementById('load-err');
+    el.textContent = 'Gagal memuat data: ' + e.message;
+    el.style.display = 'block';
+  } finally {
+    loading = false;
+    btn.disabled = false;
+    updTxt();
+  }
+}
+function updTxt() {
+  document.getElementById('upd-txt').textContent = loadedAt ? `Data per ${pad(loadedAt.getHours())}:${pad(loadedAt.getMinutes())}` : '';
+}
+
+function fillSelect(id, items, allLabel) {
+  const sel = document.getElementById(id);
+  const prev = sel.value;
+  sel.innerHTML = `<option value="">${allLabel}</option>` + items.map(([v, t]) => `<option value="${escH(v)}">${escH(t)}</option>`).join('');
+  sel.value = [...sel.options].some(o => o.value === prev) ? prev : '';
+}
+function uniqSorted(arr) { return [...new Set(arr.filter(Boolean))].sort((a, b) => a.localeCompare(b)); }
+
+function fillFilters() {
+  const users = uniqSorted(allOrders.map(o => o.user_id)).map(id => [id, (userMap[id]||{}).name || '(tanpa nama)'])
+    .sort((a, b) => a[1].localeCompare(b[1]));
+  fillSelect('filter-user', users, 'Semua CS');
+  fillProductFilter();
+  fillSelect('filter-adv', uniqSorted(allOrders.map(o => o._adv)).map(a => [a, a]), 'Semua Advertiser');
+  fillSelect('filter-eksp', uniqSorted(allOrders.map(o => o._eksp)).map(e => [e, e]), 'Semua Ekspedisi');
+}
+function fillProductFilter() {
+  const u = document.getElementById('filter-user').value;
+  const prods = {};
+  allOrders.filter(o => !u || o.user_id === u).forEach(o => { if (o.product_id) prods[o.product_id] = o._prod || '(tanpa nama)'; });
+  fillSelect('filter-product', Object.entries(prods).sort((a, b) => a[1].localeCompare(b[1])), 'Semua Produk');
+}
+function onUserChange() { fillProductFilter(); render(); }
+
+// Filter selain status (dipakai juga buat angka di kartu)
+function baseFiltered() {
+  const u = document.getElementById('filter-user').value;
+  const p = document.getElementById('filter-product').value;
+  const a = document.getElementById('filter-adv').value;
+  const e = document.getElementById('filter-eksp').value;
+  const m = document.getElementById('filter-metode').value;
+  const terms = (document.getElementById('search-box').value || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return allOrders.filter(o => {
+    if (u && o.user_id !== u) return false;
+    if (p && o.product_id !== p) return false;
+    if (a && o._adv !== a) return false;
+    if (e && o._eksp !== e) return false;
+    if (m) {
+      const isCod = String(o.metode || '').toLowerCase() === 'cod';
+      if (m === 'cod' && !isCod) return false;
+      if (m === 'tf' && isCod) return false;
+    }
+    if (terms.length) {
+      const hay = [o.customer_nama, o.customer_phone, fmtPhone(o.customer_phone), o.no_resi, o._prod, o._cs, o._persona].join(' ').toLowerCase();
+      if (!terms.every(t => hay.includes(t))) return false;
+    }
+    return true;
+  });
+}
+function statusMatch(o, s) {
+  if (!s) return true;
+  if (s === 'macet') return o._macet;
+  return o._k === s;
+}
+
+// ── RENDER ─────────────────────────────────────────────────
+function renderCards(base) {
+  const c = { all: base.length, pickup:0, jalan:0, sampai:0, masalah:0, retur:0, batal:0, macet:0 };
+  base.forEach(o => { c[o._k]++; if (o._macet) c.macet++; });
+  const selesai = c.sampai + c.retur;
+  const pct = n => selesai ? Math.round(n * 1000 / selesai) / 10 + '%' : '\u2014';
+  const cur = document.getElementById('filter-status').value;
+  const defs = [
+    ['', 'Total resi', c.all, '#3b82f6', `${c.batal} dibatalkan`],
+    ['pickup', 'Belum pickup', c.pickup, ST_COLOR.pickup, 'nunggu diambil kurir'],
+    ['jalan', 'Dalam perjalanan', c.jalan, ST_COLOR.jalan, 'masih di jalan'],
+    ['sampai', 'Sampai', c.sampai, ST_COLOR.sampai, `${pct(c.sampai)} dari yang selesai`],
+    ['masalah', 'Bermasalah', c.masalah, ST_COLOR.masalah, 'gagal antar / kendala'],
+    ['retur', 'Retur', c.retur, ST_COLOR.retur, `${pct(c.retur)} dari yang selesai`],
+    ['macet', 'Tanpa update >3 hari', c.macet, '#ef4444', 'belum sampai, status diam'],
+  ];
+  document.getElementById('cards').innerHTML = defs.map(([k, lbl, val, col, sub]) =>
+    `<button class="card${cur === k ? ' active' : ''}" onclick="setStatus('${k}')">
+      <div class="card-lbl"><i style="background:${col}"></i>${lbl}</div>
+      <div class="card-val">${val.toLocaleString('id-ID')}</div>
+      <div class="card-sub">${sub}</div>
+    </button>`).join('');
+}
+function setStatus(k) {
+  const sel = document.getElementById('filter-status');
+  sel.value = (sel.value === k && k) ? '' : k;
+  render();
+}
+function syncCards() { /* kartu ikut digambar ulang di render() */ }
+
+function getFiltered() {
+  const s = document.getElementById('filter-status').value;
+  return baseFiltered().filter(o => statusMatch(o, s));
+}
+
+function render(keepRows) {
+  if (!keepRows) showRows = PAGE_ROWS;
+  const base = baseFiltered();
+  renderCards(base);
+  const s = document.getElementById('filter-status').value;
+  const rows = base.filter(o => statusMatch(o, s));
+  const tbody = document.getElementById('tbody');
+  if (!rows.length) {
+    tbody.innerHTML = '<tr><td colspan="13" class="empty-cell"><h4>Tidak ada resi</h4><p>Belum ada paket yang cocok di rentang tanggal dan filter ini.</p></td></tr>';
+    return;
+  }
+  const now = Date.now();
+  const shown = rows.slice(0, showRows);
+  let html = shown.map((o, i) => {
+    const isCod = String(o.metode || '').toLowerCase() === 'cod';
+    const raw = o.status_tracking && o.status_tracking !== '-' ? o.status_tracking : '';
+    const csLine = [o._cs, o._persona && o._persona.toLowerCase() !== String(o._cs).toLowerCase() ? o._persona : ''].filter(Boolean).join(' \u00b7 ');
+    return `<tr>
+      <td class="td-no">${i + 1}</td>
+      <td class="td-no">${fmtDt(tglKirim(o))}</td>
+      <td><span class="td-name" style="display:block" title="${escH(o.customer_nama)}">${escH(o.customer_nama || '\u2014')}</span><span class="sub" style="font-family:monospace">${escH(fmtPhone(o.customer_phone) || '\u2014')}</span></td>
+      <td><span class="td-bold" style="display:block;white-space:nowrap;max-width:170px;overflow:hidden;text-overflow:ellipsis" title="${escH(csLine)}">${escH(csLine || '\u2014')}</span><span class="sub" title="${escH(o._prod)}">${escH(o._prod || '\u2014')}</span></td>
+      <td class="td-wrap-sm">${escH(o._adv || '\u2014')}</td>
+      <td class="td-wrap-sm">${escH(o._eksp || '\u2014')}</td>
+      <td><a class="resi-link" href="/lacak.html?r=${encodeURIComponent(o.no_resi)}" target="_blank" rel="noopener" title="Buka halaman lacak">${escH(o.no_resi)}</a></td>
+      <td><span class="st ${ST_CLASS[o._k]}">${ST_LABEL[o._k]}</span>${o._macet ? '<span class="macet" title="Tidak ada update status lebih dari 3 hari">\u23F1 &gt;3h</span>' : ''}${raw ? `<span class="raw-st">${escH(raw)}</span>` : ''}</td>
+      <td class="td-wrap" title="${escH(o.tracking_lokasi)}">${escH(o.tracking_lokasi || '\u2014')}</td>
+      <td class="td-no" title="${o._upd ? fmtDt(new Date(o._upd).toISOString()) : ''}">${fmtAgo(o._upd ? now - o._upd : null)}</td>
+      <td class="days">${o._hari == null ? '\u2014' : o._hari + ' hr'}</td>
+      <td><span class="bdg ${isCod ? 'bdg-cod' : 'bdg-tf'}">${isCod ? 'COD' : 'TF'}</span></td>
+      <td class="td-num">${rp(o.total)}</td>
+    </tr>`;
+  }).join('');
+  if (rows.length > shown.length) {
+    html += `<tr class="more-row"><td colspan="13"><button class="btn-refresh" onclick="showRows+=${PAGE_ROWS};render(true)">Tampilkan ${Math.min(PAGE_ROWS, rows.length - shown.length)} lagi (${shown.length} dari ${rows.length})</button></td></tr>`;
+  }
+  tbody.innerHTML = html;
+}
+
+// ── EXPORT ─────────────────────────────────────────────────
+function exportCSV() {
+  const rows = getFiltered();
+  if (!rows.length) return alert('Tidak ada data untuk di-export');
+  const data = rows.map((o, i) => ({
+    'No': i + 1,
+    'Tgl Kirim': fmtDt(tglKirim(o)),
+    'Customer': o.customer_nama || '',
+    'No HP': fmtPhone(o.customer_phone),
+    'CS': o._cs,
+    'Persona CS': o._persona,
+    'Produk': o._prod,
+    'Advertiser': o._adv,
+    'Ekspedisi': o._eksp,
+    'No Resi': o.no_resi || '',
+    'Status': ST_LABEL[o._k] + (o._macet ? ' (>3 hari tanpa update)' : ''),
+    'Status Kurir': o.status_tracking || '',
+    'Lokasi Terakhir': o.tracking_lokasi || '',
+    'Update Terakhir': o._upd ? fmtDt(new Date(o._upd).toISOString()) : '',
+    'Hari': o._hari == null ? '' : o._hari,
+    'Metode': String(o.metode || '').toUpperCase(),
+    'Total': o.total || 0,
+  }));
+  const keys = Object.keys(data[0]);
+  const csv = [keys.join(','), ...data.map(r => keys.map(k => {
+    let v = String(r[k] == null ? '' : r[k]);
+    if (/[",\n]/.test(v)) v = '"' + v.replace(/"/g, '""') + '"';
+    return v;
+  }).join(','))].join('\n');
+  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `tracking-resi-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+}
+
+// ── INIT ───────────────────────────────────────────────────
+// Tidak ada polling otomatis (biar Supabase ga berat). Data diambil saat buka halaman,
+// ganti tanggal, atau klik "Muat ulang".
+(async () => {
+  document.getElementById('drp-label').textContent = '30 hari terakhir';
+  if (await checkAuth()) loadData();
+})();
+</script>
+</body>
+</html>

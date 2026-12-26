@@ -3,6 +3,7 @@
 //  - GET/POST tanpa action → rekap harian (cron)
 //  - POST ?action=company-login/logout/check
 //  - GET/POST ?action=company-list/create/update/delete (SPV only)
+//  - GET ?action=resi-list (company/SPV login) → data tracking resi
 // ══════════════════════════════════════════════
 
 const crypto = require('crypto');
@@ -111,6 +112,88 @@ async function companyLogout(req, res) {
   }
   clearCookie(res, 'company_session');
   return res.json({ ok: true });
+}
+
+// ── Tracking resi (halaman tracking-resi.html) ────────────
+// Baca sesi company dari cookie. Balikin { role, userIds } atau null kalau belum login.
+// role spv → userIds null (semua user), role company → assigned_user_ids saja.
+async function getSession(req) {
+  const token = getCookie(req, 'company_session');
+  if (!token) return null;
+  if (token.startsWith('spv_')) return { role: 'spv', userIds: null };
+  const rows = await sbGet('companies', `?session_token=eq.${encodeURIComponent(token)}&aktif=eq.true&select=id,name,assigned_user_ids,session_expires_at&limit=1`);
+  if (!rows.length) return null;
+  const c = rows[0];
+  if (c.session_expires_at && new Date(c.session_expires_at) < new Date()) return null;
+  return { role: 'company', userIds: Array.isArray(c.assigned_user_ids) ? c.assigned_user_ids : [] };
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const RESI_MAX_DAYS = 120;     // batas rentang tanggal biar query ga berat
+const RESI_PAGE = 1000;        // PostgREST max per request
+const RESI_MAX_PAGES = 15;     // jaga-jaga, max 15rb baris
+
+// GET ?action=resi-list&from=ISO&to=ISO
+// Ambil semua order yang sudah ada resi milik user company yang login, dalam rentang
+// tanggal kirim (mengantar_sent_at, kalau kosong pakai created_at). Sekali jalan:
+// orders per 1000 baris + 1 request produk + 1 request user. Tidak ada cek ke kurir.
+async function resiList(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
+  const sess = await getSession(req);
+  if (!sess) return res.status(401).json({ error: 'Belum login' });
+
+  const now = Date.now();
+  let to = req.query?.to ? new Date(req.query.to) : new Date(now);
+  let from = req.query?.from ? new Date(req.query.from) : new Date(now - 30 * 864e5);
+  if (isNaN(to.getTime())) to = new Date(now);
+  if (isNaN(from.getTime())) from = new Date(to.getTime() - 30 * 864e5);
+  if (from > to) [from, to] = [to, from];
+  if (to - from > RESI_MAX_DAYS * 864e5) from = new Date(to.getTime() - RESI_MAX_DAYS * 864e5);
+  const fromIso = from.toISOString(), toIso = to.toISOString();
+
+  const userIds = sess.userIds === null ? null : sess.userIds.filter(id => UUID_RE.test(String(id)));
+  if (userIds && !userIds.length) return res.json({ ok: true, from: fromIso, to: toIso, orders: [], products: [], users: [] });
+  const userFilter = userIds ? `&user_id=in.(${userIds.join(',')})` : '';
+
+  const cols = 'id,user_id,product_id,product_nama,customer_nama,customer_phone,metode,qty,total,ekspedisi,no_resi,status,status_tracking,tracking_lokasi,tracking_events,sampai,sampai_at,mengantar_status,mengantar_sent_at,created_at';
+  const dateFilter = `&or=(mengantar_sent_at.gte.${fromIso},and(mengantar_sent_at.is.null,created_at.gte.${fromIso}))`
+    + `&and=(or(mengantar_sent_at.lte.${toIso},and(mengantar_sent_at.is.null,created_at.lte.${toIso})))`;
+  const base = `?select=${cols}&no_resi=not.is.null&no_resi=neq.${userFilter}${dateFilter}&order=created_at.desc,id.asc`;
+
+  try {
+    const orders = [];
+    for (let page = 0; page < RESI_MAX_PAGES; page++) {
+      const rows = await sbGet('orders_new', `${base}&limit=${RESI_PAGE}&offset=${page * RESI_PAGE}`);
+      orders.push(...rows);
+      if (rows.length < RESI_PAGE) break;
+    }
+
+    // Data pendukung: nama CS (users) + advertiser & persona CS (products), cukup 2 request
+    const uIds = userIds || [...new Set(orders.map(o => o.user_id).filter(id => UUID_RE.test(String(id))))];
+    let products = [], users = [];
+    if (uIds.length) {
+      const inList = `in.(${uIds.join(',')})`;
+      [products, users] = await Promise.all([
+        sbGet('products', `?select=id,nama,advertiser,persona_cs_nama,user_id&user_id=${inList}`),
+        sbGet('users', `?select=id,name&id=${inList}`),
+      ]);
+    }
+
+    // Buang key yang ga perlu dari tracking_events (resi_lama dsb) biar payload kecil
+    for (const o of orders) {
+      const ev = o.tracking_events && typeof o.tracking_events === 'object' ? o.tracking_events : {};
+      const slim = {};
+      for (const k of ['menunggu_pickup', 'dikirim', 'tiba_kota', 'out_for_delivery', 'delivered', 'bermasalah', 'retur', 'dibatalkan']) {
+        if (typeof ev[k] === 'string') slim[k] = ev[k];
+      }
+      o.tracking_events = slim;
+    }
+
+    return res.json({ ok: true, from: fromIso, to: toIso, orders, products, users });
+  } catch (e) {
+    console.error('[resi-list]', e.message);
+    return res.status(500).json({ error: 'Gagal ambil data resi' });
+  }
 }
 
 // ── SPV: manage companies ─────────────────────────────────
@@ -272,6 +355,7 @@ module.exports = async function handler(req, res) {
     case 'company-create': return companyCreate(req, res);
     case 'company-update': return companyUpdate(req, res);
     case 'company-delete': return companyDelete(req, res);
+    case 'resi-list':      return resiList(req, res);
     default:               return rekapHarian(req, res);
   }
 };
