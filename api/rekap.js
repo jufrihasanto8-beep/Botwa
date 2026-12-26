@@ -155,7 +155,7 @@ async function resiList(req, res) {
   if (userIds && !userIds.length) return res.json({ ok: true, from: fromIso, to: toIso, orders: [], products: [], users: [] });
   const userFilter = userIds ? `&user_id=in.(${userIds.join(',')})` : '';
 
-  const cols = 'id,user_id,product_id,product_nama,customer_nama,customer_phone,metode,qty,total,ekspedisi,no_resi,status,status_tracking,tracking_lokasi,tracking_events,sampai,sampai_at,mengantar_status,mengantar_sent_at,created_at';
+  const cols = 'id,user_id,product_id,product_nama,customer_nama,customer_phone,metode,qty,total,ekspedisi,no_resi,status,status_tracking,tracking_lokasi,tracking_events,sampai,sampai_at,mengantar_status,mengantar_sent_at,created_at,alamat';
   const dateFilter = `&or=(mengantar_sent_at.gte.${fromIso},and(mengantar_sent_at.is.null,created_at.gte.${fromIso}))`
     + `&and=(or(mengantar_sent_at.lte.${toIso},and(mengantar_sent_at.is.null,created_at.lte.${toIso})))`;
   const base = `?select=${cols}&no_resi=not.is.null&no_resi=neq.${userFilter}${dateFilter}&order=created_at.desc,id.asc`;
@@ -187,6 +187,9 @@ async function resiList(req, res) {
         if (typeof ev[k] === 'string') slim[k] = ev[k];
       }
       o.tracking_events = slim;
+      // Alamat cukup kecamatan/kabupaten/provinsi buat info tujuan di modal
+      const al = o.alamat && typeof o.alamat === 'object' ? o.alamat : {};
+      o.alamat = { kecamatan: al.kecamatan || null, kabupaten: al.kabupaten || null, provinsi: al.provinsi || null };
     }
 
     return res.json({ ok: true, from: fromIso, to: toIso, orders, products, users });
