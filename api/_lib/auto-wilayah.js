@@ -207,7 +207,7 @@ async function resolveWilayahPreClaude({
   if (perluSearchWilayah && message.length >= 3 && message.length <= 300 && !isConfirmation(message)) {
     try {
       const pendingKec = convState.pending_kecamatan;
-      let hasil;
+      let hasil = []; // default kosong: jalur "__resolved__" tidak mengisi hasil
 
       // Pesan panjang (>80 char): pakai Haiku extract dulu, baru search dengan term terstruktur
       let haikuExtracted = null;
