@@ -1273,7 +1273,66 @@ window.addEventListener('productSwitch', () => {
   loadStats().catch(() => {});
 });
 
-async function renderInbox() {
+// Pesan terakhir per percakapan untuk preview inbox.
+// Utama: RPC botwa_last_messages (sql/2026-12-26-inbox-pesan-terakhir.sql),
+// dipecah per 500 id lewat POST, jadi cuma 1-2 request per muat inbox.
+// Cadangan kalau RPC belum dipasang: cara lama 1 request per chat, tapi
+// maksimal 4 sekaligus biar nggak pernah banjirin Supabase lagi.
+// Hasil disimpan di lastMsgCache: kalau Supabase lagi eror, preview terakhir tetap tampil.
+let lastMsgRpcMissingUntil = 0;
+const lastMsgCache = {};
+async function fetchLastMessages(ids) {
+  const map = lastMsgCache;
+  if (!ids.length) return map;
+  if (Date.now() >= lastMsgRpcMissingUntil) {
+    try {
+      const CHUNK = 500;
+      for (let i = 0; i < ids.length; i += CHUNK) {
+        const r = await fetch(`${SB_URL}/rest/v1/rpc/botwa_last_messages`, {
+          method: 'POST', headers: sbH, body: JSON.stringify({ conv_ids: ids.slice(i, i + CHUNK) })
+        });
+        if (r.status === 404) { const e = new Error('rpc missing'); e.missing = true; throw e; }
+        if (!r.ok) throw new Error('rpc ' + r.status + ' ' + await r.text());
+        const rows = await r.json();
+        ids.slice(i, i + CHUNK).forEach(id => { delete map[id]; }); // chat yang pesannya dihapus jadi kosong lagi
+        rows.forEach(m => { map[m.conversation_id] = m; });
+      }
+      return map;
+    } catch (e) {
+      console.warn('botwa_last_messages:', e.message);
+      // Fungsi belum ada di database: jangan coba lagi selama 10 menit
+      if (e.missing) lastMsgRpcMissingUntil = Date.now() + 10 * 60000;
+      else return map; // eror lain (mis. Supabase lagi down): jangan tambah beban, pakai preview terakhir
+    }
+  }
+  const queue = ids.slice();
+  const worker = async () => {
+    while (queue.length) {
+      const id = queue.shift();
+      const r = await fetch(`${SB_URL}/rest/v1/conv_messages?conversation_id=eq.${id}&order=created_at.desc&limit=1&select=conversation_id,isi,role,created_at`, { headers: sbH }).catch(() => null);
+      if (!r || !r.ok) continue; // gagal: biarin preview lama
+      const rows = await r.json();
+      if (rows[0]) map[id] = rows[0]; else delete map[id];
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, ids.length) }, worker));
+  return map;
+}
+
+// Cegah renderInbox jalan dobel (poll 30 detik + klik tab + ketik cari).
+// Kalau ada panggilan baru saat masih jalan, cukup diulang sekali di akhir.
+let inboxRendering = null, inboxRerun = false;
+function renderInbox() {
+  if (inboxRendering) { inboxRerun = true; return inboxRendering; }
+  inboxRendering = (async () => {
+    try {
+      do { inboxRerun = false; await renderInboxNow(); } while (inboxRerun);
+    } finally { inboxRendering = null; }
+  })();
+  return inboxRendering;
+}
+
+async function renderInboxNow() {
   let convs = await sbGetAll('conversations',
     `?user_id=eq.${userId}${dateRangeQ()}&order=last_msg_at.${sortOrder}.nullslast,id.asc`);
   allConvs = convs;
@@ -1352,14 +1411,13 @@ async function renderInbox() {
     });
   }
 
-  const lastMsgs = await Promise.all(convs.map(c =>
-    sbGet('conv_messages', `?conversation_id=eq.${c.id}&order=created_at.desc&limit=1`)
-  ));
+  // Pesan terakhir semua percakapan: 1 request per 500 chat (dulu 1 request per chat)
+  const lastMap = await fetchLastMessages(convs.map(c => c.id));
 
   el.innerHTML = convs.map((conv, i) => {
     const cust    = custMapCache[conv.customer_id] || {};
     const nama    = cust.nama || cust.wa_number || 'Unknown';
-    const last    = lastMsgs[i]?.[0];
+    const last    = lastMap[conv.id];
     const preview = last?.isi?.slice(0,55) || 'Belum ada pesan';
     const color   = avatarColor(nama);
     const isEsc   = conv.status === 'eskalasi';
@@ -1414,7 +1472,12 @@ function setTab(tab, btn) {
   renderInbox();
 }
 function setSortOrder(val) { sortOrder = val; renderInbox(); }
-function filterConvs(val) { searchFilter = val.toLowerCase(); renderInbox(); }
+let filterConvsTimer = null;
+function filterConvs(val) {
+  searchFilter = val.toLowerCase();
+  clearTimeout(filterConvsTimer);
+  filterConvsTimer = setTimeout(renderInbox, 300); // tunggu selesai ngetik
+}
 
 function clickStat(tab) {
   tabFilter = tab;
@@ -2194,6 +2257,9 @@ function toggleWA()  { showToast('WA dikelola otomatis via Baileys'); }
 let lastMsgTimestamp = null;
 
 async function poll() {
+  // Tab yang lagi nggak dilihat (di belakang / minimize) nggak usah narik data.
+  // Begitu dibuka lagi langsung disegarkan (lihat visibilitychange di bawah).
+  if (document.hidden) return;
   if (activeConvId) {
     try {
       const query = lastMsgTimestamp
@@ -2242,6 +2308,9 @@ window.addEventListener('load', async () => {
   }
 
   setInterval(poll, 30000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) poll();
+  });
 });
 /* ── CLOSING MANUAL ── */
 let cmProducts = [];
