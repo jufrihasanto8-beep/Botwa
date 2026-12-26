@@ -49,7 +49,5 @@
       "maxDuration": 60
     }
   },
-  "crons": [
-    { "path": "/api/orderadsy-closing", "schedule": "*/5 * * * *" }
-  ]
+  "crons": []
 }

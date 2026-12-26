@@ -5,7 +5,7 @@
  *  - Kolom orders_new.orderadsy_status punya DEFAULT 'antri' (sql/2026-12-26-orderadsy-closing.sql),
  *    jadi SEMUA order baru dari jalur mana pun otomatis masuk antrean.
  *  - Jalur yang kita tahu (closing bot, closing manual dashboard, TF di-ACC) langsung kirim di belakang.
- *  - Cron /api/orderadsy-closing tiap 5 menit nyapu sisa antrean + retry yang gagal.
+ *  - /api/orderadsy-closing (dipanggil crontab VPS tiap 5 menit) nyapu sisa antrean + retry yang gagal.
  *  - Satu order cuma bisa dikirim sekali: diklaim dulu pakai PATCH bersyarat (status antri/gagal → mengirim).
  *  - botwa_order_id = event_id CAPI, jadi order ADSY bisa dedup kalau CS juga klik manual.
  *
@@ -213,7 +213,7 @@ function kirimClosingDiBelakang(orderId) {
   } catch (e) { console.error('[orderadsy] waitUntil error:', e.message); }
 }
 
-/* ── Sapu antrean (dipanggil cron) ────────────────────────── */
+/* ── Sapu antrean (dipanggil crontab VPS) ────────────────────────── */
 async function sapuAntrean(limit = 20) {
   if (!aktif()) return { skipped: 'nonaktif' };
   const now = Date.now();

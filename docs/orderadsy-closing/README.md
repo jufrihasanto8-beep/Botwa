@@ -14,7 +14,7 @@ Botwa ngirim data closing ke order ADSY. Order ADSY ngubah lead-nya jadi **closi
 |---|---|
 | `sql/2026-12-26-orderadsy-closing.sql` | Kolom `orderadsy_*` di `orders_new`. Default `'antri'` cuma untuk order baru. |
 | `api/_lib/orderadsy.js` | Klaim order (anti dobel) → cek ADSY/CTWA → kirim → catat status, retry max 6x. |
-| `api/orderadsy-closing.js` | Cron Vercel tiap 5 menit nyapu antrean + retry. POST `{order_id, ulang}` buat kirim ulang manual. |
+| `api/orderadsy-closing.js` | Dipanggil crontab VPS tiap 5 menit buat nyapu antrean + retry. POST `{order_id, ulang}` buat kirim ulang manual. |
 | `api/_lib/order.js`, `api/save-settings.js`, `api/qc-transfer.js` | Habis insert `orders_new` langsung kirim di belakang (tidak blok bot). |
 | `api/gmail.js` | Order ID dari email form order ADSY disimpan di `conversations.state.form_order_id` (dulu dibuang). POST form_token juga terima `order_id`. |
 
@@ -26,10 +26,22 @@ Botwa ngirim data closing ke order ADSY. Order ADSY ngubah lead-nya jadi **closi
 | `ORDERADSY_CLOSING_SECRET` | String acak panjang, sama persis dengan env di order ADSY |
 | `ORDERADSY_CLOSING_SINCE` | (opsional) waktu ISO mulai aktif, mis. `2026-12-27T00:00:00+07:00`. Order sebelum ini tidak pernah dikirim. |
 | `ORDERADSY_COMPANY` | (opsional) nama perusahaan di tabel `companies`, default `Adsy` |
-| `CRON_SECRET` | sudah ada, dipakai cron Vercel |
+| `CRON_SECRET` | sudah ada, dipakai crontab VPS |
 
 Selama `ORDERADSY_CLOSING_URL` / `ORDERADSY_CLOSING_SECRET` kosong, **tidak ada yang jalan** (aman di-merge duluan).
 Cron cuma nyapu order 24 jam terakhir, jadi ga ada backfill order lama.
+
+### Crontab VPS (sapu antrean + retry tiap 5 menit)
+
+Pengiriman utama tidak butuh cron (tiap closing langsung dikirim). Cron ini cuma buat order yang gagal
+atau masuk dari jalur lain. Tidak pakai cron Vercel biar ga kena limit cron. Tambahkan di `crontab -e` VPS,
+sama kayak cron follow-up yang sudah ada (ganti `ISI_CRON_SECRET` dengan nilai CRON_SECRET di Vercel botwa):
+
+```cron
+*/5 * * * * curl -s -m 55 -H "Authorization: Bearer ISI_CRON_SECRET" https://csadsy.vercel.app/api/orderadsy-closing > /dev/null 2>&1
+```
+
+Selama env order ADSY belum diisi, panggilan ini langsung selesai tanpa query database.
 
 ### Status di `orders_new.orderadsy_status`
 

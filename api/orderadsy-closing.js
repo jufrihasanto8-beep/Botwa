@@ -1,7 +1,7 @@
 /**
  * /api/orderadsy-closing — sapu antrean closing Botwa → order ADSY
  *
- *   GET  (Vercel cron, header Authorization: Bearer CRON_SECRET) → kirim order yang masih antri / retry yang gagal
+ *   GET  (crontab VPS, header Authorization: Bearer CRON_SECRET) → kirim order yang masih antri / retry yang gagal
  *   POST { order_id, ulang? } (header x-cron-secret atau Bearer CRON_SECRET) → kirim satu order sekarang.
  *        ulang:true = set balik ke 'antri' dulu (buat kirim ulang order yang tidak_ketemu / gagal_permanen).
  *
