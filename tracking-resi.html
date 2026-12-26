@@ -225,6 +225,32 @@ body.light .st-retur{color:#dc2626}
 .more-row td{text-align:center;padding:14px}
 .load-err{margin:12px 24px 0;padding:10px 14px;border-radius:10px;background:rgba(239,68,68,.1);color:#ef4444;font-size:12px;display:none}
 @media(max-width:768px){.cards{padding:10px 14px 0}.filter-row{padding:10px 14px 0}}
+.resi-link{cursor:pointer}
+/* Modal detail resi */
+.rm-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9998;align-items:center;justify-content:center;padding:16px}
+.rm-overlay.open{display:flex}
+.rm{background:var(--white);border:1px solid var(--border);border-radius:14px;width:480px;max-width:100%;max-height:88vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.3)}
+.rm-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:16px 18px;border-bottom:1px solid var(--border)}
+.rm-title{font-size:15px;font-weight:700;color:var(--text)}
+.rm-sub{font-size:12px;color:var(--text-2);margin-top:3px}
+.rm-close{background:none;border:none;font-size:20px;line-height:1;cursor:pointer;color:var(--text-2);padding:2px 4px}
+.rm-body{overflow-y:auto;padding:14px 18px 18px}
+.rm-resi{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.rm-resi code{font-family:monospace;font-size:14px;font-weight:700;color:var(--text);background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:5px 10px}
+.rm-copy{padding:5px 10px;border-radius:8px;border:1px solid var(--border);background:var(--white);color:var(--text-2);font-size:11.5px;font-weight:600;cursor:pointer}
+.rm-copy:hover{border-color:#3b82f6;color:#3b82f6}
+.rm-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;margin-bottom:14px}
+.rm-k{font-size:10.5px;font-weight:600;color:var(--text-3);text-transform:uppercase;letter-spacing:.5px}
+.rm-v{font-size:12.5px;color:var(--text);margin-top:2px;word-break:break-word}
+.rm-sec{font-size:11px;font-weight:700;color:var(--text-2);text-transform:uppercase;letter-spacing:.6px;margin:4px 0 10px}
+.tl{list-style:none;position:relative;margin-left:6px}
+.tl li{position:relative;padding:0 0 14px 18px;border-left:2px solid var(--border)}
+.tl li:last-child{border-left-color:transparent;padding-bottom:0}
+.tl li::before{content:'';position:absolute;left:-6px;top:2px;width:10px;height:10px;border-radius:50%;background:var(--dot,#94a3b8);box-shadow:0 0 0 3px var(--white)}
+.tl-lbl{font-size:12.5px;font-weight:600;color:var(--text)}
+.tl-time{font-size:11px;color:var(--text-3);margin-top:2px}
+.rm-note{font-size:11px;color:var(--text-3);margin-top:12px;line-height:1.5}
+@media(max-width:520px){.rm-grid{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -353,6 +379,20 @@ body.light .st-retur{color:#dc2626}
     </table>
   </div>
 
+</div>
+
+<!-- MODAL DETAIL RESI -->
+<div class="rm-overlay" id="rm-overlay" onclick="if(event.target===this)closeResi()">
+  <div class="rm" role="dialog" aria-modal="true" aria-labelledby="rm-title">
+    <div class="rm-head">
+      <div>
+        <div class="rm-title" id="rm-title">Detail resi</div>
+        <div class="rm-sub" id="rm-sub"></div>
+      </div>
+      <button class="rm-close" onclick="closeResi()" title="Tutup">&times;</button>
+    </div>
+    <div class="rm-body" id="rm-body"></div>
+  </div>
 </div>
 
 <script>
@@ -761,7 +801,7 @@ function render(keepRows) {
       <td><span class="td-bold" style="display:block;white-space:nowrap;max-width:170px;overflow:hidden;text-overflow:ellipsis" title="${escH(csLine)}">${escH(csLine || '\u2014')}</span><span class="sub" title="${escH(o._prod)}">${escH(o._prod || '\u2014')}</span></td>
       <td class="td-wrap-sm">${escH(o._adv || '\u2014')}</td>
       <td class="td-wrap-sm">${escH(o._eksp || '\u2014')}</td>
-      <td><a class="resi-link" href="/lacak.html?r=${encodeURIComponent(o.no_resi)}" target="_blank" rel="noopener" title="Buka halaman lacak">${escH(o.no_resi)}</a></td>
+      <td><a class="resi-link" role="button" tabindex="0" onclick="openResi('${escH(o.id)}')" onkeydown="if(event.key==='Enter')openResi('${escH(o.id)}')" title="Lihat detail tracking">${escH(o.no_resi)}</a></td>
       <td><span class="st ${ST_CLASS[o._k]}">${ST_LABEL[o._k]}</span>${o._macet ? '<span class="macet" title="Tidak ada update status lebih dari 3 hari">\u23F1 &gt;3h</span>' : ''}${raw ? `<span class="raw-st">${escH(raw)}</span>` : ''}</td>
       <td class="td-wrap" title="${escH(o.tracking_lokasi)}">${escH(o.tracking_lokasi || '\u2014')}</td>
       <td class="td-no" title="${o._upd ? fmtDt(new Date(o._upd).toISOString()) : ''}">${fmtAgo(o._upd ? now - o._upd : null)}</td>
@@ -775,6 +815,85 @@ function render(keepRows) {
   }
   tbody.innerHTML = html;
 }
+
+// ── MODAL DETAIL RESI ─────────────────────────────────────
+// Semua data sudah ada di memori (hasil resi-list), jadi buka modal tanpa request baru.
+const EV_LABEL = {
+  menunggu_pickup:  ['Resi dibuat, nunggu pickup kurir', '#94a3b8'],
+  dikirim:          ['Paket diambil kurir / dikirim', '#3b82f6'],
+  tiba_kota:        ['Tiba di kota tujuan', '#6366f1'],
+  out_for_delivery: ['Dibawa kurir untuk diantar', '#0ea5e9'],
+  delivered:        ['Paket diterima', '#22c55e'],
+  bermasalah:       ['Kendala pengiriman', '#f59e0b'],
+  retur:            ['Paket diretur', '#ef4444'],
+  dibatalkan:       ['Resi dibatalkan', '#64748b'],
+};
+function openResi(id) {
+  const o = allOrders.find(x => String(x.id) === String(id));
+  if (!o) return;
+  const ev = o.tracking_events || {};
+  const isCod = String(o.metode || '').toLowerCase() === 'cod';
+  const al = o.alamat || {};
+  const tujuan = [al.kecamatan, al.kabupaten, al.provinsi].filter(Boolean).join(', ');
+  const csLine = [o._cs, o._persona && o._persona.toLowerCase() !== String(o._cs).toLowerCase() ? o._persona : ''].filter(Boolean).join(' \u00b7 ');
+
+  // Riwayat: event tracking + order dibuat + resi dibuat, terbaru di atas
+  const items = [];
+  if (o.created_at) items.push({ t: o.created_at, lbl: 'Pesanan dibuat', col: '#94a3b8' });
+  if (o.mengantar_sent_at && !ev.menunggu_pickup) items.push({ t: o.mengantar_sent_at, lbl: 'Resi dibuat', col: '#94a3b8' });
+  for (const [k, v] of Object.entries(ev)) {
+    if (!EV_LABEL[k] || !Date.parse(v)) continue;
+    let lbl = EV_LABEL[k][0];
+    if (k === 'tiba_kota' && o.tracking_lokasi) lbl += ` (${o.tracking_lokasi})`;
+    items.push({ t: v, lbl, col: EV_LABEL[k][1] });
+  }
+  if (o.sampai_at && !ev.delivered) items.push({ t: o.sampai_at, lbl: 'Paket diterima', col: '#22c55e' });
+  items.sort((a, b) => Date.parse(b.t) - Date.parse(a.t));
+
+  const kv = (k, v) => `<div><div class="rm-k">${k}</div><div class="rm-v">${v}</div></div>`;
+  document.getElementById('rm-title').textContent = o.customer_nama || 'Detail resi';
+  document.getElementById('rm-sub').textContent = fmtPhone(o.customer_phone) || '';
+  document.getElementById('rm-body').innerHTML = `
+    <div class="rm-resi">
+      <code id="rm-resi-no">${escH(o.no_resi)}</code>
+      <button class="rm-copy" id="rm-copy" onclick="copyResi()">Salin resi</button>
+      <span class="st ${ST_CLASS[o._k]}">${ST_LABEL[o._k]}</span>${o._macet ? '<span class="macet">\u23F1 &gt;3 hari tanpa update</span>' : ''}
+    </div>
+    <div class="rm-grid">
+      ${kv('Ekspedisi', escH(o._eksp || '\u2014'))}
+      ${kv('Status kurir', escH(o.status_tracking || '\u2014'))}
+      ${kv('Lokasi terakhir', escH(o.tracking_lokasi || '\u2014'))}
+      ${kv('Update terakhir', o._upd ? `${fmtDt(new Date(o._upd).toISOString())} (${fmtAgo(Date.now() - o._upd)})` : '\u2014')}
+      ${kv('Tgl kirim', fmtDt(tglKirim(o)))}
+      ${kv('Hari', o._hari == null ? '\u2014' : o._hari + ' hari')}
+      ${kv('CS', escH(csLine || '\u2014'))}
+      ${kv('Produk', escH(o._prod || '\u2014') + (o.qty ? ` \u00d7 ${o.qty}` : ''))}
+      ${kv('Advertiser', escH(o._adv || '\u2014'))}
+      ${kv('Bayar', `<span class="bdg ${isCod ? 'bdg-cod' : 'bdg-tf'}">${isCod ? 'COD' : 'TF'}</span> ${rp(o.total)}`)}
+      ${tujuan ? `<div style="grid-column:1/-1">${'<div class="rm-k">Tujuan</div><div class="rm-v">' + escH(tujuan) + '</div>'}</div>` : ''}
+    </div>
+    <div class="rm-sec">Riwayat pengiriman</div>
+    ${items.length ? `<ul class="tl">${items.map(i => `<li style="--dot:${i.col}"><div class="tl-lbl">${escH(i.lbl)}</div><div class="tl-time">${fmtDt(i.t)}</div></li>`).join('')}</ul>` : '<div class="rm-note">Belum ada riwayat tracking.</div>'}
+    <div class="rm-note">Riwayat diambil dari data tracking Botwa (tiap tahap dicatat sekali, saat pertama kali muncul).</div>`;
+  document.getElementById('rm-overlay').classList.add('open');
+}
+function closeResi() { document.getElementById('rm-overlay').classList.remove('open'); }
+function copyResi() {
+  const no = document.getElementById('rm-resi-no').textContent;
+  const btn = document.getElementById('rm-copy');
+  const done = () => { btn.textContent = 'Tersalin'; setTimeout(() => { btn.textContent = 'Salin resi'; }, 1500); };
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(no).then(done).catch(() => fallbackCopy(no, done));
+  } else fallbackCopy(no, done);
+}
+function fallbackCopy(text, done) {
+  const ta = document.createElement('textarea');
+  ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select();
+  try { document.execCommand('copy'); done(); } catch (e) {}
+  ta.remove();
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeResi(); });
 
 // ── EXPORT ─────────────────────────────────────────────────
 function exportCSV() {
