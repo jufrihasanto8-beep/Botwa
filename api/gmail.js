@@ -394,6 +394,9 @@ async function processLead(userId, { nama, hp, alamat, produk, keluhan, orderId 
 
   if (existingConv.length) {
     convId = existingConv[0].id;
+    if (existingConv[0].sumber === 'inbound') {
+      console.log(`[form-lead] conv ${convId} (${waNumber}) inbound → form: chat masuk duluan sebelum lead form`);
+    }
     await sbPatch('conversations', `?id=eq.${convId}`, {
       // Email form = sumber pasti. Chat yang masuk duluan (label inbound) ikut jadi form.
       // CTWA tetap CTWA karena datang dari iklan.
@@ -652,7 +655,15 @@ module.exports = async function handler(req, res) {
     // ── Form Lead (dari OrderAdsy / n8n / manual) ──────────────
     const { form_token, nama, hp, alamat, produk, keluhan, order_id } = body;
     if (form_token) {
-      if (!hp) return res.status(400).json({ error: 'hp wajib diisi' });
+      // Catat setiap kiriman token (termasuk yang ditolak), supaya kalau ada chat form
+      // yang ketandai inbound bisa dicek: token-nya datang atau tidak.
+      const tokenKode = String(form_token).slice(0, 4) + '…';
+      const hpLog = hp ? normalizeWA(hp) : '-';
+      console.log(`[form-lead] token masuk ${tokenKode} hp=${hpLog} produk=${produk || '-'} order_id=${order_id || '-'}`);
+      if (!hp) {
+        console.warn(`[form-lead] ditolak: hp kosong (token ${tokenKode}, produk=${produk || '-'})`);
+        return res.status(400).json({ error: 'hp wajib diisi' });
+      }
 
       // Cek form_token di products dulu (per produk), fallback ke users (per user, legacy)
       const prods = await sbGet('products', `?form_token=eq.${form_token}&aktif=eq.true&select=id,nama,user_id,wa_session_id,template_form_lead,persona_cs_nama&limit=1`).catch(() => []);
@@ -664,7 +675,11 @@ module.exports = async function handler(req, res) {
 
       // Fallback: cek di users table (legacy)
       const users = await sbGet('users', `?form_token=eq.${form_token}&select=id&limit=1`);
-      if (!users.length) return res.status(401).json({ error: 'form_token tidak valid' });
+      if (!users.length) {
+        // Token produk nonaktif juga jatuh ke sini
+        console.warn(`[form-lead] ditolak: form_token tidak valid / produk nonaktif (token ${tokenKode}, hp=${hpLog}, produk=${produk || '-'})`);
+        return res.status(401).json({ error: 'form_token tidak valid' });
+      }
       const result = await processLead(users[0].id, { nama, hp, alamat, produk, keluhan, orderId: order_id });
       return res.status(200).json({ ok: true, ...result });
     }
