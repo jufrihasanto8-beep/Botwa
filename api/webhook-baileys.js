@@ -212,6 +212,15 @@ module.exports = async function handler(req, res) {
       console.log(`[form lead] detected — nama: ${namaFromForm || '(tidak terdeteksi)'}`);
     }
 
+    // ── Sumber lead per produk (setting di tab Info produk) ───
+    // Produk diset "Form" → chat baru yang bukan dari klik iklan (tanpa referral CTWA)
+    // dihitung lead form, walau token order ADSY tidak datang. Hanya label & state
+    // (is_form_lead), prompt AI tidak berubah. Produk "CTWA"/kosong = perilaku lama.
+    if (sumberFinal === 'inbound' && product?.sumber_lead === 'form') {
+      sumberFinal = 'form';
+      console.log(`[sumber-lead] produk "${product.nama}" diset Form → chat dilabel form`);
+    }
+
     // ── Find/create customer & conversation ───────────────────
     const customer = await findOrCreateCustomer(userId, wa_number, namaFromForm || pushName, reply_jid);
 

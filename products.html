@@ -519,7 +519,14 @@ body.light .spin-add-btn{background:rgba(5,150,105,.08)!important;border-color:r
             <input type="number" id="f-berat" placeholder="500" value="500">
             <small style="color:#64748b;font-size:10px;margin-top:2px;">Untuk kalkulasi ongkir. Default: 500g</small>
           </div>
-          <div></div>
+          <div class="form-group">
+            <label>Sumber Lead</label>
+            <select id="f-sumber-lead">
+              <option value="ctwa">CTWA (chat dari iklan)</option>
+              <option value="form">Form (order ADSY)</option>
+            </select>
+            <small style="color:#64748b;font-size:10px;margin-top:2px;">Form = semua chat baru produk ini dilabel form, walau token order ADSY tidak masuk</small>
+          </div>
         </div>
         <div class="form-group">
           <label>Cara Pakai</label>
@@ -1251,6 +1258,7 @@ function openAdd() {
   document.getElementById('f-laporan-produk').value = '';
   document.getElementById('f-laporan-platform').value = 'Meta';
   document.getElementById('f-laporan-channel').value = 'CTWA';
+  document.getElementById('f-sumber-lead').value = 'ctwa';
   // Reset spin wheel
   document.getElementById('f-spin-aktif').checked = false;
   document.getElementById('f-spin-cycle').value = 2000;
@@ -1309,6 +1317,8 @@ async function openEdit(id) {
   document.getElementById('f-laporan-produk').value = p.laporan_produk || '';
   document.getElementById('f-laporan-platform').value = p.laporan_platform || 'Meta';
   document.getElementById('f-laporan-channel').value = p.laporan_channel || 'CTWA';
+  // Sumber lead: kalau belum pernah diset, ikut Channel laporan (Web = Form)
+  document.getElementById('f-sumber-lead').value = p.sumber_lead || (p.laporan_channel === 'Web' ? 'form' : 'ctwa');
   // Load dropdowns first then set saved values
   loadLaporanAdvList().then(() => {
     document.getElementById('f-laporan-advertiser').value = p.laporan_advertiser || '';
@@ -1455,6 +1465,7 @@ async function saveProduk() {
     laporan_produk: document.getElementById('f-laporan-produk').value.trim() || null,
     laporan_platform: document.getElementById('f-laporan-platform').value || 'Meta',
     laporan_channel: document.getElementById('f-laporan-channel').value || 'CTWA',
+    sumber_lead: document.getElementById('f-sumber-lead').value || 'ctwa',
     gambar_url: document.getElementById('f-gambar-url').value || null,
     testimoni_urls: getTestiUrls(),
     product_knowledge: document.getElementById('f-knowledge').value.trim(),
