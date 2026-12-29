@@ -94,7 +94,7 @@ async function batchFetchProducts(ids) {
   if (!ids.length) return new Map();
   const uniq = [...new Set(ids)].filter(Boolean);
   if (!uniq.length) return new Map();
-  const rows = await sbGet('products', `?id=in.(${uniq.join(',')})&select=id,nama,persona_cs_nama,harga,harga_bundling,berat_gram,promo_ongkir,wa_session_id,ai_provider,ai_api_key`).catch(() => []);
+  const rows = await sbGet('products', `?id=in.(${uniq.join(',')})&select=id,nama,persona_cs_nama,harga,harga_bundling,berat_gram,promo_ongkir,wa_session_id,ai_provider,ai_api_key,instruksi_khusus`).catch(() => []);
   return new Map(rows.map(r => [r.id, r]));
 }
 
@@ -247,7 +247,10 @@ Buat SATU pesan follow-up WhatsApp:
 - 1 emoji saja
 - DILARANG markdown
 - ⛔ DILARANG sebut harga, total, rekening, atau angka apapun kecuali ada di DATA ONGKIR AKTUAL di atas
-- ⛔ DILARANG mengarang angka dari percakapan
+- ⛔ DILARANG mengarang angka dari percakapan${product?.instruksi_khusus?.trim() ? `
+
+ATURAN KHUSUS PRODUK INI (wajib dipatuhi, menang dari aturan lain):
+${product.instruksi_khusus.trim()}` : ''}
 
 Tulis pesannya langsung tanpa penjelasan.`;
 

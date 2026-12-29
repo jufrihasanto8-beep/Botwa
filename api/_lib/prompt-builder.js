@@ -337,7 +337,22 @@ Jangan panik, jangan lepas tangan. CS manusia bisa ambil alih kapanpun dari dash
 
 TUJUAN AKHIR
 Customer merasa DIDENGAR & terbantu. Kalau cocok → order tercatat.
-Customer puas balik lagi & rekomendasiin > maksa satu transaksi.`;
+Customer puas balik lagi & rekomendasiin > maksa satu transaksi.${blokInstruksiKhusus(product)}`;
+}
+
+/* ── INSTRUKSI KHUSUS PRODUK ─────────────────────────────────
+ * Diisi per produk di dashboard (Produk > AI & Konsultasi).
+ * Ditaruh PALING AKHIR supaya menang dari aturan umum di atas
+ * (misal ALUR KONSULTASI / REM ETIS) untuk produk itu saja.
+ * Kosong → prompt sama persis seperti sebelumnya. */
+function blokInstruksiKhusus(product) {
+  const teks = (product?.instruksi_khusus || '').trim();
+  if (!teks) return '';
+  return `
+
+ATURAN KHUSUS PRODUK INI (PRIORITAS TERTINGGI)
+Aturan di bawah ini khusus untuk ${product?.nama || 'produk ini'}. Kalau bertentangan dengan aturan umum di atas (PRINSIP UTAMA, ALUR KONSULTASI, GAYA NGOBROL, REM ETIS, TEKNIK CLOSING, dll), IKUTI aturan di bawah ini.
+${teks}`;
 }
 
 /* ── BUILD INJEKSI ONGKIR untuk Claude ───────────────────── */
@@ -660,6 +675,7 @@ Sudah bener kak? 😊`;
 
 module.exports = {
   buildTemplatePrompt,
+  blokInstruksiKhusus,
   buildOngkirInjeksi,
   buildQtyChangeInjeksi,
   buildClosingMessage,
