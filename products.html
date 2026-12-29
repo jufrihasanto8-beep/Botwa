@@ -596,6 +596,10 @@ body.light .spin-add-btn{background:rgba(5,150,105,.08)!important;border-color:r
             <span style="font-size:12px;color:#94a3b8">Keluhan sudah jelas dari produk — <span style="color:#6ee7b7">skip tanya keluhan, langsung edukasi & closing</span></span>
           </label>
         </div>
+        <div class="form-group">
+          <label>Instruksi Khusus AI <small style="color:#64748b">(opsional — menang dari aturan umum, khusus produk ini)</small></label>
+          <textarea id="f-instruksi-khusus" rows="6" placeholder="contoh: Jangan sarankan ke dokter. Tanya keluhan sekali saja, lalu langsung rekomendasi paket dan tanya alamat..."></textarea>
+        </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
           <div class="form-group">
             <label>Nama Persona CS</label>
@@ -1240,6 +1244,7 @@ function openAdd() {
   document.getElementById('f-advertiser').value = '';
   document.getElementById('f-admin-nama').value = '';
   document.getElementById('f-knowledge').value = '';
+  document.getElementById('f-instruksi-khusus').value = '';
   document.getElementById('f-persona-nama').value = 'Sari';
   document.getElementById('f-persona-gaya').value = 'hangat, sabar, konsultatif';
   document.getElementById('f-ai-provider').value = 'anthropic';
@@ -1285,6 +1290,7 @@ async function openEdit(id) {
   document.getElementById('f-advertiser').value = p.advertiser || '';
   document.getElementById('f-admin-nama').value = p.admin_nama || '';
   document.getElementById('f-knowledge').value = p.product_knowledge || '';
+  document.getElementById('f-instruksi-khusus').value = p.instruksi_khusus || '';
   document.getElementById('f-persona-nama').value = p.persona_cs_nama || 'Sari';
   document.getElementById('f-persona-gaya').value = p.persona_cs_gaya || 'hangat, sabar, konsultatif';
   // Load foto produk
@@ -1472,6 +1478,7 @@ async function saveProduk() {
     keluhan_cocok: tagsData.keluhan,
     pertanyaan_diagnosa: tagsData.diagnosa,
     skip_diagnosa: document.getElementById('f-skip-diagnosa').checked || false,
+    instruksi_khusus: document.getElementById('f-instruksi-khusus').value.trim() || null,
     diskon_ongkir_per_qty: getDiskonOngkirData(),
     persona_cs_nama: document.getElementById('f-persona-nama').value.trim() || 'Sari',
     persona_cs_gaya: document.getElementById('f-persona-gaya').value.trim(),
