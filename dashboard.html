@@ -933,6 +933,8 @@ body.light #cm-overlay .btn-cancel-cm{background:#f8fafc;border-color:#e2e8f0;co
 <script src="js/config.js"></script>
 <script src="js/app.js"></script>
 <script src="js/prod-switcher.js"></script>
+<script src="js/crm-data.js"></script>
+<script src="js/crm-inbox.js"></script>
 <script>
 Auth.guard();
 
@@ -970,6 +972,7 @@ const DAYS_ID   = ['Mo','Tu','We','Th','Fr','Sa','Su'];
 
 // Default: 7 hari terakhir (sama dengan orders.html)
 (function() {
+  if (window.CrmInbox?.aktif) return; // Percakapan CRM: tanpa filter tanggal lead
   drpSelStart = new Date(Date.now() - 6*864e5); drpSelStart.setHours(0,0,0,0);
   drpSelEnd   = new Date(); drpSelEnd.setHours(23,59,59,999);
   drpFilterStart = new Date(drpSelStart);
@@ -1257,7 +1260,7 @@ async function loadStats() {
   document.getElementById('fn-live').textContent       = convs.filter(c=>c.status==='baru'||c.status==='diproses').length;
   document.getElementById('fn-selesai').textContent    = selesai;
   document.getElementById('fn-bermasalah').textContent = bermasalahCount;
-  document.getElementById('inbox-count').textContent = convs.length;
+  document.getElementById('inbox-count').textContent = window.CrmInbox?.aktif ? window.CrmInbox.count : convs.length;
 
   const badge = document.getElementById('unread-badge');
   const unread = convs.filter(c=>c.status==='baru').length;
@@ -1343,6 +1346,9 @@ async function renderInboxNow() {
 
   // Filter per tanggal lead masuk (created_at)
   convs = filterByDateRange(convs);
+
+  // Percakapan CRM (?mode=crm): cuma customer yang paketnya sudah sampai (js/crm-inbox.js)
+  if (window.CrmInbox?.aktif) convs = await window.CrmInbox.filter(convs);
 
   if (tabFilter === 'eskalasi') convs = convs.filter(c => c.status === 'eskalasi');
   else if (tabFilter === 'live') convs = convs.filter(c => c.status === 'baru' || c.status === 'diproses');
@@ -1445,7 +1451,8 @@ async function renderInboxNow() {
       else                            closingTag = '<span class="ctag ai">Closing</span>';
     }
 
-    const tags    = `<span class="ctag wa">WA</span>${isLive && !isCancelled?'<span class="ctag live">Live</span>':''}${isEsc?'<span class="ctag eskalasi">Eskalasi</span>':''}${closingTag}${isCancelled?'<span class="ctag eskalasi">Cancel</span>':''}${resiTag}`;
+    const crmTag  = window.CrmInbox?.aktif ? window.CrmInbox.tag(conv.id) : '';
+    const tags    = `${crmTag}<span class="ctag wa">WA</span>${isLive && !isCancelled?'<span class="ctag live">Live</span>':''}${isEsc?'<span class="ctag eskalasi">Eskalasi</span>':''}${closingTag}${isCancelled?'<span class="ctag eskalasi">Cancel</span>':''}${resiTag}`;
     const unreadDot = (conv.status === 'baru' || isNew) ? '<div class="conv-unread"></div>' : '';
     return `<div class="conv-item${activeConvId===conv.id?' active':''}" onclick="selectConv('${conv.id}')">
       <div class="conv-av" style="background:${color}">${initials(nama)}</div>
