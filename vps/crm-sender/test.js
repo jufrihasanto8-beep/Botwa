@@ -26,6 +26,8 @@ const order = { qty: 2, sampai_at: '2026-12-20T03:00:00Z', no_resi: 'R1', eksped
 const pesan = L.isiVariabel('Hai {nama}, {produk} {qty} box sampai {tgl_sampai} (H+{hari}), habis {perkiraan_habis}. {ekspedisi} {resi}. {alamat}',
   { order, produk: { nama: 'Serum', durasi_konsumsi_hari: 15 }, customer: { nama: 'Budi S' } }, jam(10, 0));
 assert.strictEqual(pesan, 'Hai Budi S, Serum 2 box sampai 20 Desember 2026 (H+10), habis 19 Januari 2027. JNE R1. Jl. A, Ngemplak, Kab. Sleman, DIY');
+assert.strictEqual(L.isiVariabel('Spesial {nama}: {hadiah}!', { order, customer: { nama: 'Budi' }, hadiah: 'Gratis Ongkir' }), 'Spesial Budi: Gratis Ongkir!');
+assert.strictEqual(L.isiVariabel('Promo {hadiah}', { order }), 'Promo');
 assert.strictEqual(L.pilihVariasi({ variasi: ['a', ' ', 'b'] }, () => 0.99), 'b');
 assert.strictEqual(L.pilihVariasi({ variasi: [], isi: 'x' }), 'x');
 const j = L.jedaAcak(5, 15, () => 0.5); assert.ok(j === 10000);

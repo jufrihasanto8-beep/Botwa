@@ -17,18 +17,27 @@
  * Pesan berikutnya otomatis masuk ke chat baru itu (findOrCreateConversation ambil chat terbaru),
  * jadi closing ulang memakai alur closing lama apa adanya (alamat lama → ongkir → COD/TF →
  * catat order → QC/ACC → Mengantar), tanpa mengubah kode closing.
+ *
+ * Potongan harga di repeat (tanpa mengubah kode lama, pakai sistem voucher spin wheel yang sudah ada):
+ *   - Pesan berisi kode voucher spin (TA-XXXXXX) → TIDAK ditangani di sini, supaya alur klaim voucher lama jalan.
+ *   - Chat baru repeat membawa state.active_voucher: voucher spin yang sudah diklaim di chat lama,
+ *     atau kalau tidak ada, hadiah Promo CRM (crm_promo.hadiah) yang pernah terkirim ke customer ini
+ *     dan masih berlaku. Alur closing lama ([ORDER_CONFIRMED]) yang memotong ongkir / harga produk.
  */
 
-const { sbGet, sbPost } = require('./helpers');
+const { sbGet, sbPost, sbPatch } = require('./helpers');
 const { callClaude } = require('./ai');
-const { getContextMessages, saveMessage } = require('./customer');
+const { getContextMessages, saveMessage, updateConvState } = require('./customer');
 const { sendWA } = require('./send');
+const { detectVoucher, parseVoucherDiscount } = require('./voucher');
 
 const HARI_TAWAR_REPEAT = 7;
 const STATUS_BATAL = ['cancelled', 'canceled', 'batal', 'dibatalkan', 'failed', 'retur', 'returned'];
 const TRACKING_RTS = ['RTS', 'RETURN TO SHIPPER', 'DELIVERY RETURN', 'PACKAGE RETURNED TO SELLER', 'RETURNED', 'RETUR'];
 const MARKER_ORDER = /\[\s*MAU_ORDER\s*\]/i;
 const HARI_MS = 86400000;
+// Jenis potongan yang dipotong otomatis oleh alur closing lama (process-markers [ORDER_CONFIRMED])
+const POTONGAN_OTOMATIS = ['gratis_ongkir', 'potongan_ongkir', 'potongan_ongkir_persen', 'diskon_produk_persen'];
 const WIB_MS = 7 * 3600000;
 
 function saklarNyala(product) {
@@ -79,7 +88,7 @@ function bundlingTeks(product) {
   return product?.harga ? `Rp ${Number(product.harga).toLocaleString('id-ID')} per box` : '(tanyakan ke tim)';
 }
 
-function buatPrompt({ product, customer, order, stok }) {
+function buatPrompt({ product, customer, order, stok, potongan }) {
   const csNama = product?.persona_cs_nama || 'Sari';
   const namaProduk = product?.nama || order?.product_nama || 'produk';
   const knowledge = Array.from(String(product?.product_knowledge || '')).slice(0, 4000).join('');
@@ -102,7 +111,7 @@ Produk        : ${namaProduk}, ${stok.qty} box, bayar ${String(order?.metode || 
 Paket diterima: ${fmtTgl(order?.sampai_at)}${stok.hariSejak != null ? ` (sudah ${stok.hariSejak} hari)` : ''}
 Stok          : ${stokTeks}
 Harga sekarang: ${bundlingTeks(product)}
-
+${potongan ? `Potongan      : customer punya ${potongan.prize_name} (${potongan.sumber === 'promo_crm' ? 'dari promo' : 'voucher ' + potongan.code}), otomatis dipotong saat order lagi. Boleh disebut kalau customer tanya harga atau mau order. Jangan janji potongan lain.\n` : ''}
 INFO PRODUK (cara pakai, aturan, manfaat — satu-satunya sumber fakta):
 ${knowledge || '(belum diisi — jangan klaim apa pun soal cara pakai atau manfaat)'}
 
@@ -134,8 +143,46 @@ function pesanKonfirmasiRepeat({ customer, product, order, wilayah }) {
   return `Siap ${sapa} 🙏 Aku siapkan lagi ${produk} ya. Alamat pengirimannya ${alamat}? Sekalian mau ambil berapa box kak?`;
 }
 
+function potonganOtomatis(prizeName) {
+  return POTONGAN_OTOMATIS.includes(parseVoucherDiscount(prizeName).type);
+}
+
+// Voucher spin yang sudah diklaim di chat lama (state.active_voucher) dan dipotong otomatis.
+function voucherDariChat(state) {
+  const av = state?.active_voucher;
+  if (!av?.code || !av.prize_name || !potonganOtomatis(av.prize_name)) return null;
+  return { ...av, disc: av.disc || parseVoucherDiscount(av.prize_name), sumber: av.sumber || 'spin' };
+}
+
+// Hadiah Promo CRM terakhir yang terkirim ke customer ini, untuk produk ini, masih berlaku, belum dipakai.
+async function hadiahPromo({ customerId, productId, now = new Date() }) {
+  if (!customerId) return null;
+  const sejak = new Date(now.getTime() - 90 * HARI_MS).toISOString();
+  const rows = await sbGet('crm_promo_kirim',
+    `?customer_id=eq.${customerId}&status=eq.terkirim&hadiah_dipasang_at=is.null&sent_at=gte.${encodeURIComponent(sejak)}` +
+    '&select=id,product_id,sent_at,crm_promo(id,nama,hadiah,berlaku_hari,product_ids)&order=sent_at.desc&limit=10').catch(() => []);
+  for (const r of rows || []) {
+    const pr = r.crm_promo;
+    if (!pr?.hadiah || !potonganOtomatis(pr.hadiah)) continue;
+    const ids = Array.isArray(pr.product_ids) ? pr.product_ids : [];
+    if (productId && ids.length && !ids.includes(productId) && r.product_id !== productId) continue;
+    const berlaku = Math.max(1, parseInt(pr.berlaku_hari, 10) || 14);
+    if (now.getTime() - new Date(r.sent_at).getTime() > berlaku * HARI_MS) continue;
+    return {
+      code: `CRM-${String(r.id).slice(0, 8).toUpperCase()}`,
+      prize_name: pr.hadiah,
+      prize_emoji: '🎁',
+      disc: parseVoucherDiscount(pr.hadiah),
+      sumber: 'promo_crm',
+      promo_id: pr.id,
+      promo_kirim_id: r.id,
+    };
+  }
+  return null;
+}
+
 // Buat chat baru untuk order ulang. Return conversation baru.
-async function bukaChatRepeat({ userId, customer, conversation, product, order, sesiProdukId }) {
+async function bukaChatRepeat({ userId, customer, conversation, product, order, sesiProdukId, potongan }) {
   const now = new Date().toISOString();
   const wilayah = wilayahDariAlamat(order?.alamat) || conversation?.state?.prev_wilayah || null;
   const rows = await sbPost('conversations', {
@@ -155,9 +202,24 @@ async function bukaChatRepeat({ userId, customer, conversation, product, order, 
       reopened_at: now,
       prev_wilayah: wilayah,
       crm_repeat: { dari_conversation_id: conversation.id, dari_order_id: order?.id || null, at: now },
+      // Dipotong otomatis oleh alur closing lama, lalu di-redeem saat order tercatat
+      ...(potongan ? { active_voucher: { code: potongan.code, prize_name: potongan.prize_name, prize_emoji: potongan.prize_emoji || '🎁', disc: potongan.disc, sumber: potongan.sumber } } : {}),
     },
   });
-  return { baru: rows?.[0] || null, wilayah };
+  const baru = rows?.[0] || null;
+  if (baru?.id && potongan) {
+    if (potongan.sumber === 'promo_crm' && potongan.promo_kirim_id) {
+      // Tandai hadiah promo sudah dipasang supaya tidak dipakai dua kali
+      await sbPatch('crm_promo_kirim', `?id=eq.${potongan.promo_kirim_id}&hadiah_dipasang_at=is.null`, {
+        hadiah_dipasang_at: now, hadiah_conversation_id: baru.id, updated_at: now,
+      }).catch(e => console.error('[crm] gagal tandai hadiah promo:', e.message));
+    } else {
+      // Voucher spin pindah ke chat baru, dilepas dari chat lama supaya tidak dobel
+      await updateConvState(conversation.id, { active_voucher: null })
+        .catch(e => console.error('[crm] gagal lepas voucher chat lama:', e.message));
+    }
+  }
+  return { baru, wilayah };
 }
 
 /**
@@ -169,6 +231,8 @@ async function tanganiCRM({ conversation, convState, customer, product, userId, 
   if (conversation?.status !== 'selesai' || !state.closed_order_id) return { handled: false };
   if (adaProsesLain(state)) return { handled: false };
   if (!aiKey) return { handled: false };
+  // Kode voucher spin wheel → biarkan alur klaim voucher lama yang menangani
+  if (detectVoucher(pesan)) return { handled: false };
 
   const orders = await sbGet('orders_new',
     `?conversation_id=eq.${conversation.id}&order=created_at.desc&limit=1` +
@@ -183,21 +247,24 @@ async function tanganiCRM({ conversation, convState, customer, product, userId, 
     if (p?.[0]) produkOrder = p[0];
   }
   const stok = hitungStok(order, produkOrder?.durasi_konsumsi_hari);
+  const potongan = voucherDariChat(state)
+    || await hadiahPromo({ customerId: customer?.id, productId: produkOrder?.id || order.product_id }).catch(() => null);
 
   const history = await getContextMessages(conversation.id, null, 16);
   if (!history.length || history[history.length - 1].role !== 'user') {
     history.push({ role: 'user', content: String(pesan || '').trim() || '(pesan kosong)' });
   }
 
-  const raw = await callClaude(buatPrompt({ product: produkOrder, customer, order, stok }),
+  const raw = await callClaude(buatPrompt({ product: produkOrder, customer, order, stok, potongan }),
     history, model || 'claude-haiku-5-5', aiKey, aiBase, aiFallback);
   if (!raw || !String(raw).trim()) return { handled: false };
 
   // ── Customer mau order lagi → chat baru, alur closing lama yang lanjutkan ──
   if (MARKER_ORDER.test(raw)) {
-    const { baru, wilayah } = await bukaChatRepeat({ userId, customer, conversation, product: produkOrder, order, sesiProdukId: product?.id });
+    const { baru, wilayah } = await bukaChatRepeat({ userId, customer, conversation: { ...conversation, state }, product: produkOrder, order, sesiProdukId: product?.id, potongan });
     if (!baru?.id) return { handled: false };
-    const balasan = pesanKonfirmasiRepeat({ customer, product: produkOrder, order, wilayah });
+    let balasan = pesanKonfirmasiRepeat({ customer, product: produkOrder, order, wilayah });
+    if (potongan) balasan += `\n\n🎁 ${potongan.prize_name} otomatis dipotong di pesanan ini ya kak.`;
     await saveMessage(baru.id, 'customer', String(pesan || '').trim() || '(mau order lagi)');
     const { wamid } = await sendWA(waSession, replyJid, balasan).catch(() => ({}));
     await saveMessage(baru.id, 'ai', balasan, wamid || null);
@@ -218,4 +285,5 @@ module.exports = {
   tanganiCRM,
   // untuk tes
   saklarNyala, orderSudahSampai, adaProsesLain, hitungStok, wilayahDariAlamat, buatPrompt, bersihkan, pesanKonfirmasiRepeat,
+  potonganOtomatis, voucherDariChat, hadiahPromo, bukaChatRepeat,
 };

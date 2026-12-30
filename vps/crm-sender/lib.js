@@ -85,9 +85,10 @@ function isiVariabel(teks, ctx, now = new Date()) {
     resi: o.no_resi || '',
     ekspedisi: (o.ekspedisi || o.kurir || '').toUpperCase(),
     alamat: alamatTeks(o.alamat),
+    hadiah: String(ctx.hadiah || '').trim(),
   };
   return String(teks || '')
-    .replace(/\{(nama|produk|qty|hari|tgl_sampai|perkiraan_habis|resi|ekspedisi|alamat)\}/g, (_, k) => nilai[k])
+    .replace(/\{(nama|produk|qty|hari|tgl_sampai|perkiraan_habis|resi|ekspedisi|alamat|hadiah)\}/g, (_, k) => nilai[k])
     .replace(/[ \t]{2,}/g, ' ')
     .trim();
 }

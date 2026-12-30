@@ -263,7 +263,7 @@ async function kirimPromo({ peng, uid, tes, nomorTes, hitung, batas, maksCoba, c
           if (!CEK) await ubahPromoKirim(row.id, { status: 'gagal', alasan: 'nomor_kosong', error: 'nomor customer tidak ada' }, '&status=eq.menunggu');
           continue;
         }
-        const pesan = L.isiVariabel(L.pilihVariasi(promo), { order, produk, customer });
+        const pesan = L.isiVariabel(L.pilihVariasi(promo), { order, produk, customer, hadiah: promo.hadiah });
         const gambar = promo.gambar_url || null;
         if (!pesan && !gambar) {
           if (!CEK) await ubahPromoKirim(row.id, { status: 'gagal', alasan: 'pesan_kosong', error: 'promo tidak punya isi pesan' }, '&status=eq.menunggu');
