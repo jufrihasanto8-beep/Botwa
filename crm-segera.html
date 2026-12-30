@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<link rel="icon" type="image/png" href="img/logo-adsy.png">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CRM · Adsy CS</title>
+<script>if(localStorage.getItem('cs_theme')==='light')document.body.classList.add('light');</script>
+<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/crm.css">
+</head>
+<body>
+<div class="app-layout">
+  <div id="sidebar-container"></div>
+  <div class="main-content" style="overflow-y:auto;height:100vh">
+    <div class="ph"><div class="ph-left"><h1 id="judul">💚 CRM</h1><p id="sub"></p></div></div>
+    <div style="height:16px"></div>
+    <div class="tc"><div class="empty-cell"><div class="e-icon">🛠️</div><p id="isi">Menu ini sedang dibangun.</p></div></div>
+  </div>
+</div>
+<script src="js/config.js"></script>
+<script src="js/app.js"></script>
+<script src="js/prod-switcher.js"></script>
+<script src="js/theme.js"></script>
+<script>
+Auth.guard();
+const menu = new URLSearchParams(location.search).get('menu') === 'promo' ? 'promo' : 'followup';
+document.getElementById('sidebar-container').innerHTML = renderSidebar(menu === 'promo' ? 'crm-promo' : 'crm-followup');
+const T = {
+  followup: ['💚 Follow up CRM', 'Atur jadwal follow up per produk setelah paket sampai (misal H+1 cek paket, H+7 tanya perkembangan).', 'Segera: tahap 2 CRM. Untuk sekarang belum ada pesan yang dikirim dari menu ini.'],
+  promo:    ['💚 Promo CRM', 'Promo khusus customer lama untuk repeat order.', 'Segera: tahap 5 CRM.'],
+}[menu];
+document.title = T[0].replace('💚 ', '') + ' · Adsy CS';
+document.getElementById('judul').textContent = T[0];
+document.getElementById('sub').textContent = T[1];
+document.getElementById('isi').textContent = T[2];
+</script>
+</body>
+</html>

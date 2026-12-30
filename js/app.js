@@ -744,6 +744,7 @@ function renderSidebar(activePage) {
     </div>
     <div class="sb-nav">
       ${pages.map(item).join('')}
+      ${crmMenuHTML(activePage)}
       <div class="sb-divider"></div>
       <div class="sb-section">Akun</div>
       ${pages2.map(item).join('')}
@@ -797,3 +798,82 @@ async function checkBotStatus() {
 
 // Re-cek status bot saat user ganti produk
 window.addEventListener('productSwitch', () => checkBotStatus());
+
+
+/* ── MENU CRM (after-sale) ──────────────────────────────────────────
+   Grup menu di bawah "Skema Promo". Bisa dibuka/tutup (hide/unhide),
+   statusnya disimpan di localStorage 'crm_menu_open' (sama seperti tema).
+   Halaman dengan sidebar statis (analytics, dashboard, dll) disisipi
+   otomatis lewat injectCrmMenu(); halaman renderSidebar() memanggil
+   crmMenuHTML() langsung. */
+const CRM_MENU = [
+  { id:'crm-percakapan', href:'crm-percakapan.html',          label:'Percakapan' },
+  { id:'crm-ringkasan',  href:'crm-ringkasan.html',           label:'Ringkasan' },
+  { id:'crm-followup',   href:'crm-segera.html?menu=followup', label:'Follow up CRM', segera:true },
+  { id:'crm-promo',      href:'crm-segera.html?menu=promo',    label:'Promo CRM',     segera:true },
+];
+
+function crmActiveFromUrl() {
+  const path = (location.pathname.split('/').pop() || '').toLowerCase();
+  if (path === 'crm-percakapan.html') return 'crm-percakapan';
+  if (path === 'crm-ringkasan.html')  return 'crm-ringkasan';
+  if (path === 'crm-segera.html') {
+    const m = new URLSearchParams(location.search).get('menu');
+    return m === 'promo' ? 'crm-promo' : 'crm-followup';
+  }
+  return '';
+}
+
+function crmMenuOpen(activePage) {
+  const v = localStorage.getItem('crm_menu_open');
+  if (v === null) return true;               // default: terbuka
+  if (String(activePage || '').startsWith('crm-')) return true; // lagi di halaman CRM
+  return v === '1';
+}
+
+function crmMenuHTML(activePage) {
+  activePage = activePage || crmActiveFromUrl();
+  const open = crmMenuOpen(activePage);
+  const heart = `<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'><path d='M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z'/></svg>`;
+  const sub = CRM_MENU.map(m =>
+    `<a class="sb-item sb-crm-sub${activePage===m.id?' active':''}" href="${m.href}" style="padding-left:39px;font-size:12.5px">${m.label}${m.segera?' <span style="font-size:9px;padding:1px 6px;border-radius:10px;background:rgba(148,163,184,.12);color:#94a3b8;margin-left:auto">segera</span>':''}</a>`
+  ).join('');
+  return `<div class="sb-crm" data-open="${open?'1':'0'}">
+    <a class="sb-item sb-crm-head" href="#" onclick="toggleCrmMenu(event)" title="Tampilkan / sembunyikan menu CRM">
+      <span class="si">${heart}</span> CRM
+      <span class="sb-crm-chev" style="margin-left:auto;font-size:10px;opacity:.7">${open?'▾':'▸'}</span>
+    </a>
+    <div class="sb-crm-items" style="${open?'':'display:none'}">${sub}</div>
+  </div>`;
+}
+
+function toggleCrmMenu(e) {
+  if (e) e.preventDefault();
+  const box = document.querySelector('.sb-crm');
+  if (!box) return;
+  const open = box.getAttribute('data-open') !== '1';
+  box.setAttribute('data-open', open ? '1' : '0');
+  box.querySelector('.sb-crm-items').style.display = open ? '' : 'none';
+  box.querySelector('.sb-crm-chev').textContent = open ? '▾' : '▸';
+  localStorage.setItem('crm_menu_open', open ? '1' : '0');
+}
+
+// Sidebar statis: sisipkan grup CRM tepat setelah link "Skema Promo".
+function injectCrmMenu() {
+  if (document.querySelector('.sb-crm')) return true;
+  const promo = document.querySelector('#sidebar a.sb-item[href="promo.html"]');
+  if (!promo) return false;
+  promo.insertAdjacentHTML('afterend', crmMenuHTML());
+  return true;
+}
+(function () {
+  const run = () => {
+    if (injectCrmMenu()) return;
+    // Sidebar mungkin dirender belakangan: tunggu sebentar
+    const obs = new MutationObserver(() => { if (injectCrmMenu()) obs.disconnect(); });
+    obs.observe(document.body || document.documentElement, { childList: true, subtree: true });
+    setTimeout(() => obs.disconnect(), 5000);
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run);
+  else setTimeout(run, 0);
+})();
