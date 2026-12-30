@@ -149,9 +149,34 @@ body.light .chat-row.from-bot .chat-bubble{background:#2563eb}
 .mng-dup-yel{background:rgba(234,179,8,.08);border:1px solid rgba(234,179,8,.25);color:#a16207}
 .mng-dup a{color:inherit;font-weight:600;text-decoration:underline;margin-right:10px}
 .mng-dup label{display:flex;align-items:center;gap:6px;margin-top:6px;font-weight:600;cursor:pointer}
-.dup-tag{display:inline-block;margin-top:3px;font-size:10px;border-radius:4px;padding:1px 5px;font-weight:600;cursor:help}
+.dup-tag{display:inline-block;margin-top:3px;font-size:10px;border-radius:4px;padding:1px 5px;font-weight:600;cursor:pointer;user-select:none}
+.dup-tag:hover{filter:brightness(.95);text-decoration:underline}
 .dup-tag-red{background:rgba(220,38,38,.1);color:#dc2626;border:1px solid rgba(220,38,38,.3)}
 .dup-tag-yel{background:rgba(234,179,8,.1);color:#a16207;border:1px solid rgba(234,179,8,.3)}
+.dup-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:1150;align-items:center;justify-content:center}
+.dup-overlay.open{display:flex}
+.dup-modal{background:var(--white);border-radius:14px;width:720px;max-width:95vw;max-height:88vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.3)}
+.dup-modal-body{padding:14px 18px;overflow-y:auto;flex:1;font-size:13px;color:var(--text)}
+.dup-head{padding:10px 12px;border-radius:8px;font-size:12px;line-height:1.5;margin-bottom:12px}
+.dup-cmp{width:100%;border-collapse:collapse;font-size:12px;table-layout:fixed}
+.dup-cmp th{text-align:left;font-size:11px;font-weight:700;color:var(--text-2);padding:6px 8px;border-bottom:1px solid var(--border)}
+.dup-cmp th:first-child,.dup-cmp td:first-child{width:78px;color:var(--text-2);font-weight:600}
+.dup-cmp td{padding:6px 8px;border-bottom:1px solid var(--border);vertical-align:top;word-break:break-word;color:var(--text)}
+.dup-cmp td.same{background:rgba(234,179,8,.13)}
+.dup-why{margin-top:14px}
+.dup-why-title{font-weight:700;font-size:12px;margin-bottom:6px}
+.dup-why-item{display:flex;justify-content:space-between;gap:10px;font-size:12px;padding:4px 0;border-bottom:1px dashed var(--border)}
+.dup-why-item .pt{font-weight:700;white-space:nowrap}
+.dup-why-item.no{color:var(--text-3)}
+.dup-foot{padding:12px 18px 14px;border-top:1px solid var(--border);display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;flex-shrink:0}
+@media (max-width:600px){
+  .dup-modal{max-height:92vh;width:100vw;max-width:100vw;border-radius:14px 14px 0 0;align-self:flex-end}
+  .dup-modal-body{padding:12px}
+  .dup-cmp{font-size:11px}
+  .dup-cmp th:first-child,.dup-cmp td:first-child{width:62px}
+  .dup-cmp th,.dup-cmp td{padding:5px 5px}
+  .dup-foot button{flex:1}
+}
 
 /* Date range picker */
 .drp-trigger{display:flex;align-items:center;gap:7px;padding:7px 14px;border-radius:8px;border:1px solid var(--border);background:var(--white);color:var(--text);font-size:12px;font-weight:500;cursor:pointer;transition:all .15s;white-space:nowrap}
@@ -451,6 +476,18 @@ body.light .bdg-tf{background:rgba(99,102,241,.1);color:#4f46e5;border-color:rgb
   </div>
 </div>
 
+<!-- Detail Order Mirip / Dobel Modal -->
+<div class="dup-overlay" id="dup-overlay" onclick="if(event.target===this)closeDupDetail()">
+  <div class="dup-modal">
+    <div class="val-modal-head">
+      <h3 id="dup-title">⚠️ Order yang mirip</h3>
+      <button class="edit-modal-close" onclick="closeDupDetail()">✕</button>
+    </div>
+    <div class="dup-modal-body" id="dup-modal-body"></div>
+    <div class="dup-foot" id="dup-foot"></div>
+  </div>
+</div>
+
 <!-- Mengantar Modal -->
 <div class="mng-overlay" id="mng-overlay" onclick="if(event.target===this&&!mngProcessing)closeMengantar()">
   <div class="mng-modal">
@@ -709,7 +746,7 @@ async function init() {
   allOrders = orders || [];
 
   // Label dobel — query terpisah supaya halaman tetap jalan walau kolom dup_* belum dibuat
-  const dups = await sbFetch('orders_new', `?user_id=eq.${uid}&dup_score=gte.60&select=id,dup_score,dup_note,dup_override_at&order=created_at.desc&limit=500`);
+  const dups = await sbFetch('orders_new', `?user_id=eq.${uid}&dup_score=gte.60&select=id,dup_score,dup_note,dup_override_at,dup_of_order_id&order=created_at.desc&limit=500`);
   dupMap = {};
   if (Array.isArray(dups)) dups.forEach(d => { dupMap[d.id] = d; });
 
@@ -866,7 +903,7 @@ function renderTable(rows) {
     <td style="text-align:center"><button onclick="openEdit('${escH(r.id)}')" style="background:none;border:none;cursor:pointer;padding:4px 6px;border-radius:6px;color:#64748b;font-size:14px" title="Edit order">✏️</button></td>
     <td class="td-no">${fmtDt(r.tanggal)}</td>
     <td><div class="td-wrap-sm td-bold" title="${escH(r.produkNama)}">${escH(r.produkNama)||'—'}</div></td>
-    <td><div class="td-name ${r.conversation_id ? 'td-name-link' : ''}" title="${escH(r.nama)}${r.conversation_id ? ' · Klik untuk lihat percakapan' : ''}" ${r.conversation_id ? `onclick="openChatPreview('${escH(r.conversation_id)}','${escH(r.nama)}')"` : ''}>${escH(r.nama)}</div>${r.dup ? `<span class="dup-tag ${r.dup.dup_score >= 80 && !r.dup.dup_override_at ? 'dup-tag-red' : 'dup-tag-yel'}" title="${escH(r.dup.dup_note || '').replace(/"/g, '&quot;')}">${r.dup.dup_score >= 80 && !r.dup.dup_override_at ? '🔴 Kemungkinan dobel' : r.dup.dup_override_at ? '✓ Dobel dicek CS' : '⚠️ Mirip order lain'}</span>` : ''}</td>
+    <td><div class="td-name ${r.conversation_id ? 'td-name-link' : ''}" title="${escH(r.nama)}${r.conversation_id ? ' · Klik untuk lihat percakapan' : ''}" ${r.conversation_id ? `onclick="openChatPreview('${escH(r.conversation_id)}','${escH(r.nama)}')"` : ''}>${escH(r.nama)}</div>${r.dup ? `<span class="dup-tag ${r.dup.dup_score >= 80 && !r.dup.dup_override_at ? 'dup-tag-red' : 'dup-tag-yel'}" title="${escH(r.dup.dup_note || '').replace(/"/g, '&quot;')} · Klik untuk bandingkan" onclick="event.stopPropagation();openDupDetail('${escH(r.id)}')">${r.dup.dup_score >= 80 && !r.dup.dup_override_at ? '🔴 Kemungkinan dobel' : r.dup.dup_override_at ? '✓ Dobel dicek CS' : '⚠️ Mirip order lain'} ›</span>` : ''}</td>
     <td class="td-phone">${r.conversation_id ? `<span class="td-phone-link" title="Klik untuk lihat percakapan" onclick="openChatPreview('${escH(r.conversation_id)}','${escH(r.nama)}')">${fmtWA(r.notelp)}</span>` : fmtWA(r.notelp)}</td>
     <td><div class="td-wrap" title="${escH(r.alamat)}">${escH(r.alamat)||'—'}</div></td>
     <td><div class="td-wrap-sm">${escH(r.kelurahan)||'—'}</div></td>
@@ -1132,7 +1169,7 @@ async function openMengantar() {
       const dupHtml = !d ? '' : `
         <div class="mng-dup ${d.hold || d.overrideAt ? 'mng-dup-red' : 'mng-dup-yel'}">
           <div>${d.hold || d.overrideAt ? '🔴' : '⚠️'} <b>Kemungkinan dobel</b> dengan order ${escH(d.matchNama || '-')}${d.matchTanggal ? ', ' + escH(d.matchTanggal) : ''}${d.matchResi ? ', resi ' + escH(d.matchResi) : ''}${d.matchCs ? ', lewat CS ' + escH(d.matchCs) : ''} <span style="opacity:.7">(skor ${d.score})</span></div>
-          <div style="margin-top:4px">${chatLink(d.convId, 'Chat order ini')}${chatLink(d.matchConvId, 'Chat order sebelumnya')}</div>
+          <div style="margin-top:4px">${d.matchId ? `<a href="javascript:void(0)" onclick="openDupDetail('${escH(p.orderId)}','${escH(d.matchId)}')">🔍 Bandingkan</a>` : ''}${chatLink(d.convId, 'Chat order ini')}${chatLink(d.matchConvId, 'Chat order sebelumnya')}</div>
           ${d.hold || d.overrideAt ? `<label><input type="checkbox" class="mng-dup-cb" value="${escH(p.orderId)}" ${d.overrideAt ? 'checked' : ''}> Sudah dicek, bukan dobel. Tetap bikin resi</label>
           ${d.hold ? `<div style="font-size:11px;opacity:.8;margin-top:2px">Kalau nggak dicentang, order ini dilewati dan resinya nggak dibikin.</div>` : ''}` : ''}
         </div>`;
@@ -1709,6 +1746,186 @@ async function saveEdit() {
 }
 
 checkBotStatus();
+
+// ── Detail Order Mirip / Dobel ─────────────────────────────
+// Kriteria & bobot sama dengan fungsi DB botwa_dup_calc (sql/2026-12-17-skor-duplikat-v3-lintas-user.sql).
+// Di sini cuma dihitung ulang di browser supaya CS bisa lihat bagian mana yang cocok.
+const DUP_GELAR = /(^| )(bapak|bpk|pak|ibu|ibuk|bu|hj|h|haji|hajah|hajjah|kak|ka|mas|mbak|mba|bang|abang|wak|pakde|bude|om|tante|kang|teh|sdr|sdri|dr|drs|ir|ust|ustadz)(?= |$)/g;
+function dupTeks(t) { return String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim(); }
+function dupNama(t) { const b = dupTeks(t); const x = b.replace(DUP_GELAR, ' ').replace(/\s+/g, ' ').trim(); return x || b; }
+function dupWil(t) { return dupTeks(t).replace(/^(kabupaten|kab|kota) /, ''); }
+function dupHp(t) { const d = String(t || '').replace(/@.*$/, '').replace(/[^0-9]/g, ''); return !d ? '' : d.startsWith('0') ? '62' + d.slice(1) : d.startsWith('8') ? '62' + d : d; }
+function dupJalan(t, al) {
+  let s = ' ' + dupTeks(t) + ' ';
+  s = s.replace(/ (jl|jln)(?= )/g, ' jalan').replace(/ gg(?= )/g, ' gang').replace(/ mesjid(?= )/g, ' masjid');
+  const a = al || {};
+  [a.kelurahan, a.kecamatan, a.kabupaten, a.provinsi, dupWil(a.kabupaten)].forEach(w => {
+    w = dupTeks(w);
+    if (w.length >= 3) s = s.split(' ' + w + ' ').join(' ');
+  });
+  return s.replace(/\s+/g, ' ').trim();
+}
+// Mirip pg_trgm similarity(): trigram per kata, irisan / gabungan
+function dupTrgm(t) {
+  const set = new Set();
+  dupTeks(t).split(' ').filter(Boolean).forEach(w => { const x = '  ' + w + ' '; for (let i = 0; i < x.length - 2; i++) set.add(x.slice(i, i + 3)); });
+  return set;
+}
+function dupSim(a, b) {
+  const A = dupTrgm(a), B = dupTrgm(b);
+  if (!A.size || !B.size) return 0;
+  let n = 0; A.forEach(x => { if (B.has(x)) n++; });
+  return n / (A.size + B.size - n);
+}
+function dupProdKey(p) {
+  if (!p) return '';
+  if ((p.sku || '').trim()) return 'sku:' + p.sku.trim().toUpperCase();
+  if ((p.nama || '').trim()) return 'nama:' + p.nama.toLowerCase().replace(/[^a-z0-9]/g, '').replace(/(.)\1+/g, '$1');
+  return '';
+}
+function dupTgl(iso) {
+  if (!iso) return '—';
+  return new Date(iso).toLocaleString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' }) + ' WIB';
+}
+function dupStatus(o) {
+  if (o.no_resi) return '✓ Resi ' + o.no_resi;
+  if (o.mengantar_status === 'sent') return '✓ Terkirim ke Mengantar';
+  if (o.mengantar_status === 'failed') return '✗ Gagal kirim Mengantar';
+  if (['cancelled', 'batal'].includes(o.status)) return '✗ Batal';
+  return 'Belum ada resi' + (o.status ? ' (' + o.status + ')' : '');
+}
+
+let dupDetailConv = { ini: null, mirip: null };
+
+async function openDupDetail(orderId, matchIdArg) {
+  const overlay = document.getElementById('dup-overlay');
+  const body = document.getElementById('dup-modal-body');
+  const foot = document.getElementById('dup-foot');
+  body.innerHTML = '<div class="chat-loading">Memuat order yang mirip...</div>';
+  foot.innerHTML = '<button class="btn-cancel" onclick="closeDupDetail()">Tutup</button>';
+  overlay.classList.add('open');
+
+  const OSEL = 'id,user_id,conversation_id,customer_id,product_id,metode,qty,harga,total,alamat,no_resi,status,customer_nama,mengantar_status,created_at,dup_score,dup_note,dup_override_at,dup_of_order_id';
+  try {
+    const rows = await sbFetch('orders_new', `?id=eq.${encodeURIComponent(orderId)}&select=${OSEL}`);
+    const a = Array.isArray(rows) ? rows[0] : null;
+    if (!a) { body.innerHTML = '<div class="chat-empty">Order tidak ditemukan.</div>'; return; }
+    const matchId = matchIdArg || a.dup_of_order_id;
+    const score = a.dup_score || 0;
+    const red = score >= 80 && !a.dup_override_at;
+    document.getElementById('dup-title').textContent = red ? '🔴 Kemungkinan dobel' : a.dup_override_at ? '✓ Dobel sudah dicek CS' : '⚠️ Mirip order lain';
+
+    const headHtml = `<div class="dup-head ${red ? 'mng-dup-red' : 'mng-dup-yel'}">
+      <div><b>Skor kemiripan ${score}</b> dari 100 · ${score >= 80 ? 'resi ditahan sampai dicek CS' : 'cuma label, order tetap jalan'}${a.dup_override_at ? ' · sudah dicentang CS bukan dobel' : ''}</div>
+      ${a.dup_note ? `<div style="margin-top:3px">${escH(a.dup_note)}</div>` : ''}
+    </div>`;
+
+    if (!matchId) {
+      body.innerHTML = headHtml + '<div class="chat-empty" style="padding:20px">Order pembandingnya belum tercatat untuk order ini (order lama sebelum fitur ini). Info yang ada cuma catatan di atas.</div>';
+      dupSetFoot(a.conversation_id, null);
+      return;
+    }
+
+    const mRows = await sbFetch('orders_new', `?id=eq.${encodeURIComponent(matchId)}&select=${OSEL}`);
+    const b = Array.isArray(mRows) ? mRows[0] : null;
+    if (!b) { body.innerHTML = headHtml + '<div class="chat-empty" style="padding:20px">Order yang mirip sudah tidak ada (mungkin dihapus).</div>'; dupSetFoot(a.conversation_id, null); return; }
+
+    const custIds = [a.customer_id, b.customer_id].filter(Boolean);
+    const prodIds = [a.product_id, b.product_id].filter(Boolean);
+    const [custs, prods] = await Promise.all([
+      custIds.length ? sbFetch('customers', `?id=in.(${custIds.join(',')})&select=id,nama,wa_number`) : [],
+      prodIds.length ? sbFetch('products', `?id=in.(${prodIds.join(',')})&select=id,nama,sku,advertiser`) : [],
+    ]);
+    const cMap = {}, pMap = {};
+    (Array.isArray(custs) ? custs : []).forEach(c => { cMap[c.id] = c; });
+    (Array.isArray(prods) ? prods : []).forEach(p => { pMap[p.id] = p; });
+
+    const info = o => {
+      const cu = cMap[o.customer_id] || {}, pr = pMap[o.product_id] || {}, al = o.alamat || {};
+      return {
+        nama: o.customer_nama || cu.nama || '—',
+        hp: cu.wa_number || '',
+        produk: pr.nama || '—',
+        qty: parseInt(o.qty || 1),
+        al,
+        metode: (o.metode || 'cod').toUpperCase() === 'TRANSFER' ? 'Transfer' : 'COD',
+        total: o.total || o.harga || 0,
+        pr, cu,
+      };
+    };
+    const A = info(a), B = info(b);
+
+    // Kecocokan per kriteria (bobot = botwa_dup_calc)
+    const hpSama   = !!dupHp(A.hp) && dupHp(A.hp) === dupHp(B.hp);
+    const namaSim  = dupSim(dupNama(A.nama), dupNama(B.nama));
+    const namaMirip = !!dupNama(A.nama) && namaSim > 0.7;
+    const prodSama = !!a.product_id && (a.product_id === b.product_id || (!!dupProdKey(A.pr) && dupProdKey(A.pr) === dupProdKey(B.pr)));
+    const kelA = dupWil(A.al.kelurahan), kelB = dupWil(B.al.kelurahan);
+    const kecSama  = !!dupWil(A.al.kecamatan) && !!dupWil(A.al.kabupaten) && dupWil(A.al.kecamatan) === dupWil(B.al.kecamatan) && dupWil(A.al.kabupaten) === dupWil(B.al.kabupaten);
+    const kelSama  = !!kelA && kelA === kelB;
+    const kelKosong = !kelA || !kelB;
+    const kpA = String(A.al.kodepos || '').trim(), kpB = String(B.al.kodepos || '').trim();
+    const kpSama   = !!kpA && kpA === kpB;
+    const jalanA = dupJalan(dupJalan(A.al.jalan, A.al), B.al), jalanB = dupJalan(dupJalan(B.al.jalan, B.al), A.al);
+    const jalanSim = jalanA.length >= 5 ? dupSim(jalanA, jalanB) : 0;
+    const advSama  = !!(A.pr.advertiser || '').trim() && (A.pr.advertiser || '').trim().toLowerCase() === (B.pr.advertiser || '').trim().toLowerCase();
+    const selisihJam = Math.abs(new Date(a.created_at) - new Date(b.created_at)) / 3600000;
+    const jarak = selisihJam < 1 ? Math.round(selisihJam * 60) + ' menit' : selisihJam < 48 ? Math.round(selisihJam) + ' jam' : Math.round(selisihJam / 24) + ' hari';
+
+    const why = [
+      { ok: kecSama && (kelSama || kelKosong), pt: kecSama && kelSama ? 40 : 30, txt: kecSama && kelSama ? 'Kelurahan, kecamatan & kabupaten sama' : kecSama ? 'Kecamatan & kabupaten sama (kelurahan kosong)' : 'Kelurahan / kecamatan beda' },
+      { ok: jalanSim > 0.8, pt: 20, txt: `Jalan mirip (${Math.round(jalanSim * 100)}%)` },
+      { ok: namaMirip, pt: 20, txt: `Nama mirip (${Math.round(namaSim * 100)}%)` },
+      { ok: prodSama, pt: 10, txt: 'Produk sama' },
+      { ok: kpSama, pt: 5, txt: 'Kodepos sama' },
+      { ok: advSama, pt: 5, txt: 'Advertiser sama' },
+      { ok: hpSama && prodSama, pt: 30, txt: 'Nomor WA sama' + (hpSama && !prodSama ? ' (tapi produk beda, tidak dihitung)' : '') },
+    ];
+    const whyHtml = `<div class="dup-why">
+      <div class="dup-why-title">Kenapa dianggap mirip</div>
+      ${why.map(w => `<div class="dup-why-item ${w.ok ? '' : 'no'}"><span>${w.ok ? '✅' : '▫️'} ${escH(w.txt)}</span><span class="pt">${w.ok ? '+' + w.pt : '0'}</span></div>`).join('')}
+      <div style="font-size:11px;color:var(--text-3);margin-top:6px">Jarak waktu kedua order: ${jarak}. Kalau nomor WA sama, atau nama + kodepos/kecamatan + produk sama, dalam 24 jam, skornya langsung naik ke 85 sampai 90. Total hitungan di sini ${Math.min(100, why.reduce((n, w) => n + (w.ok ? w.pt : 0), 0))}, skor resmi dari database ${score}.</div>
+    </div>`;
+
+    const almt = al => [al.jalan, al.kelurahan, al.kecamatan, al.kabupaten, al.provinsi, al.kodepos].filter(Boolean).join(', ') || '—';
+    const row = (label, va, vb, same) => `<tr><td>${label}</td><td class="${same ? 'same' : ''}">${va}</td><td class="${same ? 'same' : ''}">${vb}</td></tr>`;
+    const cmpHtml = `<table class="dup-cmp">
+      <thead><tr><th></th><th>Order ini</th><th>Order yang mirip</th></tr></thead>
+      <tbody>
+        ${row('Nama', escH(A.nama), escH(B.nama), namaMirip)}
+        ${row('No HP', escH(fmtWA(A.hp)), escH(fmtWA(B.hp)), hpSama)}
+        ${row('Produk', escH(A.produk), escH(B.produk), prodSama)}
+        ${row('Qty', A.qty, B.qty, A.qty === B.qty)}
+        ${row('Tanggal', escH(dupTgl(a.created_at)), escH(dupTgl(b.created_at)), false)}
+        ${row('Jalan', escH(A.al.jalan || '—'), escH(B.al.jalan || '—'), jalanSim > 0.8)}
+        ${row('Kelurahan', escH(A.al.kelurahan || '—'), escH(B.al.kelurahan || '—'), kelSama)}
+        ${row('Kecamatan', escH(A.al.kecamatan || '—'), escH(B.al.kecamatan || '—'), kecSama)}
+        ${row('Kab/Kota', escH(A.al.kabupaten || '—'), escH(B.al.kabupaten || '—'), !!dupWil(A.al.kabupaten) && dupWil(A.al.kabupaten) === dupWil(B.al.kabupaten))}
+        ${row('Kodepos', escH(kpA || '—'), escH(kpB || '—'), kpSama)}
+        ${row('Metode', A.metode + ' · ' + rp(A.total), B.metode + ' · ' + rp(B.total), false)}
+        ${row('Status', escH(dupStatus(a)), escH(dupStatus(b)), false)}
+      </tbody>
+    </table>
+    <div style="font-size:11px;color:var(--text-3);margin-top:6px">Kotak kuning = bagian yang cocok.${a.user_id !== b.user_id ? ' Order yang mirip masuk lewat CS lain.' : ''}</div>`;
+
+    body.innerHTML = headHtml + cmpHtml + whyHtml;
+    dupSetFoot(a.conversation_id, b.conversation_id, A.nama, B.nama);
+  } catch (e) {
+    body.innerHTML = `<div class="chat-empty">Gagal memuat: ${escH(e.message)}</div>`;
+  }
+}
+
+function dupSetFoot(convA, convB, namaA, namaB) {
+  dupDetailConv = { ini: convA ? { id: convA, nama: namaA || 'Order ini' } : null, mirip: convB ? { id: convB, nama: namaB || 'Order yang mirip' } : null };
+  document.getElementById('dup-foot').innerHTML = `
+    ${dupDetailConv.ini ? `<button class="btn-cancel" onclick="openChatPreview(dupDetailConv.ini.id, dupDetailConv.ini.nama)">💬 Chat order ini</button>` : ''}
+    ${dupDetailConv.mirip ? `<button class="btn-cancel" onclick="openChatPreview(dupDetailConv.mirip.id, dupDetailConv.mirip.nama)">💬 Chat order mirip</button>` : ''}
+    <button class="btn-save" onclick="closeDupDetail()">Tutup</button>`;
+}
+
+function closeDupDetail() {
+  document.getElementById('dup-overlay').classList.remove('open');
+}
 
 // ── Chat Preview Modal ──────────────────────────────────────
 async function openChatPreview(convId, nama) {
