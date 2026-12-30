@@ -1,0 +1,13 @@
+{
+  "name": "crm-botwa",
+  "version": "1.0.0",
+  "description": "Pengirim Follow up CRM Botwa (proses pm2 sendiri di VPS)",
+  "main": "index.js",
+  "private": true,
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node index.js",
+    "cek": "node index.js --cek",
+    "test": "node test.js"
+  }
+}

@@ -12,4 +12,7 @@ psql -q -v ON_ERROR_STOP=1 -d $DB -f sql/test/crm-jadwal-test.sql
 psql -q -v ON_ERROR_STOP=1 -d $DB -f sql/2026-12-30-crm-rule-multi-produk.sql
 psql -q -v ON_ERROR_STOP=1 -d $DB -f sql/2026-12-30-crm-rule-multi-produk.sql   # jalankan ulang: harus aman
 psql -q -v ON_ERROR_STOP=1 -d $DB -f sql/test/crm-rule-multi-test.sql
+psql -q -v ON_ERROR_STOP=1 -d $DB -f sql/2026-12-30-crm-pengirim.sql
+psql -q -v ON_ERROR_STOP=1 -d $DB -f sql/2026-12-30-crm-pengirim.sql   # jalankan ulang: harus aman
+psql -q -v ON_ERROR_STOP=1 -d $DB -f sql/test/crm-pengirim-test.sql
 echo "OK tes SQL CRM lulus"

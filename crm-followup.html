@@ -67,6 +67,12 @@ body.light .prod-pick label.on{color:#2563eb}
 .vchip.k{background:rgba(245,158,11,.14);color:#d97706}
 .md-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:18px;padding-top:14px;border-top:1px solid var(--border)}
 .sep{height:1px;background:var(--border);margin:6px 0 16px}
+.kirim-body{padding:16px 20px;display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;align-items:end}
+.kirim-body .fg{margin:0}
+.kirim-status{padding:0 20px 16px;font-size:12px;color:var(--text-2);display:flex;flex-wrap:wrap;gap:6px 16px}
+.kirim-status b{color:var(--text)}
+.pill{display:inline-block;font-size:11px;font-weight:600;padding:2px 9px;border-radius:10px}
+.log-pesan{font-size:12px;color:var(--text-2);max-width:360px;white-space:pre-wrap;word-break:break-word}
 @media(max-width:600px){.grid2{grid-template-columns:1fr}.md{padding:18px}}
 </style>
 </head>
@@ -88,8 +94,51 @@ body.light .prod-pick label.on{color:#2563eb}
     </div>
 
     <div style="height:16px"></div>
-    <div class="info-box">Belum ada pesan yang dikirim dari menu ini. Di sini rule dan jadwalnya cuma diatur; pengirimnya menyusul di tahap berikutnya.</div>
+    <div class="info-box" id="info-kirim">Pesan hanya dikirim kalau <b>Kirim CRM</b> di bawah ON dan pengirim di VPS sudah jalan. Isi <b>Nomor tes</b> dulu supaya semua kiriman masuk ke nomor kamu.</div>
     <div class="note-box" id="note" style="display:none"></div>
+
+    <!-- PENGIRIMAN -->
+    <div class="tc" id="kartu-kirim">
+      <div class="tc-hdr">
+        <div class="tc-hdr-left">
+          <div class="tc-hdr-icon">📤</div>
+          <div>
+            <div class="tc-hdr-title">Pengiriman</div>
+            <div class="tc-hdr-sub">Dikirim dari VPS lewat nomor CS yang closing, satu per satu dengan jeda acak</div>
+          </div>
+        </div>
+        <label style="display:flex;align-items:center;gap:10px;font-size:13px;font-weight:600;color:var(--text);cursor:pointer">
+          Kirim CRM
+          <span class="tog"><input type="checkbox" id="k-aktif" onchange="ubahSaklar(this)"><span></span></span>
+        </label>
+      </div>
+      <div class="kirim-body">
+        <div class="fg">
+          <div class="lbl">Nomor tes (kosongkan untuk kirim ke customer)</div>
+          <input class="inp" id="k-tes" placeholder="contoh: 0812xxxxxxx">
+        </div>
+        <div class="fg">
+          <div class="lbl">Jam kirim mulai (WIB)</div>
+          <input class="inp" id="k-mulai" type="time" value="08:00">
+        </div>
+        <div class="fg">
+          <div class="lbl">Jam kirim selesai (WIB)</div>
+          <input class="inp" id="k-selesai" type="time" value="20:00">
+        </div>
+        <div class="fg">
+          <div class="lbl">Batas per nomor CS per hari</div>
+          <input class="inp" id="k-batas" type="number" min="1" max="200" value="20">
+        </div>
+        <div class="fg">
+          <div class="lbl">Tunda kalau customer chat dalam (jam)</div>
+          <input class="inp" id="k-jeda" type="number" min="0" max="72" value="3">
+        </div>
+        <div class="fg">
+          <button class="btn-p" id="k-simpan" onclick="simpanPengaturan()" style="width:100%">Simpan pengaturan</button>
+        </div>
+      </div>
+      <div class="kirim-status" id="k-status"></div>
+    </div>
 
     <!-- DAFTAR RULE -->
     <div class="tc">
@@ -112,7 +161,7 @@ body.light .prod-pick label.on{color:#2563eb}
           <div class="tc-hdr-icon">📋</div>
           <div>
             <div class="tc-hdr-title">Jadwal follow up</div>
-            <div class="tc-hdr-sub">Dibuat dari order yang paketnya sudah sampai. Order yang sampai setelah rule dibuat masuk otomatis saat jadwal diperbarui.</div>
+            <div class="tc-hdr-sub">Dibuat dari order yang paketnya sudah sampai. Order yang sampai setelah rule dibuat masuk otomatis saat jadwal diperbarui. Tab Log berisi kiriman terakhir.</div>
           </div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
@@ -132,7 +181,7 @@ body.light .prod-pick label.on{color:#2563eb}
       </div>
       <div class="tc-wrap">
         <table>
-          <thead><tr><th>Waktu kirim</th><th>Customer</th><th>Rule</th><th>Paket sampai</th><th>Status</th></tr></thead>
+          <thead id="thead"></thead>
           <tbody id="tbody"><tr><td colspan="5" class="empty-cell"><p>Memuat…</p></td></tr></tbody>
         </table>
       </div>
@@ -219,7 +268,7 @@ document.getElementById('sidebar-container').innerHTML = renderSidebar('crm-foll
 const SB_URL = window.SUPABASE_URL, SB_KEY = window.SUPABASE_ANON_KEY;
 const H = { 'Content-Type':'application/json', apikey:SB_KEY, Authorization:'Bearer '+SB_KEY };
 const uid = Auth.getUser()?.id;
-let produk = [], rules = [], jadwal = [], tab = 'menunggu', tabelAda = true, kolomBaru = true;
+let produk = [], rules = [], jadwal = [], tab = 'menunggu', tabelAda = true, kolomBaru = true, kirimAda = true, peng = null;
 let editId = null, fVariasi = [''], fGambar = null, fokusIdx = 0;
 
 const VARS = [
@@ -233,11 +282,14 @@ const STATUS = {
   batal:    { t:'Batal',     c:'#fda4af', b:'rgba(244,63,94,.12)' },
   terkirim: { t:'Terkirim',  c:'#86efac', b:'rgba(34,197,94,.12)' },
   gagal:    { t:'Gagal',     c:'#fda4af', b:'rgba(244,63,94,.12)' },
+  mengirim: { t:'Mengirim',  c:'#c4b5fd', b:'rgba(139,92,246,.14)' },
 };
 const ALASAN = {
   sudah_repeat:'customer sudah order lagi', order_batal:'order batal / RTS', aturan_dihapus:'rule dihapus',
   aturan_nonaktif:'rule dimatikan', durasi_kosong:'durasi produk kosong', komplain:'chat sedang eskalasi',
   waktu_lewat:'waktunya sudah lewat', produk_dikeluarkan:'produk dikeluarkan dari rule',
+  opt_out:'customer minta tidak dikirimi promo', mode_ai:'rule mode AI belum didukung', tidak_pasti:'gateway tidak menjawab, cek manual',
+  gagal_kirim:'gagal kirim', nomor_kosong:'nomor customer kosong', pesan_kosong:'rule tanpa isi pesan',
 };
 
 function esc(s){ return (s==null?'':String(s)).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
@@ -280,8 +332,95 @@ async function init() {
     if (tabelBelumAda(e)) { tabelAda = false; kolomBaru = false; catatan('Tabel Follow up CRM belum ada di database. Rule belum bisa disimpan.'); }
     else if (kolomBelumAda(e)) { kolomBaru = false; catatan('SQL rule multi produk belum dijalankan, jadi rule baru belum bisa disimpan.'); }
   }
+  await muatPengaturan();
   await muatRules();
   await perbarui(true);
+}
+
+/* ── Pengiriman ── */
+async function muatPengaturan() {
+  try {
+    const rows = await req(`crm_pengaturan?user_id=eq.${uid}&select=*`);
+    peng = rows[0] || null;
+  } catch (e) {
+    if (tabelBelumAda(e)) { kirimAda = false; peng = null; }
+    else toast('Gagal memuat pengaturan kirim: ' + e.message);
+  }
+  const p = peng || {};
+  document.getElementById('k-aktif').checked = !!p.kirim_aktif;
+  document.getElementById('k-tes').value = p.nomor_tes || '';
+  document.getElementById('k-mulai').value = String(p.jam_mulai || '08:00').slice(0,5);
+  document.getElementById('k-selesai').value = String(p.jam_selesai || '20:00').slice(0,5);
+  document.getElementById('k-batas').value = p.batas_per_nomor || 20;
+  document.getElementById('k-jeda').value = p.jeda_chat_jam ?? 3;
+  ['k-aktif','k-tes','k-mulai','k-selesai','k-batas','k-jeda','k-simpan'].forEach(id => document.getElementById(id).disabled = !kirimAda);
+  renderStatusKirim();
+}
+function normNomor(n) {
+  let d = String(n || '').replace(/[^0-9]/g, '');
+  if (!d) return '';
+  if (d.startsWith('0')) d = '62' + d.slice(1); else if (d.startsWith('8')) d = '62' + d;
+  return d.length >= 10 && d.length <= 15 ? d : null;
+}
+function renderStatusKirim() {
+  const el = document.getElementById('k-status');
+  if (!kirimAda) { el.innerHTML = '<span>SQL pengirim CRM belum dijalankan, pengaturan kirim belum bisa disimpan.</span>'; return; }
+  const p = peng || {};
+  const on = !!p.kirim_aktif, tes = (p.nomor_tes || '').trim();
+  const mode = !on ? '<span class="pill" style="background:rgba(148,163,184,.15);color:#94a3b8">OFF, tidak ada yang dikirim</span>'
+    : tes ? `<span class="pill" style="background:rgba(245,158,11,.15);color:#d97706">MODE TES, semua ke ${esc(tes)} (maks 10/hari)</span>`
+    : '<span class="pill" style="background:rgba(34,197,94,.15);color:#16a34a">ON, dikirim ke customer</span>';
+  let hidup = 'Pengirim VPS: <b>belum pernah jalan</b>';
+  if (p.pengirim_cek_at) {
+    const mnt = Math.round((Date.now() - new Date(p.pengirim_cek_at).getTime()) / 60000);
+    hidup = `Pengirim VPS terakhir jalan: <b>${mnt <= 0 ? 'barusan' : mnt + ' menit lalu'}</b>${mnt > 15 ? ' (cek pm2 crm-botwa)' : ''}`;
+  }
+  el.innerHTML = `<span>${mode}</span><span>Jam kirim: <b>${esc(String(p.jam_mulai||'08:00').slice(0,5))}–${esc(String(p.jam_selesai||'20:00').slice(0,5))} WIB</b></span><span>${hidup}</span>`;
+}
+function bacaForm() {
+  const tesRaw = document.getElementById('k-tes').value.trim();
+  const tes = tesRaw ? normNomor(tesRaw) : '';
+  if (tes === null) { toast('Nomor tes tidak valid'); return null; }
+  const batas = parseInt(document.getElementById('k-batas').value), jeda = parseInt(document.getElementById('k-jeda').value);
+  if (!(batas >= 1 && batas <= 200)) { toast('Batas per nomor harus 1–200'); return null; }
+  if (!(jeda >= 0 && jeda <= 72)) { toast('Tunda chat harus 0–72 jam'); return null; }
+  const mulai = document.getElementById('k-mulai').value || '08:00', selesai = document.getElementById('k-selesai').value || '20:00';
+  if (mulai === selesai) { toast('Jam mulai dan selesai tidak boleh sama'); return null; }
+  return { nomor_tes: tes || null, jam_mulai: mulai, jam_selesai: selesai, batas_per_nomor: batas, jeda_chat_jam: jeda };
+}
+async function tulisPengaturan(body) {
+  const rows = await req('crm_pengaturan?on_conflict=user_id', { method:'POST', prefer:'resolution=merge-duplicates,return=representation',
+    body: { user_id: uid, ...body, updated_at: new Date().toISOString() } });
+  peng = Array.isArray(rows) ? rows[0] : peng;
+  renderStatusKirim();
+}
+async function simpanPengaturan() {
+  if (!kirimAda) return;
+  const f = bacaForm(); if (!f) return;
+  const btn = document.getElementById('k-simpan'); btn.disabled = true;
+  try {
+    if (peng?.kirim_aktif && !f.nomor_tes && (peng.nomor_tes || '').trim()) {
+      if (!confirm('Nomor tes dikosongkan sementara Kirim CRM ON. Mulai putaran berikutnya pesan dikirim ke CUSTOMER ASLI. Lanjut?')) { btn.disabled = false; return; }
+    }
+    await tulisPengaturan(f);
+    document.getElementById('k-tes').value = f.nomor_tes || '';
+    toast('Pengaturan kirim tersimpan');
+  } catch (e) { toast('Gagal simpan: ' + e.message); }
+  finally { btn.disabled = false; }
+}
+async function ubahSaklar(cb) {
+  if (!kirimAda) { cb.checked = false; return; }
+  const f = bacaForm(); if (!f) { cb.checked = !cb.checked; return; }
+  if (cb.checked) {
+    const pesan = f.nomor_tes
+      ? `Nyalakan Kirim CRM dalam MODE TES? Semua pesan CRM dikirim ke ${f.nomor_tes} saja (maks 10/hari), customer tidak menerima apa-apa.`
+      : 'Nyalakan Kirim CRM? Pesan Follow up CRM akan DIKIRIM KE CUSTOMER ASLI dari nomor CS, mulai putaran berikutnya (tiap 5 menit).';
+    if (!confirm(pesan)) { cb.checked = false; return; }
+  }
+  try {
+    await tulisPengaturan({ ...f, kirim_aktif: cb.checked });
+    toast(cb.checked ? 'Kirim CRM ON' : 'Kirim CRM OFF');
+  } catch (e) { cb.checked = !cb.checked; toast('Gagal: ' + e.message); }
 }
 
 async function muatRules() {
@@ -490,31 +629,49 @@ async function muatJadwal() {
   if (!tabelAda) { jadwal = []; renderJadwal(); return; }
   const pf = document.getElementById('prod-filter').value;
   try {
-    jadwal = await getAll(`crm_fu_jadwal?user_id=eq.${uid}${pf?`&product_id=eq.${pf}`:''}&select=id,jadwal_at,status,alasan,sent_at,orders_new(customer_nama,customer_phone,qty,sampai_at,product_nama),crm_fu_aturan(nama)&order=jadwal_at.asc`);
+    const kol = kirimAda ? ',error,tes_at,dikirim_ke,pesan,percobaan' : '';
+    jadwal = await getAll(`crm_fu_jadwal?user_id=eq.${uid}${pf?`&product_id=eq.${pf}`:''}&select=id,jadwal_at,status,alasan,sent_at${kol},orders_new(customer_nama,customer_phone,qty,sampai_at,product_nama),crm_fu_aturan(nama)&order=jadwal_at.asc`);
   } catch (e) { jadwal = []; }
   renderJadwal();
 }
 function renderJadwal() {
-  const urut = ['menunggu','ditahan','lewat','batal','terkirim','gagal'];
-  document.getElementById('tabs').innerHTML = urut.map(s =>
-    `<button class="tab2${tab===s?' active':''}" onclick="tab='${s}';renderJadwal()">${STATUS[s].t}<span class="cnt">${jadwal.filter(j=>j.status===s).length}</span></button>`
-  ).join('');
+  const urut = ['menunggu','mengirim','ditahan','lewat','batal','terkirim','gagal'];
+  const adaLog = j => j.sent_at || j.tes_at || j.status === 'gagal';
+  const tabs = urut.filter(st => st !== 'mengirim' || jadwal.some(j => j.status === 'mengirim'));
+  document.getElementById('tabs').innerHTML = tabs.map(st =>
+    `<button class="tab2${tab===st?' active':''}" onclick="tab='${st}';renderJadwal()">${STATUS[st].t}<span class="cnt">${jadwal.filter(j=>j.status===st).length}</span></button>`
+  ).join('') + `<button class="tab2${tab==='log'?' active':''}" onclick="tab='log';renderJadwal()">Log kirim<span class="cnt">${jadwal.filter(adaLog).length}</span></button>`;
   const q = document.getElementById('q').value.trim().toLowerCase();
-  let rows = jadwal.filter(j => j.status === tab);
+  const isLog = tab === 'log';
+  let rows = isLog ? jadwal.filter(adaLog) : jadwal.filter(j => j.status === tab);
   if (q) rows = rows.filter(j => ((j.orders_new?.customer_nama||'')+' '+(j.orders_new?.customer_phone||'')).toLowerCase().includes(q));
-  if (tab !== 'menunggu' && tab !== 'ditahan') rows = rows.slice().reverse();
+  const waktuLog = j => j.sent_at || j.tes_at || j.jadwal_at;
+  if (isLog) rows = rows.slice().sort((a, b) => new Date(waktuLog(b)) - new Date(waktuLog(a)));
+  else if (tab !== 'menunggu' && tab !== 'ditahan') rows = rows.slice().reverse();
   const tampil = rows.slice(0, 300);
+  document.getElementById('thead').innerHTML = isLog
+    ? '<tr><th>Waktu</th><th>Customer</th><th>Rule</th><th>Dikirim ke</th><th>Hasil</th></tr>'
+    : '<tr><th>Waktu kirim</th><th>Customer</th><th>Rule</th><th>Paket sampai</th><th>Status</th></tr>';
+  const cust = j => `<td><div class="c-name">${esc(j.orders_new?.customer_nama||'-')}</div><div class="phone-txt">${esc(j.orders_new?.customer_phone||'')}</div></td>`;
+  const rule = j => `<td class="num-cell">${esc(j.crm_fu_aturan?.nama || '(rule dihapus)')}<div class="muted">${esc(j.orders_new?.product_nama||'')}</div></td>`;
+  const badge = (st, ket) => { const x = STATUS[st] || STATUS.menunggu; return `<span class="fase" style="color:${x.c};background:${x.b}">${ket || x.t}</span>`; };
   document.getElementById('tbody').innerHTML = tampil.length ? tampil.map(j => {
-    const s = STATUS[j.status] || STATUS.menunggu;
+    if (isLog) {
+      const tes = j.tes_at && j.status !== 'terkirim';
+      const hasil = j.status === 'terkirim' ? badge('terkirim') : j.status === 'gagal' ? badge('gagal') : tes ? badge('ditahan', 'Tes terkirim') : badge(j.status);
+      return `<tr>
+        <td class="num-cell">${fmtDT(waktuLog(j))}</td>${cust(j)}${rule(j)}
+        <td class="num-cell">${esc(j.dikirim_ke || '-')}${j.pesan?`<div class="log-pesan">${esc(j.pesan)}</div>`:''}</td>
+        <td>${hasil}${j.alasan?`<div class="muted" style="margin-top:3px">${esc(ALASAN[j.alasan]||j.alasan)}</div>`:''}${j.error?`<div class="muted" style="margin-top:3px;color:#f87171">${esc(j.error)}</div>`:''}</td>
+      </tr>`;
+    }
     return `<tr>
-      <td class="num-cell">${fmtDT(j.jadwal_at)}</td>
-      <td><div class="c-name">${esc(j.orders_new?.customer_nama||'-')}</div><div class="phone-txt">${esc(j.orders_new?.customer_phone||'')}</div></td>
-      <td class="num-cell">${esc(j.crm_fu_aturan?.nama || '(rule dihapus)')}<div class="muted">${esc(j.orders_new?.product_nama||'')}</div></td>
+      <td class="num-cell">${fmtDT(j.jadwal_at)}</td>${cust(j)}${rule(j)}
       <td class="num-cell">${fmtD(j.orders_new?.sampai_at)}<div class="muted">${j.orders_new?.qty||1} box</div></td>
-      <td><span class="fase" style="color:${s.c};background:${s.b}">${s.t}</span>${j.alasan?`<div class="muted" style="margin-top:3px">${esc(ALASAN[j.alasan]||j.alasan)}</div>`:''}</td>
+      <td>${badge(j.status)}${j.alasan?`<div class="muted" style="margin-top:3px">${esc(ALASAN[j.alasan]||j.alasan)}</div>`:''}${j.error?`<div class="muted" style="margin-top:3px;color:#f87171">${esc(j.error)}</div>`:''}${j.tes_at?`<div class="muted" style="margin-top:3px">tes terkirim ${fmtDT(j.tes_at)}</div>`:''}</td>
     </tr>`;
-  }).join('') : `<tr><td colspan="5" class="empty-cell"><div class="e-icon">🗓️</div><p>${tabelAda?'Belum ada jadwal di sini.':'Tabel jadwal belum ada.'}</p></td></tr>`;
-  document.getElementById('pager-info').textContent = rows.length > 300 ? `300 pertama dari ${rows.length} jadwal` : `${rows.length} jadwal`;
+  }).join('') : `<tr><td colspan="5" class="empty-cell"><div class="e-icon">🗓️</div><p>${tabelAda?(isLog?'Belum ada kiriman.':'Belum ada jadwal di sini.'):'Tabel jadwal belum ada.'}</p></td></tr>`;
+  document.getElementById('pager-info').textContent = rows.length > 300 ? `300 pertama dari ${rows.length} ${isLog?'kiriman':'jadwal'}` : `${rows.length} ${isLog?'kiriman':'jadwal'}`;
 }
 
 init().catch(e => toast('Gagal memuat: ' + e.message));
