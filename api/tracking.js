@@ -336,14 +336,23 @@ const aProvince    = a => a.PROVINCE_NAME    || a.province    || '';
 const aZip         = a => a.ZIP_CODE         || a.posCode     || '';
 
 /* ── Lookup destination dari Mengantar (smart scoring) ──────── */
+// Autofill Mengantar tidak kenal awalan "Kabupaten"/"Kota Administrasi", jadi dibuang dulu
+const kotaPolos = s => (s || '').trim().replace(/^(kabupaten|kab\.?|kota\s+administrasi|kota\s+adm\.?|kota)\s+/i, '').trim();
+const mirip = (a, b) => { const x = normStr(a), y = normStr(b); return !!x && !!y && (x === y || x.includes(y) || y.includes(x)); };
+
 async function lookupDest(alamat) {
   const { kelurahan, kecamatan, kabupaten, provinsi } = alamat || {};
   if (!kecamatan) return null;
-  const queries = [
-    [kelurahan, kecamatan, kabupaten].filter(Boolean).join(', '),
-    [kecamatan, kabupaten].filter(Boolean).join(', '),
+  const kota = kotaPolos(kabupaten);
+  // Area wajib di kota yang sama + kecamatan/kelurahan cocok. Kalau tidak ada, null → CS pilih manual.
+  const layak = a => (!kota || mirip(aCity(a), kota)) && (mirip(aDistrict(a), kecamatan) || (kelurahan && mirip(aSubdistrict(a), kelurahan)));
+  const pasti = a => layak(a) && kelurahan && normStr(aSubdistrict(a)) === normStr(kelurahan);
+  const queries = [...new Set([
+    [kelurahan, kecamatan].filter(Boolean).join(', '),
+    kelurahan && kota ? `${kelurahan}, ${kota}` : '',
+    [kecamatan, kota].filter(Boolean).join(', '),
     kecamatan,
-  ];
+  ].filter(Boolean))];
   const headers = {
     'User-Agent': 'Mozilla/5.0',
     'Accept': 'application/json',
@@ -366,12 +375,17 @@ async function lookupDest(alamat) {
         }
       }
     } catch(e) { /* coba query berikutnya */ }
+    if (allAreas.some(pasti)) break; // kelurahan + kota sudah pasti, tidak perlu query lain
   }
-  if (!allAreas.length) return null;
+  const calon = allAreas.filter(layak);
+  if (!calon.length) {
+    console.warn(`[lookupDest] Area tidak cocok untuk "${[kelurahan, kecamatan, kabupaten].filter(Boolean).join(', ')}" (${allAreas.length} hasil beda kota/kecamatan)`);
+    return null;
+  }
 
   // Scoring — match field by field
-  let best = allAreas[0], bestScore = -1;
-  for (const a of allAreas) {
+  let best = calon[0], bestScore = -1;
+  for (const a of calon) {
     let score = 0;
     if (kelurahan) {
       if (normStr(aSubdistrict(a)) === normStr(kelurahan)) score += 50;
@@ -381,9 +395,9 @@ async function lookupDest(alamat) {
       if (normStr(aDistrict(a)) === normStr(kecamatan)) score += 30;
       else if (aDistrict(a).toLowerCase().includes(kecamatan.toLowerCase())) score += 15;
     }
-    if (kabupaten) {
-      if (normStr(aCity(a)) === normStr(kabupaten)) score += 20;
-      else if (aCity(a).toLowerCase().includes(kabupaten.toLowerCase())) score += 10;
+    if (kota) {
+      if (normStr(aCity(a)) === normStr(kota)) score += 20;
+      else score += 10;
     }
     if (provinsi) {
       if (normStr(aProvince(a)) === normStr(provinsi)) score += 10;
@@ -851,6 +865,13 @@ async function handleCreateMengantar(req, res) {
       if (!destId) {
         destId = await lookupDestId(al);
       }
+      // Area tidak ketemu / beda kota → jangan dikirim, biar paket tidak nyasar. CS pilih area manual.
+      if (!destId) {
+        const errArea = 'Area Mengantar tidak cocok dengan alamat order. Klik "Cari Manual", pilih area yang benar, lalu kirim lagi.';
+        await sbPatch('orders_new', `?id=eq.${o.id}`, { mengantar_status: 'failed', mengantar_error: errArea }).catch(() => {});
+        results.push({ orderId: o.id, kurir, success: false, error: errArea });
+        continue;
+      }
       if (destId && destId !== al.mengantar_dest_id) {
         await sbPatch('orders_new', `?id=eq.${o.id}`, {
           alamat: { ...al, mengantar_dest_id: destId }
@@ -1023,7 +1044,7 @@ async function handleResetResi(req, res) {
 
   try {
     const rows = await sbGet('orders_new',
-      `?id=eq.${encodeURIComponent(order_id)}&user_id=eq.${encodeURIComponent(user_id)}&select=id,no_resi,ekspedisi,status,mengantar_status,status_tracking,sampai,tracking_events&limit=1`);
+      `?id=eq.${encodeURIComponent(order_id)}&user_id=eq.${encodeURIComponent(user_id)}&select=id,no_resi,ekspedisi,status,mengantar_status,status_tracking,sampai,tracking_events,alamat&limit=1`);
     const o = rows[0];
     if (!o) return res.status(404).json({ error: 'Order tidak ditemukan' });
 
@@ -1060,6 +1081,11 @@ async function handleResetResi(req, res) {
       // Event lama dihapus supaya WA tracking resi baru tetap jalan; resi lama dicatat
       tracking_events:   { resi_lama: [...riwayat, { resi: resiLama, ekspedisi: o.ekspedisi || null, reset_at: now }] },
     };
+    // Area Mengantar lama dibuang supaya dicari ulang (bisa jadi area lama yang salah)
+    if (o.alamat?.mengantar_dest_id) {
+      const { mengantar_dest_id, ...alamatTanpaArea } = o.alamat;
+      patch.alamat = alamatTanpaArea;
+    }
 
     // Hanya patch kalau resinya masih sama (cegah balapan dengan proses lain)
     const updated = await sbPatch('orders_new',
