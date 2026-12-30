@@ -1,7 +1,7 @@
 -- ═══════════════════════════════════════════════════════════════════════════
 --  Tahan order dobel + blacklist COD nomor RTS (orders_new)
 --  BELUM dijalankan di Supabase. Jalankan SETELAH migration repeat order
---  (2026-12-15-repeat-order.sql) dan SEBELUM merge PR ini.
+--  (2026-12-30-repeat-order.sql) dan SEBELUM merge PR ini.
 --  Aman dijalankan ulang (IF NOT EXISTS / CREATE OR REPLACE / DROP TRIGGER IF EXISTS).
 --
 --  Aturan (disepakati Alam 15 Des):
@@ -467,7 +467,7 @@ GRANT EXECUTE ON FUNCTION botwa_cod_diblok(uuid, text) TO service_role;
 GRANT EXECUTE ON FUNCTION botwa_hitung_tahan(uuid, uuid, text, uuid, text, timestamptz) TO service_role;
 
 -- ─── Isi awal ──────────────────────────────────────────────────────────────
--- 1) Paket yang sekarang berstatus RTS → rts_at + blacklist COD (16 nomor ADSY per 15 Des, 19 percakapan).
+-- 1) Paket yang sekarang berstatus RTS → rts_at + blacklist COD.
 UPDATE orders_new SET rts_at = coalesce(updated_at, created_at)
  WHERE rts_at IS NULL AND (botwa_tracking_rts(status_tracking) OR lower(coalesce(status, '')) IN ('retur', 'returned'));
 

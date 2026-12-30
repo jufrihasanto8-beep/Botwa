@@ -112,7 +112,7 @@ async function handleCODClosing({ conversation, convState, customer, product, us
 
   // Pengaman marker/klik dobel: order di chat ini yang baru masuk beberapa menit lalu.
   // Order kedua yang memang baru (paket lama masih jalan) TIDAK ditolak lagi: tetap masuk,
-  // lalu database menahannya (sql/2026-12-16-tahan-order-blacklist-cod.sql, Alam: "Pakai aturan baru").
+  // lalu database menahannya (sql/2026-12-30-tahan-order-blacklist-cod.sql, Alam: "Pakai aturan baru").
   const dobel = await orderBaruSamaChat(conversation.id);
   if (dobel) {
     console.warn(`[closing] Order conv ${conversation.id} baru saja masuk (${dobel.id}) — skip insert & recap (dobel)`);

@@ -1,7 +1,7 @@
 /**
  * Order ditahan + blacklist COD nomor RTS.
  *
- * Aturan utamanya ada di database (sql/2026-12-16-tahan-order-blacklist-cod.sql):
+ * Aturan utamanya ada di database (sql/2026-12-30-tahan-order-blacklist-cod.sql):
  *  - order baru otomatis ditahan kalau nomor + SKU yang sama punya paket yang masih jalan
  *    (di semua CS satu company), atau order COD dari nomor yang pernah RTS;
  *  - order ditahan TIDAK bisa dapat resi / dikirim (ditolak database, error "ORDER_DITAHAN: ...");

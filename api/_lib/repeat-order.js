@@ -16,10 +16,16 @@ const { sbGet } = require('./helpers');
 const STATUS_BERES = ['selesai', 'delivered', 'diterima', 'cancelled', 'canceled', 'batal', 'retur', 'returned'];
 // Status yang menandakan customer benar-benar pernah terima barang → order berikutnya = repeat
 const STATUS_TERKIRIM = ['selesai', 'delivered', 'diterima'];
+// Status kurir (status_tracking). Paket RTS di data masih berstatus 'dikirim', jadi tracking ikut dibaca.
+// UNDELIVERED / DELIVERY PROBLEM tetap dianggap masih jalan (paket bisa dikirim ulang).
+const TRACKING_SAMPAI = ['DELIVERED', 'POD', 'PAKET TELAH DITERIMA'];
+const TRACKING_SELESAI = [...TRACKING_SAMPAI, 'RTS', 'RETURN TO SHIPPER', 'DELIVERY RETURN',
+  'PACKAGE RETURNED TO SELLER', 'RETURNED', 'RETUR', 'CANCELLED', 'CANCELED', 'CNX', 'CSTCNC'];
 
 const norm = s => String(s || '').toLowerCase().trim();
-const orderSudahBeres = o => STATUS_BERES.includes(norm(o?.status));
-const orderTerkirim   = o => STATUS_TERKIRIM.includes(norm(o?.status));
+const trk  = o => String(o?.status_tracking || '').toUpperCase().trim();
+const orderTerkirim   = o => STATUS_TERKIRIM.includes(norm(o?.status)) || o?.sampai === true || TRACKING_SAMPAI.includes(trk(o));
+const orderSudahBeres = o => STATUS_BERES.includes(norm(o?.status)) || orderTerkirim(o) || TRACKING_SELESAI.includes(trk(o));
 
 /**
  * Hitung status repeat dari daftar order (murni, tanpa DB — gampang dites).
@@ -45,7 +51,7 @@ function nilaiRepeat(ordersConv = [], ordersCust = []) {
  * Gagal baca DB → anggap TIDAK boleh (aman, perilaku lama).
  */
 async function cekRepeatOrder(conversationId, customerId) {
-  const sel = 'select=id,status,alamat,qty,metode,created_at,conversation_id';
+  const sel = 'select=id,status,status_tracking,sampai,alamat,qty,metode,created_at,conversation_id';
   try {
     const ordersConv = conversationId
       ? await sbGet('orders_new', `?conversation_id=eq.${conversationId}&order=created_at.desc&limit=20&${sel}`)
@@ -143,6 +149,6 @@ async function isiUlangWilayahRepeat({ conversation, convState, customer, orderS
 
 module.exports = {
   isiUlangWilayahRepeat,
-  STATUS_BERES, orderSudahBeres, nilaiRepeat, cekRepeatOrder, labelRepeat,
+  STATUS_BERES, orderSudahBeres, orderTerkirim, nilaiRepeat, cekRepeatOrder, labelRepeat,
   sudahClosingAktif, stateSetelahOrder,
 };
