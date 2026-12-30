@@ -849,6 +849,8 @@ function crmMenuHTML(activePage) {
 
 function toggleCrmMenu(e) {
   if (e) e.preventDefault();
+  // Sidebar mini: menu CRM dibuka sebagai flyout di samping, bukan dilipat
+  if (window.SbMini && SbMini.aktif()) { SbMini.bukaCrm(e && e.currentTarget); return; }
   const box = document.querySelector('.sb-crm');
   if (!box) return;
   const open = box.getAttribute('data-open') !== '1';
@@ -877,3 +879,158 @@ function injectCrmMenu() {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run);
   else setTimeout(run, 0);
 })();
+
+
+/* ── SIDEBAR MINI (collapsible sidebar) ─────────────────────────────
+   Tombol « di pojok atas sidebar menciutkan sidebar jadi ikon saja,
+   halaman jadi lebih lebar. Arahkan kursor ke ikon = muncul nama menu.
+   Menu CRM di mode mini dibuka sebagai flyout di samping.
+   Status disimpan di localStorage 'sb_mini' ('1' = mini), berlaku di
+   semua halaman. Hanya layar >= 769px; di HP tampilan tidak berubah. */
+const SbMini = (function () {
+  const KEY = 'sb_mini';
+  const MQ = '(min-width: 769px)';
+  const root = document.documentElement;
+  let tip = null, fly = null, flyTimer = null;
+
+  const layarBesar = () => !window.matchMedia || window.matchMedia(MQ).matches;
+  const aktif = () => root.classList.contains('sb-mini') && layarBesar();
+
+  function pasangCss() {
+    if (document.getElementById('_sb_mini_css')) return;
+    const st = document.createElement('style');
+    st.id = '_sb_mini_css';
+    st.textContent = `
+      #sb-mini-btn{display:none}
+      @media ${MQ}{
+        #sb-mini-btn{display:flex;align-items:center;justify-content:center;width:24px;height:24px;margin-left:auto;flex-shrink:0;border-radius:6px;border:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.04);color:#94a3b8;cursor:pointer;font-size:13px;line-height:1;padding:0}
+        #sb-mini-btn:hover{border-color:#3b82f6;color:#e2e8f0}
+        body.light #sb-mini-btn{border-color:rgba(0,0,0,.1);background:rgba(0,0,0,.03);color:#64748b}
+        #sidebar{transition:width .15s ease,min-width .15s ease}
+        html.sb-mini{--sidebar-w:64px}
+        html.sb-mini #sidebar{width:64px!important;min-width:64px!important}
+        html.sb-mini #sidebar .sb-brand{flex-direction:column;gap:8px;padding:14px 0 12px!important;justify-content:center}
+        html.sb-mini #sidebar .sb-brand > div:not(.sb-logo){display:none!important}
+        html.sb-mini #sidebar .sb-brand > #sb-mini-btn{display:flex!important;margin:0}
+        html.sb-mini #sidebar .sb-section{display:none!important}
+        html.sb-mini #sidebar .bot-online{display:none!important}
+        html.sb-mini #sidebar .sb-item{justify-content:center;gap:0!important;padding:9px 0!important;margin:1px 10px!important;font-size:0!important}
+        html.sb-mini #sidebar .sb-item .si{width:18px;height:18px}
+        html.sb-mini #sidebar .sb-item .sbadge{position:absolute;top:2px;right:4px;min-width:14px!important;height:14px!important;font-size:8px!important;padding:0 3px!important;margin:0!important}
+        html.sb-mini #sidebar .sb-crm-chev{display:none!important}
+        html.sb-mini #sidebar .sb-crm-items{display:none!important}
+        html.sb-mini #sidebar .sb-user{flex-direction:column;gap:8px;padding:12px 0!important;justify-content:center}
+        html.sb-mini #sidebar .sb-user > div[style*="flex:1"]{display:none!important}
+        html.sb-mini #sidebar ._sb_theme{margin:0!important}
+      }
+      #sb-mini-tip{position:fixed;z-index:9999;pointer-events:none;background:#0f172a;color:#f1f5f9;font-size:12px;font-weight:500;padding:5px 9px;border-radius:6px;white-space:nowrap;box-shadow:0 4px 14px rgba(0,0,0,.25);display:none}
+      #sb-mini-fly{position:fixed;z-index:9998;min-width:180px;background:#1e293b;border:1px solid rgba(255,255,255,.08);border-radius:10px;padding:6px 0;box-shadow:0 8px 24px rgba(0,0,0,.3);display:none}
+      #sb-mini-fly .fly-title{font-size:10px;font-weight:600;color:#64748b;text-transform:uppercase;letter-spacing:.5px;padding:6px 14px 4px}
+      #sb-mini-fly a{display:flex;align-items:center;gap:6px;padding:7px 14px;font-size:13px;color:#cbd5e1;text-decoration:none}
+      #sb-mini-fly a:hover{background:rgba(255,255,255,.05);color:#f1f5f9}
+      #sb-mini-fly a.active{color:#93c5fd;background:rgba(59,130,246,.12)}
+      body.light #sb-mini-fly{background:#fff;border-color:rgba(0,0,0,.08)}
+      body.light #sb-mini-fly a{color:#475569}
+      body.light #sb-mini-fly a:hover{background:rgba(0,0,0,.04);color:#0f172a}
+      body.light #sb-mini-fly a.active{color:#2563eb;background:rgba(59,130,246,.1)}
+    `;
+    document.head.appendChild(st);
+  }
+
+  // Nama menu = teks langsung di dalam item (tanpa badge / ikon)
+  function namaItem(el) {
+    if (el.dataset.sbLabel) return el.dataset.sbLabel;
+    if (!el.classList.contains('sb-item')) return (el.getAttribute('title') || '').trim();
+    const t = [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join(' ').replace(/\s+/g, ' ').trim();
+    return t || (el.getAttribute('title') || '').trim();
+  }
+
+  function tampilTip(el) {
+    if (!aktif()) return;
+    const nama = namaItem(el);
+    if (!nama) return;
+    if (!tip) { tip = document.createElement('div'); tip.id = 'sb-mini-tip'; document.body.appendChild(tip); }
+    tip.textContent = nama;
+    const r = el.getBoundingClientRect();
+    tip.style.display = 'block';
+    tip.style.left = (r.right + 10) + 'px';
+    tip.style.top = (r.top + r.height / 2 - tip.offsetHeight / 2) + 'px';
+  }
+  function sembunyiTip() { if (tip) tip.style.display = 'none'; }
+
+  function bukaCrm(head) {
+    head = head || document.querySelector('#sidebar .sb-crm-head');
+    const items = document.querySelector('#sidebar .sb-crm-items');
+    if (!head || !items) return;
+    clearTimeout(flyTimer);
+    sembunyiTip();
+    if (!fly) {
+      fly = document.createElement('div'); fly.id = 'sb-mini-fly';
+      fly.addEventListener('mouseenter', () => clearTimeout(flyTimer));
+      fly.addEventListener('mouseleave', tutupCrmNanti);
+      document.body.appendChild(fly);
+    }
+    fly.innerHTML = '<div class="fly-title">CRM</div>' + [...items.querySelectorAll('a')].map(a =>
+      `<a href="${a.getAttribute('href')}" class="${a.classList.contains('active') ? 'active' : ''}">${a.innerHTML}</a>`).join('');
+    const r = head.getBoundingClientRect();
+    fly.style.display = 'block';
+    fly.style.left = (r.right + 8) + 'px';
+    fly.style.top = Math.max(8, Math.min(r.top - 6, window.innerHeight - fly.offsetHeight - 8)) + 'px';
+  }
+  function tutupCrmNanti() { clearTimeout(flyTimer); flyTimer = setTimeout(() => { if (fly) fly.style.display = 'none'; }, 250); }
+
+  function set(mini) {
+    root.classList.toggle('sb-mini', !!mini);
+    localStorage.setItem(KEY, mini ? '1' : '0');
+    const b = document.getElementById('sb-mini-btn');
+    if (b) { b.textContent = mini ? '»' : '«'; b.title = mini ? 'Lebarkan sidebar' : 'Ciutkan sidebar'; }
+    sembunyiTip();
+    if (fly) fly.style.display = 'none';
+    // beri tahu halaman (chat panel, grafik) bahwa lebar konten berubah
+    setTimeout(() => window.dispatchEvent(new Event('resize')), 180);
+  }
+
+  function pasang() {
+    const sb = document.getElementById('sidebar');
+    if (!sb) return false;
+    if (sb.dataset.sbMini) return true;
+    sb.dataset.sbMini = '1';
+    const brand = sb.querySelector('.sb-brand');
+    if (brand && !document.getElementById('sb-mini-btn')) {
+      const b = document.createElement('button');
+      b.id = 'sb-mini-btn'; b.type = 'button';
+      b.addEventListener('click', (e) => { e.preventDefault(); set(!root.classList.contains('sb-mini')); });
+      brand.appendChild(b);
+    }
+    sb.addEventListener('mouseover', (e) => {
+      if (!aktif()) return;
+      const head = e.target.closest('.sb-crm-head');
+      if (head) { bukaCrm(head); return; }
+      const it = e.target.closest('.sb-item, ._sb_theme');
+      if (it && sb.contains(it)) tampilTip(it);
+    });
+    sb.addEventListener('mouseout', (e) => {
+      if (e.relatedTarget && e.target.closest('.sb-item, ._sb_theme')?.contains(e.relatedTarget)) return;
+      sembunyiTip();
+      if (e.target.closest('.sb-crm-head')) tutupCrmNanti();
+    });
+    sb.querySelector('.sb-nav')?.addEventListener('scroll', () => { sembunyiTip(); if (fly) fly.style.display = 'none'; });
+    set(localStorage.getItem(KEY) === '1');
+    return true;
+  }
+
+  // Terapkan secepatnya biar ga kedip lebar dulu
+  if (localStorage.getItem(KEY) === '1') root.classList.add('sb-mini');
+  pasangCss();
+  const run = () => {
+    if (pasang()) return;
+    const obs = new MutationObserver(() => { if (pasang()) obs.disconnect(); });
+    obs.observe(document.body || document.documentElement, { childList: true, subtree: true });
+    setTimeout(() => obs.disconnect(), 5000);
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run);
+  else setTimeout(run, 0);
+
+  return { aktif, set, bukaCrm };
+})();
+window.SbMini = SbMini;
