@@ -717,13 +717,11 @@ function renderSidebar(activePage) {
     { id:'analytics',       href:'analytics.html',       icon:ICONS.analytics,        label:'Ringkasan' },
     { id:'dashboard',       href:'dashboard.html',       icon:ICONS.dashboard,        label:'Percakapan' },
     { id:'cases',           href:'cases.html',           icon:ICONS.cases,            label:'Cases' },
-    { id:'contacts',        href:'contacts.html',        icon:ICONS.contacts,         label:'Pelanggan' },
     { id:'aiinsights',      href:'aiinsights.html',      icon:ICONS.aiinsights,       label:'AI Insights' },
     { id:'orders',          href:'orders.html',          icon:ICONS.orders,              label:'Closing' },
     { id:'order-detail',   href:'order-detail.html',    icon:ICONS['order-detail'],     label:'Detail Order' },
     { id:'pesanan',         href:'pesanan.html',         icon:ICONS.pesanan,            label:'Pesanan' },
     { id:'followup-engine', href:'followup-engine.html', icon:ICONS['followup-engine'],label:'Follow-up' },
-    { id:'leads',           href:'leads.html',           icon:ICONS.leads,            label:'Leads' },
     { id:'products',        href:'products.html',        icon:ICONS.products,         label:'Katalog & SOP' },
     { id:'promo',           href:'promo.html',           icon:ICONS.promo,            label:'Skema Promo' },
   ];
