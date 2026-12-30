@@ -247,6 +247,51 @@ Tulis pesannya langsung, tanpa penjelasan.`;
     }
   }
 
+  // ── ACTION: variasi pesan Follow up CRM (setelah paket sampai) ──
+  if (action === 'crm-fu-variasi') {
+    const { nama_rule, patokan, produk_nama, jumlah, contoh } = body;
+    const n = Math.max(1, Math.min(5, parseInt(jumlah) || 3));
+    const hariN = parseInt(hari) || 1;
+    const waktu = patokan === 'habis'
+      ? `${hariN} hari sebelum perkiraan stok produk customer habis (saatnya menawarkan lanjut order)`
+      : `${hariN} hari setelah paket diterima customer`;
+    const produkTeks = Array.isArray(produk_nama) && produk_nama.length ? produk_nama.join(', ') : 'produk herbal';
+    const contohTeks = Array.isArray(contoh) && contoh.filter(Boolean).length
+      ? `\nVariasi yang sudah ada (jangan diulang, buat yang berbeda):\n- ${contoh.filter(Boolean).slice(0, 5).join('\n- ')}`
+      : '';
+    const prompt = `Kamu CS WhatsApp toko produk herbal. Buat ${n} variasi pesan follow-up untuk customer yang SUDAH membeli dan paketnya SUDAH sampai.
+
+Konteks:
+- Nama follow-up: ${nama_rule || '-'}
+- Dikirim: ${waktu}
+- Produk: ${produkTeks}${contohTeks}
+
+Aturan WAJIB:
+- Tiap variasi maksimal 3 kalimat, natural, hangat, tidak memaksa
+- Pakai {nama} untuk nama customer dan {produk} untuk nama produk (sistem ganti otomatis)
+- Maksimal 1 emoji per variasi
+- DILARANG markdown (*bold*, dll), ini WhatsApp
+- DILARANG kata: "sistem", "admin", "CS", "tim", "diproses"
+- Jangan janji harga, diskon, atau hasil kesehatan tertentu
+
+Tulis hanya variasinya, satu per baris, diawali "- ", tanpa penjelasan.`;
+    try {
+      const hasil = await panggilAI({
+        key: apiKey, base: aiBase, fallback: ai.fallback, label: 'ai-suggest crm-fu-variasi',
+        timeoutMs: 25000, fallbackTimeoutMs: 25000,
+        body: { model: 'claude-haiku-4-5-20251001', max_tokens: 600, messages: [{ role: 'user', content: prompt }] },
+      });
+      if (!hasil) return res.status(500).json({ error: GAGAL_AI });
+      const variasi = teksPertama(hasil.data).split('\n')
+        .map(l => l.replace(/^\s*(?:[-•*]|\d+[.)])\s*/, '').trim())
+        .filter(l => l.length > 5)
+        .slice(0, n);
+      return res.status(200).json({ variasi });
+    } catch(e) {
+      return res.status(500).json({ error: e.message });
+    }
+  }
+
   // ── ACTION: analytics insights ──
   if (action === 'analytics-insights') {
     const { prompt: insightPrompt } = body;
