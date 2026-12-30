@@ -29,6 +29,8 @@ Promo CRM (tahap 5), di putaran yang sama setelah follow up:
 - Ikut saklar Kirim CRM, nomor tes, jam kirim, dan batas per nomor CS per hari (dibagi dengan follow up).
 - Penerima yang belum terkirim 7 hari setelah `kirim_at` dibatalkan, kampanye jadi `selesai`.
 - Tabel promo belum ada (SQL tahap 5 belum jalan) = bagian promo dilewati.
+- Variabel `{hadiah}` di pesan promo diisi hadiah kampanye (mis. "Gratis Ongkir"). Potongannya sendiri dipasang
+  oleh `api/_lib/crm-reply.js` (Vercel) saat pelanggan bilang mau order lagi, bukan oleh pengirim ini.
 
 Pengaman:
 - Saklar **Kirim CRM** default OFF. OFF = tidak ada yang dikirim.
