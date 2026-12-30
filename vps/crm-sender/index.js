@@ -167,8 +167,144 @@ async function hitungTerkirimHariIni(userId, tes) {
   const rows = tes
     ? await sb(`crm_fu_jadwal?user_id=eq.${userId}&tes_at=gte.${awal}&select=session_id`)
     : await sb(`crm_fu_jadwal?status=eq.terkirim&sent_at=gte.${awal}&select=session_id`); // per nomor CS, semua user
-  for (const r of rows) { total++; peta.set(r.session_id, (peta.get(r.session_id) || 0) + 1); }
+  // Kiriman Promo CRM ikut dihitung (batas per nomor CS dibagi bareng). Tabel promo belum ada = 0.
+  const promo = await (tes
+    ? sb(`crm_promo_kirim?user_id=eq.${userId}&tes_at=gte.${awal}&select=session_id`)
+    : sb(`crm_promo_kirim?status=eq.terkirim&sent_at=gte.${awal}&select=session_id`)).catch(() => []);
+  for (const r of [...rows, ...promo]) { total++; peta.set(r.session_id, (peta.get(r.session_id) || 0) + 1); }
   return { peta, total };
+}
+
+/* ── Promo CRM (tahap 5) ── */
+const PROMO_KADALUARSA_HARI = 7;   // penerima yang belum terkirim 7 hari setelah kirim_at -> batal
+const SEGMEN_CEK_REPEAT = ['akan_habis', 'sudah_habis', 'masih_pakai', 'belum_repeat'];
+const ubahPromoKirim = (id, body, filter = '') =>
+  sb(`crm_promo_kirim?id=eq.${id}${filter}`, { method: 'PATCH', body: { ...body, updated_at: new Date().toISOString() }, prefer: 'return=representation' });
+
+// Cek ulang tepat sebelum kirim promo. Hasil sama seperti cekSebelumKirim.
+async function cekPromo(row, promo, order, peng) {
+  if (!order) return { tulis: { status: 'batal', alasan: 'order_batal' } };
+  const custId = row.customer_id || order.customer_id;
+  const customer = custId ? (await sb(`customers?id=eq.${custId}&select=nama,wa_number,reply_jid,opt_out_promo&limit=1`))[0] || null : null;
+  if (customer?.opt_out_promo) return { tulis: { status: 'batal', alasan: 'opt_out' } };
+  if (SEGMEN_CEK_REPEAT.includes(promo.segmen) && custId && order.product_id && order.sampai_at) {
+    const rep = await sb(`orders_new?customer_id=eq.${custId}&product_id=eq.${order.product_id}&id=neq.${order.id}` +
+      `&or=(status.is.null,status.neq.cancelled)&created_at=gt.${encodeURIComponent(order.sampai_at)}&select=id&limit=1`);
+    if (rep.length) return { tulis: { status: 'batal', alasan: 'sudah_repeat' } };
+  }
+  const convId = row.conversation_id || order.conversation_id || null;
+  if (convId) {
+    const conv = (await sb(`conversations?id=eq.${convId}&select=status&limit=1`))[0];
+    if (conv?.status === 'eskalasi') return { tunda: 'chat sedang eskalasi' };
+    const jeda = parseInt(peng.jeda_chat_jam, 10) || 0;
+    if (jeda > 0) {
+      const sejak = new Date(Date.now() - jeda * 3600000).toISOString();
+      const baru = await sb(`conv_messages?conversation_id=eq.${convId}&role=eq.customer&created_at=gt.${encodeURIComponent(sejak)}&select=id&limit=1`);
+      if (baru.length) return { tunda: 'customer baru chat' };
+    }
+  }
+  return { lanjut: { customer, convId } };
+}
+
+async function kirimPromo({ peng, uid, tes, nomorTes, hitung, batas, maksCoba, cacheSesi, cacheProduk, sisa }) {
+  let promos;
+  try {
+    promos = await sb(`crm_promo?user_id=eq.${uid}&status=eq.terjadwal&kirim_at=lte.${encodeURIComponent(new Date().toISOString())}&select=*&order=kirim_at.asc`);
+  } catch (e) { return 0; } // tabel promo belum ada (SQL tahap 5 belum jalan)
+  let terkirim = 0;
+  for (const promo of promos) {
+    if (berhenti || terkirim >= sisa) break;
+    const umurHari = (Date.now() - new Date(promo.kirim_at).getTime()) / 86400000;
+    if (!CEK && umurHari > PROMO_KADALUARSA_HARI && !tes) {
+      await sb(`crm_promo_kirim?promo_id=eq.${promo.id}&status=eq.menunggu`, { method: 'PATCH', body: { status: 'batal', alasan: 'waktu_lewat', updated_at: new Date().toISOString() } }).catch(() => {});
+      await sb(`crm_promo?id=eq.${promo.id}`, { method: 'PATCH', body: { status: 'selesai', updated_at: new Date().toISOString() } }).catch(() => {});
+      log(`promo ${promo.id.slice(0, 8)}: lewat ${PROMO_KADALUARSA_HARI} hari, sisa penerima dibatalkan`);
+      continue;
+    }
+    const rows = await sb(`crm_promo_kirim?promo_id=eq.${promo.id}&status=eq.menunggu${tes ? '&tes_at=is.null' : ''}&order=created_at.asc&limit=${Math.max(1, sisa - terkirim)}`);
+    if (!rows.length) {
+      if (!CEK && !tes) {
+        const masih = await sb(`crm_promo_kirim?promo_id=eq.${promo.id}&status=in.(menunggu,mengirim)&select=id&limit=1`);
+        if (!masih.length) {
+          await sb(`crm_promo?id=eq.${promo.id}`, { method: 'PATCH', body: { status: 'selesai', updated_at: new Date().toISOString() } }).catch(() => {});
+          log(`promo ${promo.id.slice(0, 8)}: semua penerima sudah diproses, selesai`);
+        }
+      }
+      continue;
+    }
+    log(`promo ${promo.id.slice(0, 8)} "${(promo.nama || '').slice(0, 30)}": ${rows.length} penerima siap${tes ? ' (MODE TES ke ' + samar(nomorTes) + ')' : ''}`);
+    const penuhDicatat = new Set();
+    for (const row of rows) {
+      if (berhenti || terkirim >= sisa) break;
+      if (tes && hitung.total >= BATAS_TES_PER_HARI) { log(`user ${uid.slice(0, 8)}: batas tes ${BATAS_TES_PER_HARI}/hari tercapai`); return terkirim; }
+      try {
+        const order = row.order_id ? (await sb(`orders_new?id=eq.${row.order_id}&select=*&limit=1`))[0] || null : null;
+        const cek = await cekPromo(row, promo, order, peng);
+        if (cek.tulis) {
+          log(`promo-kirim ${row.id.slice(0, 8)} -> ${cek.tulis.status} (${cek.tulis.alasan})`);
+          if (!CEK) await ubahPromoKirim(row.id, cek.tulis, '&status=eq.menunggu');
+          continue;
+        }
+        if (cek.tunda) { log(`promo-kirim ${row.id.slice(0, 8)} ditunda: ${cek.tunda}`); continue; }
+        const { customer, convId } = cek.lanjut;
+
+        const { produk, sid } = await produkInfo(row.product_id || order.product_id, uid, cacheProduk);
+        if ((hitung.peta.get(sid) || 0) >= batas) {
+          if (!penuhDicatat.has(sid)) { log(`nomor CS ${sid.slice(0, 8)}: batas ${batas}/hari tercapai`); penuhDicatat.add(sid); }
+          continue;
+        }
+        if (!(await sesiTerhubung(sid, cacheSesi))) {
+          if (!CEK) await ubahPromoKirim(row.id, { error: 'WA nomor CS tidak terhubung, dicoba lagi putaran berikutnya' }, '&status=eq.menunggu');
+          continue;
+        }
+        const tujuanAsli = customer?.reply_jid || customer?.wa_number || L.normalisasiNomor(order.customer_phone);
+        const tujuan = tes ? nomorTes : tujuanAsli;
+        if (!tujuan) {
+          if (!CEK) await ubahPromoKirim(row.id, { status: 'gagal', alasan: 'nomor_kosong', error: 'nomor customer tidak ada' }, '&status=eq.menunggu');
+          continue;
+        }
+        const pesan = L.isiVariabel(L.pilihVariasi(promo), { order, produk, customer });
+        const gambar = promo.gambar_url || null;
+        if (!pesan && !gambar) {
+          if (!CEK) await ubahPromoKirim(row.id, { status: 'gagal', alasan: 'pesan_kosong', error: 'promo tidak punya isi pesan' }, '&status=eq.menunggu');
+          continue;
+        }
+        if (CEK) { log(`[cek] promo akan kirim ${row.id.slice(0, 8)} ke ${samar(tujuan)} via ${sid.slice(0, 8)}: ${pesan.slice(0, 80)}`); continue; }
+
+        const pegang = await ubahPromoKirim(row.id, { status: 'mengirim', percobaan: (row.percobaan || 0) + 1 }, '&status=eq.menunggu');
+        if (!Array.isArray(pegang) || !pegang.length) continue;
+        try {
+          const wamid = await kirimGateway({ sid, tujuan, pesan, gambar });
+          const kapan = new Date().toISOString();
+          if (tes) {
+            await ubahPromoKirim(row.id, { status: 'menunggu', percobaan: row.percobaan || 0, tes_at: kapan, pesan, dikirim_ke: tujuan, session_id: sid, wamid, error: null });
+          } else {
+            await ubahPromoKirim(row.id, { status: 'terkirim', sent_at: kapan, pesan, dikirim_ke: tujuan, session_id: sid, wamid, error: null, alasan: null });
+            if (convId) {
+              await sb('conv_messages', { method: 'POST', prefer: 'return=minimal', body: {
+                conversation_id: convId, role: 'ai', isi: `[Promo CRM: ${promo.nama || 'Promo'}] ${pesan}`, wamid: wamid || null, media: gambar || null,
+              } }).catch(e => log(`simpan chat promo gagal ${row.id.slice(0, 8)}:`, e.message));
+            }
+          }
+          hitung.peta.set(sid, (hitung.peta.get(sid) || 0) + 1); hitung.total++;
+          terkirim++;
+          log(`promo terkirim ${row.id.slice(0, 8)} ke ${samar(tujuan)} via ${sid.slice(0, 8)}${tes ? ' (tes)' : ''}`);
+        } catch (e) {
+          const coba = (row.percobaan || 0) + 1;
+          const habis = e.tidakPasti || coba >= maksCoba;
+          await ubahPromoKirim(row.id, habis
+            ? { status: 'gagal', alasan: e.tidakPasti ? 'tidak_pasti' : 'gagal_kirim', error: e.message.slice(0, 300) }
+            : { status: 'menunggu', error: e.message.slice(0, 300) }).catch(() => {});
+          log(`promo gagal ${row.id.slice(0, 8)} (percobaan ${coba}/${maksCoba}${habis ? ', berhenti' : ''}): ${e.message}`);
+          if (/session|tidak terhubung|not connected|disconnected/i.test(e.message)) cacheSesi.set(sid, false);
+        }
+        if (!berhenti) await tidur(L.jedaAcak(5, 15));
+      } catch (e) {
+        log(`promo-kirim ${row.id.slice(0, 8)} error:`, e.message);
+      }
+    }
+  }
+  return terkirim;
 }
 
 /* ── Satu putaran ── */
@@ -186,6 +322,9 @@ async function putaran() {
       await sb(`crm_fu_jadwal?status=eq.mengirim&updated_at=lt.${encodeURIComponent(macet)}`, {
         method: 'PATCH', body: { status: 'gagal', alasan: 'tidak_pasti', error: 'proses berhenti saat mengirim, cek manual apakah pesan sampai', updated_at: new Date().toISOString() },
       }).catch(e => log('cek macet gagal:', e.message));
+      await sb(`crm_promo_kirim?status=eq.mengirim&updated_at=lt.${encodeURIComponent(macet)}`, {
+        method: 'PATCH', body: { status: 'gagal', alasan: 'tidak_pasti', error: 'proses berhenti saat mengirim, cek manual apakah pesan sampai', updated_at: new Date().toISOString() },
+      }).catch(() => {});
       await sb('crm_pengaturan?user_id=not.is.null', { method: 'PATCH', body: { pengirim_cek_at: new Date().toISOString() } })
         .catch(e => log('tanda hidup gagal:', e.message));
     }
@@ -210,8 +349,7 @@ async function putaran() {
         `&jadwal_at=lte.${encodeURIComponent(now.toISOString())}&jadwal_at=gt.${encodeURIComponent(batasBawah)}` +
         (tes ? '&tes_at=is.null' : '') +
         `&select=*,orders_new(*),crm_fu_aturan(*)&order=jadwal_at.asc&limit=${MAKS_PER_PUTARAN}`);
-      if (!rows.length) continue;
-      log(`user ${uid.slice(0, 8)}: ${rows.length} jadwal siap${tes ? ' (MODE TES ke ' + samar(nomorTes) + ')' : ''}`);
+      if (rows.length) log(`user ${uid.slice(0, 8)}: ${rows.length} jadwal siap${tes ? ' (MODE TES ke ' + samar(nomorTes) + ')' : ''}`);
 
       const hitung = await hitungTerkirimHariIni(uid, tes);
       const batas = Math.max(1, parseInt(peng.batas_per_nomor, 10) || 20);
@@ -295,6 +433,11 @@ async function putaran() {
           log(`jadwal ${row.id.slice(0, 8)} error:`, e.message);
         }
       }
+
+      // ── Promo CRM (tahap 5): setelah follow up, pakai saklar/tes/jam/batas yang sama ──
+      if (!berhenti && terkirim < MAKS_PER_PUTARAN) {
+        terkirim += await kirimPromo({ peng, uid, tes, nomorTes, hitung, batas, maksCoba, cacheSesi, cacheProduk, sisa: MAKS_PER_PUTARAN - terkirim });
+      }
     }
   } catch (e) {
     log('putaran error:', e.message);
@@ -327,4 +470,4 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
 process.on('unhandledRejection', e => log('unhandledRejection:', e && e.message));
 
 if (require.main === module) utama();
-module.exports = { putaran, cekSebelumKirim };
+module.exports = { putaran, cekSebelumKirim, cekPromo };

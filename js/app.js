@@ -808,7 +808,7 @@ const CRM_MENU = [
   { id:'crm-ringkasan',  href:'crm-ringkasan.html',           label:'Ringkasan' },
   { id:'crm-percakapan', href:'dashboard.html?mode=crm',      label:'Percakapan' },
   { id:'crm-followup',   href:'crm-followup.html',           label:'Follow up CRM' },
-  { id:'crm-promo',      href:'crm-segera.html?menu=promo',    label:'Promo CRM',     segera:true },
+  { id:'crm-promo',      href:'crm-promo.html',              label:'Promo CRM' },
 ];
 
 function crmActiveFromUrl() {

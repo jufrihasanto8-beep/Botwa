@@ -55,9 +55,18 @@ function skenario(o) {
     if (m === 'POST') { panggilan.post.push({ tabel, body: JSON.parse(opt.body) }); return json(null, 201); }
     if (tabel === 'crm_pengaturan') return json([{ user_id: 'u1uuuuuuuu', kirim_aktif: o.aktif !== false, nomor_tes: o.nomorTes || null,
       jam_mulai: '00:00', jam_selesai: '00:00', batas_per_nomor: o.batas || 20, jeda_chat_jam: 3, maks_coba: 3 }]);
-    if (tabel === 'crm_fu_jadwal') return json(u.searchParams.get('select') === 'session_id' ? (o.terkirimHariIni || []) : [row]);
-    if (tabel === 'orders_new') return json(o.repeat ? [{ id: 'o2' }] : []);
-    if (tabel === 'customers') return json([{ nama: 'Budi', wa_number: '6281200000001', reply_jid: null, opt_out_promo: false }]);
+    if (tabel === 'crm_fu_jadwal') return json(u.searchParams.get('select') === 'session_id' ? (o.terkirimHariIni || []) : (o.tanpaFU ? [] : [row]));
+    if (tabel === 'crm_promo') { if (!o.promo) throw new Error('tabel promo belum ada'); return json([o.promo]); }
+    if (tabel === 'crm_promo_kirim') {
+      if (u.searchParams.get('select') === 'session_id') return json([]);
+      if (u.search.includes('status=in.')) return json(o.promoMasih || []);
+      return json(o.promoRows || []);
+    }
+    if (tabel === 'orders_new') {
+      if (u.search.startsWith('?id=eq.')) return json([row.orders_new]);
+      return json(o.repeat ? [{ id: 'o2' }] : []);
+    }
+    if (tabel === 'customers') return json([{ nama: 'Budi', wa_number: '6281200000001', reply_jid: null, opt_out_promo: !!o.optOut }]);
     if (tabel === 'conversations') return json([{ status: o.convStatus || 'selesai' }]);
     if (tabel === 'conv_messages') return json(o.baruChat ? [{ id: 'm' }] : []);
     if (tabel === 'products') return json([{ id: 'p1', nama: 'Serum', durasi_konsumsi_hari: 30, wa_session_id: 'sesiA' }]);
@@ -143,6 +152,61 @@ const statusAkhir = (p) => p.patch.filter(x => x.tabel === 'crm_fu_jadwal' && x.
   assert.ok(p.patch.some(x => x.body.alasan === 'produk_dikeluarkan'));
   assert.strictEqual(p.gateway.length, 0);
   console.log('produk dikeluarkan OK');
+
+  // ── Promo CRM ──
+  const promo = { id: 'pr1aaaaaaa', nama: 'Diskon Repeat', segmen: 'akan_habis', variasi: ['Kak {nama}, {produk} lagi promo nih'], gambar_url: null,
+    kirim_at: new Date(Date.now() - 3600000).toISOString(), status: 'terjadwal' };
+  const pk = { id: 'pk1aaaaaaa', promo_id: 'pr1aaaaaaa', user_id: 'u1uuuuuuuu', customer_id: 'c1', conversation_id: 'v1', order_id: 'o1', product_id: 'p1', status: 'menunggu', percobaan: 0 };
+  const statusPromo = (p) => p.patch.filter(x => x.tabel === 'crm_promo_kirim' && x.q.includes('id=eq.pk1')).map(x => x.body.status).filter(Boolean);
+
+  p = skenario({ tanpaFU: true, promo, promoRows: [pk] });
+  await putaran();
+  assert.strictEqual(p.gateway.length, 1);
+  assert.strictEqual(p.gateway[0].message, 'Kak Budi, Serum lagi promo nih');
+  assert.strictEqual(p.gateway[0].wa_number, '6281200000001');
+  assert.deepStrictEqual(statusPromo(p), ['mengirim', 'terkirim']);
+  assert.ok(p.post.some(x => x.tabel === 'conv_messages' && x.body.isi.startsWith('[Promo CRM: Diskon Repeat]')));
+  console.log('promo live OK');
+
+  p = skenario({ tanpaFU: true, promo, promoRows: [pk], nomorTes: '081299990000' });
+  await putaran();
+  assert.strictEqual(p.gateway[0].wa_number, '6281299990000');
+  assert.deepStrictEqual(statusPromo(p), ['mengirim', 'menunggu']);
+  assert.ok(!p.post.some(x => x.tabel === 'conv_messages'));
+  console.log('promo mode tes OK');
+
+  p = skenario({ tanpaFU: true, promo, promoRows: [pk], repeat: true });
+  await putaran();
+  assert.strictEqual(p.gateway.length, 0);
+  assert.ok(p.patch.some(x => x.tabel === 'crm_promo_kirim' && x.body.alasan === 'sudah_repeat'));
+  console.log('promo: customer sudah repeat dibatalkan OK');
+
+  p = skenario({ tanpaFU: true, promo: { ...promo, segmen: 'sudah_repeat' }, promoRows: [pk], repeat: true });
+  await putaran();
+  assert.strictEqual(p.gateway.length, 1);
+  console.log('promo segmen sudah repeat tetap dikirim OK');
+
+  p = skenario({ tanpaFU: true, promo, promoRows: [pk], optOut: true });
+  await putaran();
+  assert.strictEqual(p.gateway.length, 0);
+  assert.ok(p.patch.some(x => x.body.alasan === 'opt_out'));
+  console.log('promo opt-out OK');
+
+  p = skenario({ tanpaFU: true, promo, promoRows: [pk], aktif: false });
+  await putaran();
+  assert.strictEqual(p.gateway.length, 0);
+  console.log('promo saklar off OK');
+
+  p = skenario({ tanpaFU: true, promo, promoRows: [], promoMasih: [] });
+  await putaran();
+  assert.ok(p.patch.some(x => x.tabel === 'crm_promo' && x.body.status === 'selesai'));
+  console.log('promo selesai kalau semua penerima diproses OK');
+
+  p = skenario({ tanpaFU: true, promo: { ...promo, kirim_at: new Date(Date.now() - 8 * 86400000).toISOString() }, promoRows: [pk] });
+  await putaran();
+  assert.strictEqual(p.gateway.length, 0);
+  assert.ok(p.patch.some(x => x.tabel === 'crm_promo_kirim' && x.body.alasan === 'waktu_lewat'));
+  console.log('promo lewat 7 hari dibatalkan OK');
 
   console.log('SEMUA TES PENGIRIM CRM LULUS');
   process.exit(0);
