@@ -91,6 +91,10 @@ async function findOrCreateConversation(userId, customerId, sumber, productId) {
         // PERTAHANKAN closed_order_id — penanda permanen bahwa conversation ini sudah pernah closing
         // Bot tidak akan proses order baru di conversation yang sama
         closed_order_id: prevState.closed_order_id || null,
+        // PERTAHANKAN penanda batal — tanpa ini notif "Pembatalan Order" kekirim lagi tiap pesan baru
+        // dan jawaban "YA/TIDAK" atas pertanyaan batal tidak kebaca
+        cancel_order_id:        prevState.cancel_order_id || null,
+        cancel_confirm_pending: prevState.cancel_confirm_pending || null,
         // Simpan wilayah lama sebagai referensi → Claude konfirmasi ke customer dulu sebelum pakai
         // Tidak langsung auto-hitung (customer mungkin ganti alamat), tapi tidak tanya dari nol
         prev_wilayah: prevState.wilayah || null,
