@@ -807,16 +807,18 @@ window.addEventListener('productSwitch', () => checkBotStatus());
    otomatis lewat injectCrmMenu(); halaman renderSidebar() memanggil
    crmMenuHTML() langsung. */
 const CRM_MENU = [
-  { id:'crm-percakapan', href:'crm-percakapan.html',          label:'Percakapan' },
   { id:'crm-ringkasan',  href:'crm-ringkasan.html',           label:'Ringkasan' },
-  { id:'crm-followup',   href:'crm-segera.html?menu=followup', label:'Follow up CRM', segera:true },
+  { id:'crm-percakapan', href:'dashboard.html?mode=crm',      label:'Percakapan' },
+  { id:'crm-followup',   href:'crm-followup.html',           label:'Follow up CRM' },
   { id:'crm-promo',      href:'crm-segera.html?menu=promo',    label:'Promo CRM',     segera:true },
 ];
 
 function crmActiveFromUrl() {
   const path = (location.pathname.split('/').pop() || '').toLowerCase();
   if (path === 'crm-percakapan.html') return 'crm-percakapan';
+  if (path === 'dashboard.html' && new URLSearchParams(location.search).get('mode') === 'crm') return 'crm-percakapan';
   if (path === 'crm-ringkasan.html')  return 'crm-ringkasan';
+  if (path === 'crm-followup.html')   return 'crm-followup';
   if (path === 'crm-segera.html') {
     const m = new URLSearchParams(location.search).get('menu');
     return m === 'promo' ? 'crm-promo' : 'crm-followup';

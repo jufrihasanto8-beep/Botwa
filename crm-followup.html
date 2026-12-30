@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<link rel="icon" type="image/png" href="img/logo-adsy.png">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Follow up CRM · Adsy CS</title>
+<script>if(localStorage.getItem('cs_theme')==='light')document.body.classList.add('light');</script>
+<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/crm.css">
+<style>
+.fu-row{display:grid;grid-template-columns:28px 1.2fr 1.3fr 70px 80px 1fr 2.4fr 54px 30px;gap:8px;align-items:start;padding:10px 20px;border-bottom:1px solid var(--border)}
+.fu-row.hdr{font-size:10px;font-weight:700;color:var(--text-2);text-transform:uppercase;letter-spacing:.5px;background:var(--bg);align-items:center}
+.fu-row input,.fu-row select,.fu-row textarea,.sel{width:100%;padding:7px 9px;border:1px solid var(--border);background:var(--bg);color:var(--text);border-radius:7px;font-size:12px;outline:none;font-family:inherit}
+.fu-row textarea{min-height:54px;resize:vertical}
+.fu-row .urut{font-size:12px;color:var(--text-2);padding-top:8px;text-align:center}
+.fu-row .del{background:none;border:none;color:#ef4444;font-size:15px;cursor:pointer;padding-top:6px}
+.sw{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--text-2);padding-top:7px}
+.btn-p{padding:7px 14px;border-radius:8px;border:none;background:#3b82f6;color:#fff;font-size:12px;font-weight:600;cursor:pointer}
+.btn-p:disabled{opacity:.5;cursor:default}
+.btn-g{padding:7px 14px;border-radius:8px;border:1px solid var(--border);background:none;color:var(--text-2);font-size:12px;font-weight:500;cursor:pointer}
+.btn-g:hover{border-color:#3b82f6;color:#3b82f6}
+.bar-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 20px;border-bottom:1px solid var(--border)}
+.hint{font-size:11px;color:var(--text-2);line-height:1.5}
+.info-box{margin:0 24px 16px;padding:10px 14px;border-radius:10px;border:1px solid rgba(59,130,246,.25);background:rgba(59,130,246,.07);color:#93c5fd;font-size:12px}
+body.light .info-box{color:#2563eb}
+#toast{position:fixed;bottom:20px;right:20px;background:#1e293b;color:#f1f5f9;padding:10px 16px;border-radius:8px;font-size:13px;opacity:0;transition:opacity .2s;z-index:99;pointer-events:none}
+#toast.show{opacity:1}
+@media(max-width:900px){.fu-row{grid-template-columns:1fr 1fr}.fu-row.hdr{display:none}.fu-row .urut{display:none}}
+</style>
+</head>
+<body>
+<div id="toast"></div>
+<div class="app-layout">
+  <div id="sidebar-container"></div>
+  <div class="main-content" style="overflow-y:auto;height:100vh">
+
+    <div class="ph">
+      <div class="ph-left">
+        <h1>💚 Follow up CRM</h1>
+        <p>Atur jadwal follow up per produk setelah paket sampai</p>
+      </div>
+      <div class="ph-right" style="align-items:center">
+        <select class="sel" id="prod-sel" style="min-width:200px" onchange="pilihProduk(this.value)"></select>
+      </div>
+    </div>
+
+    <div style="height:16px"></div>
+    <div class="info-box">Belum ada pesan yang dikirim dari menu ini. Di sini jadwalnya cuma diatur dan dibuat; pengirimnya menyusul di tahap berikutnya.</div>
+    <div class="note-box" id="note" style="display:none"></div>
+
+    <!-- ATURAN -->
+    <div class="tc">
+      <div class="tc-hdr">
+        <div class="tc-hdr-left">
+          <div class="tc-hdr-icon">🗓️</div>
+          <div>
+            <div class="tc-hdr-title">Aturan follow up · <span id="nama-prod">-</span></div>
+            <div class="tc-hdr-sub" id="durasi-info"></div>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn-g" onclick="isiContoh()">Isi contoh</button>
+          <button class="btn-g" onclick="tambahBaris()">+ Tambah baris</button>
+          <button class="btn-p" id="btn-simpan" onclick="simpanAturan()">Simpan aturan</button>
+        </div>
+      </div>
+      <div class="fu-row hdr"><div>#</div><div>Nama</div><div>Patokan</div><div>Hari</div><div>Jam (WIB)</div><div>Jenis pesan</div><div>Isi pesan / instruksi AI</div><div>Aktif</div><div></div></div>
+      <div id="aturan-list"></div>
+      <div class="bar-row"><div class="hint">
+        <b>Template</b>: dikirim apa adanya, <code>{nama}</code> dan <code>{produk}</code> diganti otomatis.
+        <b>Instruksi AI</b>: tulis maksudnya (misal "tanya perkembangan setelah seminggu pakai, jangan jualan"), AI yang menulis pesannya.
+        <b>Sebelum habis</b> butuh durasi konsumsi produk (Katalog &amp; SOP).
+      </div></div>
+    </div>
+
+    <!-- JADWAL -->
+    <div class="tc">
+      <div class="tc-hdr">
+        <div class="tc-hdr-left">
+          <div class="tc-hdr-icon">📋</div>
+          <div>
+            <div class="tc-hdr-title">Jadwal follow up</div>
+            <div class="tc-hdr-sub">Dibuat dari order yang paketnya sudah sampai. Order yang sampai setelah aturan dibuat masuk otomatis saat jadwal diperbarui.</div>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <button class="btn-g" onclick="perbarui()">↻ Perbarui jadwal</button>
+          <select class="sel" id="backfill-hari" style="width:auto">
+            <option value="7">7 hari terakhir</option>
+            <option value="14">14 hari terakhir</option>
+            <option value="30" selected>30 hari terakhir</option>
+            <option value="60">60 hari terakhir</option>
+          </select>
+          <button class="btn-g" onclick="ambilOrderLama()">Ambil order yang sudah sampai</button>
+        </div>
+      </div>
+      <div class="tc-toolbar">
+        <div class="tabs2" id="tabs"></div>
+        <div class="search2">🔍 <input id="q" placeholder="Cari nama / nomor" oninput="renderJadwal()"></div>
+      </div>
+      <div class="tc-wrap">
+        <table>
+          <thead><tr><th>Waktu kirim</th><th>Customer</th><th>Aturan</th><th>Paket sampai</th><th>Status</th></tr></thead>
+          <tbody id="tbody"><tr><td colspan="5" class="empty-cell"><p>Memuat…</p></td></tr></tbody>
+        </table>
+      </div>
+      <div class="pager"><div class="pager-info" id="pager-info"></div><div></div></div>
+    </div>
+
+  </div>
+</div>
+
+<script src="js/config.js"></script>
+<script src="js/app.js"></script>
+<script src="js/prod-switcher.js"></script>
+<script src="js/theme.js"></script>
+<script>
+Auth.guard();
+document.getElementById('sidebar-container').innerHTML = renderSidebar('crm-followup');
+
+const SB_URL = window.SUPABASE_URL, SB_KEY = window.SUPABASE_ANON_KEY;
+const H = { 'Content-Type':'application/json', apikey:SB_KEY, Authorization:'Bearer '+SB_KEY };
+const uid = Auth.getUser()?.id;
+let produk = [], prodId = null, aturan = [], hapusIds = [], jadwal = [], tab = 'menunggu', tabelAda = true;
+
+const STATUS = {
+  menunggu: { t:'Menunggu',  c:'#93c5fd', b:'rgba(59,130,246,.12)' },
+  ditahan:  { t:'Ditahan',   c:'#fcd34d', b:'rgba(245,158,11,.14)' },
+  lewat:    { t:'Lewat',     c:'#94a3b8', b:'rgba(148,163,184,.12)' },
+  batal:    { t:'Batal',     c:'#fda4af', b:'rgba(244,63,94,.12)' },
+  terkirim: { t:'Terkirim',  c:'#86efac', b:'rgba(34,197,94,.12)' },
+  gagal:    { t:'Gagal',     c:'#fda4af', b:'rgba(244,63,94,.12)' },
+};
+const ALASAN = {
+  sudah_repeat:'customer sudah order lagi', order_batal:'order batal / RTS', aturan_dihapus:'aturan dihapus',
+  aturan_nonaktif:'aturan dimatikan', durasi_kosong:'durasi produk kosong', komplain:'chat sedang eskalasi',
+  waktu_lewat:'waktunya sudah lewat',
+};
+
+function esc(s){ return (s==null?'':String(s)).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function toast(m){ const t=document.getElementById('toast'); t.textContent=m; t.className='show'; setTimeout(()=>t.className='',3000); }
+function fmtDT(d){ return d ? new Date(d).toLocaleString('id-ID',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Jakarta'}) : '-'; }
+function fmtD(d){ return d ? new Date(d).toLocaleDateString('id-ID',{day:'numeric',month:'short',year:'numeric',timeZone:'Asia/Jakarta'}) : '-'; }
+
+async function req(path, opt={}) {
+  const r = await fetch(`${SB_URL}/rest/v1/${path}`, { headers: { ...H, ...(opt.prefer?{Prefer:opt.prefer}:{}) }, method: opt.method||'GET', body: opt.body ? JSON.stringify(opt.body) : undefined });
+  const txt = await r.text();
+  const data = txt ? JSON.parse(txt) : null;
+  if (!r.ok) { const e = new Error(data?.message || ('HTTP '+r.status)); e.code = data?.code; throw e; }
+  return data;
+}
+async function getAll(path) {
+  const all = [];
+  for (let off = 0; off < 50000; off += 1000) {
+    const rows = await req(`${path}${path.includes('?')?'&':'?'}limit=1000&offset=${off}`);
+    all.push(...rows); if (rows.length < 1000) break;
+  }
+  return all;
+}
+function tabelBelumAda(e) { return e && (e.code === '42P01' || e.code === 'PGRST205' || e.code === 'PGRST202' || /does not exist|Could not find/i.test(e.message)); }
+function tampilBelumAda() {
+  tabelAda = false;
+  const n = document.getElementById('note');
+  n.style.display = ''; n.textContent = 'Tabel jadwal CRM belum ada di database (SQL CRM tahap 2 belum dijalankan). Aturan belum bisa disimpan.';
+  document.getElementById('btn-simpan').disabled = true;
+}
+
+async function init() {
+  produk = await req(`products?user_id=eq.${uid}&aktif=eq.true&select=*&order=created_at.asc`);
+  const sel = document.getElementById('prod-sel');
+  sel.innerHTML = produk.map(p => `<option value="${p.id}">${esc(p.nama)}</option>`).join('');
+  const awal = (window.__activeProductFilter && produk.some(p => p.id === window.__activeProductFilter)) ? window.__activeProductFilter : produk[0]?.id;
+  if (!awal) { document.getElementById('aturan-list').innerHTML = '<div class="empty-cell"><p>Belum ada produk aktif.</p></div>'; return; }
+  sel.value = awal;
+  await pilihProduk(awal);
+  perbarui(true); // tarik order yang baru sampai ke jadwal (tidak mengirim apa pun)
+}
+
+async function pilihProduk(id) {
+  prodId = id; hapusIds = [];
+  const p = produk.find(x => x.id === id);
+  document.getElementById('nama-prod').textContent = p?.nama || '-';
+  document.getElementById('durasi-info').textContent = p?.durasi_konsumsi_hari
+    ? `Durasi konsumsi: ${p.durasi_konsumsi_hari} hari per box`
+    : 'Durasi konsumsi belum diisi: aturan "sebelum habis" belum bisa jalan';
+  try {
+    aturan = await req(`crm_fu_aturan?product_id=eq.${id}&user_id=eq.${uid}&order=urutan.asc,created_at.asc`);
+  } catch (e) {
+    if (tabelBelumAda(e)) { tampilBelumAda(); aturan = []; } else { toast('Gagal memuat aturan: ' + e.message); aturan = []; }
+  }
+  renderAturan();
+  await muatJadwal();
+}
+
+function renderAturan() {
+  const el = document.getElementById('aturan-list');
+  if (!aturan.length) { el.innerHTML = '<div class="empty-cell" style="padding:28px"><p>Belum ada aturan. Klik "Isi contoh" atau "+ Tambah baris".</p></div>'; return; }
+  el.innerHTML = aturan.map((a, i) => `<div class="fu-row">
+    <div class="urut">${i+1}</div>
+    <div><input value="${esc(a.nama)}" placeholder="Cek paket" oninput="aturan[${i}].nama=this.value"></div>
+    <div><select onchange="aturan[${i}].patokan=this.value">
+      <option value="sampai"${a.patokan==='sampai'?' selected':''}>H+ setelah sampai</option>
+      <option value="habis"${a.patokan==='habis'?' selected':''}>Hari sebelum habis</option>
+    </select></div>
+    <div><input type="number" min="0" max="365" value="${a.hari}" oninput="aturan[${i}].hari=this.value"></div>
+    <div><input type="time" value="${esc(String(a.jam||'10:00').slice(0,5))}" oninput="aturan[${i}].jam=this.value"></div>
+    <div><select onchange="aturan[${i}].mode=this.value">
+      <option value="template"${a.mode==='template'?' selected':''}>Template</option>
+      <option value="ai"${a.mode==='ai'?' selected':''}>Instruksi AI</option>
+    </select></div>
+    <div><textarea placeholder="${a.mode==='ai'?'Instruksi buat AI…':'Halo kak {nama}…'}" oninput="aturan[${i}].isi=this.value">${esc(a.isi)}</textarea></div>
+    <div><label class="sw"><input type="checkbox" ${a.aktif!==false?'checked':''} onchange="aturan[${i}].aktif=this.checked" style="width:auto"> on</label></div>
+    <div><button class="del" title="Hapus baris" onclick="hapusBaris(${i})">✕</button></div>
+  </div>`).join('');
+}
+
+function tambahBaris(a) {
+  aturan.push(Object.assign({ nama:'', patokan:'sampai', hari:1, jam:'10:00', mode:'template', isi:'', aktif:true }, a||{}));
+  renderAturan();
+}
+function hapusBaris(i) {
+  if (aturan[i].id) hapusIds.push(aturan[i].id);
+  aturan.splice(i, 1); renderAturan();
+}
+function isiContoh() {
+  if (aturan.length && !confirm('Tambahkan 3 baris contoh di bawah aturan yang ada?')) return;
+  tambahBaris({ nama:'Cek paket', patokan:'sampai', hari:1, mode:'template', isi:'Halo kak {nama}, paket {produk}-nya sudah sampai ya? Kalau ada yang mau ditanyakan soal cara pakainya, kabari aja kak 🙏' });
+  tambahBaris({ nama:'Tanya perkembangan', patokan:'sampai', hari:7, mode:'ai', isi:'Tanya kabar dan perkembangan setelah seminggu pakai. Dengarkan ceritanya, kasih tips cara pakai yang benar. Jangan menawarkan produk.' });
+  tambahBaris({ nama:'Tawarkan repeat', patokan:'habis', hari:5, mode:'ai', isi:'Stok customer diperkirakan habis 5 hari lagi. Tanya hasilnya, lalu tawarkan lanjut order supaya pemakaiannya tidak putus.' });
+}
+
+async function simpanAturan() {
+  if (!tabelAda) return;
+  for (const a of aturan) {
+    const h = parseInt(a.hari);
+    if (!a.nama.trim()) { toast('Nama tiap baris wajib diisi'); return; }
+    if (!(h >= 0 && h <= 365)) { toast(`Hari "${a.nama}" harus 0–365`); return; }
+    if (!String(a.isi).trim()) { toast(`Isi pesan "${a.nama}" masih kosong`); return; }
+  }
+  const btn = document.getElementById('btn-simpan'); btn.disabled = true;
+  try {
+    for (const id of hapusIds) await req(`crm_fu_aturan?id=eq.${id}`, { method:'DELETE' });
+    for (let i = 0; i < aturan.length; i++) {
+      const a = aturan[i];
+      const body = { user_id:uid, product_id:prodId, urutan:i+1, nama:a.nama.trim(), patokan:a.patokan, hari:parseInt(a.hari),
+        jam:(a.jam||'10:00'), mode:a.mode, isi:String(a.isi).trim(), aktif:a.aktif!==false, updated_at:new Date().toISOString() };
+      if (a.id) await req(`crm_fu_aturan?id=eq.${a.id}`, { method:'PATCH', body });
+      else { const r = await req('crm_fu_aturan', { method:'POST', body, prefer:'return=representation' }); a.id = r[0]?.id; }
+    }
+    hapusIds = [];
+    toast('Aturan tersimpan');
+    await perbarui(true);
+  } catch (e) {
+    toast('Gagal simpan: ' + e.message);
+  } finally { btn.disabled = false; }
+}
+
+async function rpcRefresh(sejak) {
+  const body = { p_user_id: uid };
+  if (sejak) body.p_sejak_hari = sejak;
+  return req('rpc/crm_refresh_jadwal', { method:'POST', body });
+}
+async function perbarui(diam) {
+  if (!tabelAda) return;
+  try {
+    const r = await rpcRefresh(null);
+    if (!diam) toast(`Jadwal diperbarui: ${r?.dibuat||0} baru, ${r?.diubah||0} berubah`);
+  } catch (e) { if (tabelBelumAda(e)) tampilBelumAda(); else toast('Gagal perbarui: ' + e.message); }
+  await muatJadwal();
+}
+async function ambilOrderLama() {
+  if (!tabelAda) return;
+  const hari = parseInt(document.getElementById('backfill-hari').value);
+  if (!confirm(`Buat jadwal untuk order yang paketnya sampai ${hari} hari terakhir? Jadwal yang waktunya sudah lewat ditandai "Lewat" dan tidak akan dikirim.`)) return;
+  try {
+    const r = await rpcRefresh(hari);
+    toast(`${r?.dibuat||0} jadwal dibuat`);
+  } catch (e) { toast('Gagal: ' + e.message); }
+  await muatJadwal();
+}
+
+async function muatJadwal() {
+  if (!tabelAda || !prodId) { renderJadwal(); return; }
+  try {
+    jadwal = await getAll(`crm_fu_jadwal?user_id=eq.${uid}&product_id=eq.${prodId}&select=id,jadwal_at,status,alasan,sent_at,orders_new(customer_nama,customer_phone,qty,sampai_at),crm_fu_aturan(nama)&order=jadwal_at.asc`);
+  } catch (e) { if (tabelBelumAda(e)) tampilBelumAda(); jadwal = []; }
+  renderJadwal();
+}
+
+function renderJadwal() {
+  const urut = ['menunggu','ditahan','lewat','batal','terkirim','gagal'];
+  document.getElementById('tabs').innerHTML = urut.map(s =>
+    `<button class="tab2${tab===s?' active':''}" onclick="tab='${s}';renderJadwal()">${STATUS[s].t}<span class="cnt">${jadwal.filter(j=>j.status===s).length}</span></button>`
+  ).join('');
+  const q = document.getElementById('q').value.trim().toLowerCase();
+  let rows = jadwal.filter(j => j.status === tab);
+  if (q) rows = rows.filter(j => ((j.orders_new?.customer_nama||'')+' '+(j.orders_new?.customer_phone||'')).toLowerCase().includes(q));
+  if (tab !== 'menunggu' && tab !== 'ditahan') rows = rows.slice().reverse();
+  const tampil = rows.slice(0, 300);
+  const tb = document.getElementById('tbody');
+  tb.innerHTML = tampil.length ? tampil.map(j => {
+    const s = STATUS[j.status] || STATUS.menunggu;
+    return `<tr>
+      <td class="num-cell">${fmtDT(j.jadwal_at)}</td>
+      <td><div class="c-name">${esc(j.orders_new?.customer_nama||'-')}</div><div class="phone-txt">${esc(j.orders_new?.customer_phone||'')}</div></td>
+      <td class="num-cell">${esc(j.crm_fu_aturan?.nama || '(aturan dihapus)')}</td>
+      <td class="num-cell">${fmtD(j.orders_new?.sampai_at)}<div class="muted">${j.orders_new?.qty||1} box</div></td>
+      <td><span class="fase" style="color:${s.c};background:${s.b}">${s.t}</span>${j.alasan?`<div class="muted" style="margin-top:3px">${esc(ALASAN[j.alasan]||j.alasan)}</div>`:''}</td>
+    </tr>`;
+  }).join('') : `<tr><td colspan="5" class="empty-cell"><div class="e-icon">🗓️</div><p>${tabelAda?'Belum ada jadwal di sini.':'Tabel jadwal belum ada.'}</p></td></tr>`;
+  document.getElementById('pager-info').textContent = rows.length > 300 ? `300 pertama dari ${rows.length} jadwal` : `${rows.length} jadwal`;
+}
+
+init().catch(e => toast('Gagal memuat: ' + e.message));
+</script>
+</body>
+</html>
