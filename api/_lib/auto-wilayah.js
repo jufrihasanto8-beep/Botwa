@@ -658,7 +658,7 @@ async function resolveWilayahPreClaude({
               // di bawah sudah menampilkan total dari ongkir baru → jangan dobel.
               // Sudah order / lagi konfirmasi order → jangan tawarkan harga lagi (koreksi punya alur sendiri).
               const sebutMetode = /\bcod\b/i.test(message) || /\btransfer\b|\btf\b|\bbank\b/i.test(message);
-              const sudahOrder = convState.order_placed || convState.closed_order_id
+              const sudahOrder = sudahClosingAktif(convState) // repeat order terbuka tetap dapat total baru
                 || convState.awaiting_order_confirm || convState.awaiting_order_correction;
               if (!sebutMetode && !sudahOrder) {
                 history.push({ role: 'user', content: buildQtyChangeInjeksi(freshOngkir, product, qtyBaru, prevOngkir) });
