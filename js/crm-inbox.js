@@ -55,10 +55,16 @@
     await loading;
   }
 
-  function cocokFase(r) {
-    if (fase === 'semua') return true;
-    if (fase === 'sudah_repeat') return r.sudah_repeat;
-    return r.fase === fase;
+  // Tab status di bar atas (menggantikan tab Semua/Eskalasi/Live/Closing/Bermasalah)
+  const TABS = [
+    ['semua', 'Semua'], ['akan_habis', 'Akan habis'], ['sudah_habis', 'Sudah habis'],
+    ['masih_pakai', 'Masih pakai'], ['repeat', 'Repeat'],
+  ];
+  function cocokFase(r, f) {
+    f = f || fase;
+    if (f === 'semua') return true;
+    if (f === 'repeat') return r.sudah_repeat || r.fase === 'repeat_jalan';
+    return r.fase === f;
   }
 
   function renderBanner() {
@@ -79,12 +85,17 @@
     try { await ensureData(); } catch (e) { console.error('[CRM] gagal memuat data:', e); return []; }
     renderBanner();
     rowOfConv = {};
-    const out = convs.filter(c => {
+    const semua = [];
+    convs.forEach(c => {
       const r = byCustProd[(c.customer_id || '') + '|' + (c.product_id || '')];
-      if (!r || !cocokFase(r)) return false;
-      rowOfConv[c.id] = r;
-      return true;
+      if (r) semua.push([c, r]);
     });
+    // Angka di tab dihitung dari daftar CRM saja (bukan semua percakapan)
+    TABS.forEach(([id]) => {
+      const el = document.getElementById('crm-fn-' + id);
+      if (el) el.textContent = semua.filter(([, r]) => cocokFase(r, id)).length;
+    });
+    const out = semua.filter(([, r]) => cocokFase(r)).map(([c, r]) => { rowOfConv[c.id] = r; return c; });
     api.count = out.length;
     const cnt = document.getElementById('inbox-count');
     if (cnt) cnt.textContent = out.length;
@@ -249,20 +260,24 @@
     document.querySelectorAll('#sidebar .sb-item.active').forEach(el => {
       if (!el.closest('.sb-crm')) el.classList.remove('active');
     });
-    const hdr = document.querySelector('#inbox .inbox-header');
-    if (hdr && !document.getElementById('crm-fase')) {
-      const sel = document.createElement('select');
-      sel.id = 'crm-fase';
-      sel.title = 'Filter customer CRM';
-      sel.style.cssText = 'background:transparent;border:1px solid rgba(148,163,184,.25);color:inherit;border-radius:6px;font-size:11px;padding:3px 6px;max-width:130px';
-      sel.innerHTML = [
-        ['semua', 'Semua sampai'], ['akan_habis', 'Akan habis'], ['sudah_habis', 'Sudah habis'],
-        ['masih_pakai', 'Masih pakai'], ['repeat_jalan', 'Repeat jalan'], ['sudah_repeat', 'Pernah repeat'],
-        ['durasi_kosong', 'Durasi kosong'],
-      ].map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
-      sel.onchange = () => { fase = sel.value; if (typeof window.renderInbox === 'function') window.renderInbox(); };
-      const btn = hdr.querySelector('.inbox-filter-btn');
-      if (btn) btn.replaceWith(sel); else hdr.appendChild(sel);
+    // Tab atas: ganti tab percakapan biasa dengan tab status CRM
+    const bar = document.getElementById('filter-bar');
+    if (bar && !document.getElementById('crm-tabs')) {
+      bar.querySelectorAll(':scope > .ftab').forEach(b => { b.style.display = 'none'; });
+      const wrap = document.createElement('span');
+      wrap.id = 'crm-tabs';
+      wrap.style.cssText = 'display:contents';
+      wrap.innerHTML = TABS.map(([id, t]) =>
+        `<button class="ftab${id === fase ? ' active' : ''}" data-crm-tab="${id}">${t} <span class="fn" id="crm-fn-${id}">0</span></button>`
+      ).join('');
+      bar.prepend(wrap);
+      wrap.querySelectorAll('button[data-crm-tab]').forEach(btn => {
+        btn.onclick = () => {
+          fase = btn.getAttribute('data-crm-tab');
+          wrap.querySelectorAll('.ftab').forEach(b => b.classList.toggle('active', b === btn));
+          if (typeof window.renderInbox === 'function') window.renderInbox();
+        };
+      });
     }
     // Panel kanan: Deteksi Customer + SLA diganti Info Repeat Order
     const board = document.getElementById('case-board');
