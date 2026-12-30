@@ -66,7 +66,8 @@ module.exports = async function handler(req, res) {
 
     const reply_jid   = body.reply_jid || normalizeWA(body.wa_number || ''); // untuk kirim WA (LID atau normal)
     const wa_number   = normalizeWA(body.wa_number || '');                  // nomor asli untuk disimpan ke customer
-    const pushName    = body.push_name || wa_number;
+    // Nama profil WA yang isinya emoji/simbol doang (mis. "😀", "...") bukan nama → pakai nomor (= belum ada nama)
+    const pushName    = /[\p{L}\p{N}]/u.test(body.push_name || '') ? body.push_name : wa_number;
     const msgId       = body.msg_id || null;  // WA message ID dari Baileys
     let message       = String(body.message || '').trim();
     const messageType = body.message_type || 'text';
@@ -214,6 +215,11 @@ module.exports = async function handler(req, res) {
       if (namaMatch) namaFromForm = namaMatch[1].trim();
       console.log(`[form lead] detected — nama: ${namaFromForm || '(tidak terdeteksi)'}`);
     }
+    // Pesan form yang tidak kena deteksi di atas (mis. "saya X ingin order ... \nNama : X") → ambil baris "Nama : X"
+    if (!namaFromForm) {
+      const baris = message.match(/^[ \t]*nama(?:[ \t]+lengkap)?[ \t]*:[ \t]*([^\n,;|\/]+)/im);
+      if (baris && /\p{L}/u.test(baris[1])) namaFromForm = baris[1].trim().slice(0, 60);
+    }
 
     // ── Sumber lead per produk (setting di tab Info produk) ───
     // Produk diset "Form" → chat baru yang bukan dari klik iklan (tanpa referral CTWA)
@@ -233,6 +239,9 @@ module.exports = async function handler(req, res) {
       customer.nama = namaFromForm;
       console.log(`[form lead] Update nama customer: ${namaFromForm}`);
     }
+    // Customer lama yang namanya emoji/simbol doang → anggap belum ada nama (sama seperti = nomor WA),
+    // supaya [NAMA:] dari AI / foto alamat bisa mengisinya dan tidak kebawa ke konfirmasi/QC
+    if (customer.nama && !/[\p{L}\p{N}]/u.test(customer.nama)) customer.nama = customer.wa_number || wa_number;
 
     // Simpan reply_jid (bisa berupa LID format seperti 224029940129807@lid)
     // supaya CS dari dashboard bisa kirim ke JID yang benar
