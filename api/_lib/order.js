@@ -7,6 +7,8 @@ const { callClaude } = require('./ai');
 const { sendWA } = require('./send');
 const { updateConvState, saveMessage } = require('./customer');
 const { redeemVoucher } = require('./voucher');
+const { cekRepeatOrder, labelRepeat, stateSetelahOrder } = require('./repeat-order');
+const { sedangDitahan, pesanClosingUntuk, orderBaruSamaChat, skemaTahanAda, PESAN_CLOSING_DITAHAN } = require('./tahan-order');
 
 /* ── GET ORDER NUMBER ────────────────────────────────────── */
 async function getOrderNumber(userId) {
@@ -18,7 +20,7 @@ async function getOrderNumber(userId) {
 }
 
 /* ── BUILD CLOSING RECAP MESSAGE ─────────────────────────── */
-function buildClosingMessage({ nomorUrut, customer, alamat, ongkir, product, keluhan, metode, qty, csNama }) {
+function buildClosingMessage({ nomorUrut, customer, alamat, ongkir, product, keluhan, metode, qty, csNama, repeatOrder, ditahan = null }) {
   const h          = ongkir?.harga      || 0;
   const ongkirAsli = ongkir?.ongkirAsli || 0;
   const ongkirPromo= ongkir?.ongkirPromo|| 0;
@@ -54,7 +56,7 @@ Total pembayaran: ${formula}
 
 ${(product?.nama || 'PRODUK').toUpperCase()} ${qty} CS ${cs}
 
-KELUHAN: ${keluhan || 'tidak disebutkan'}`.trim();
+KELUHAN: ${keluhan || 'tidak disebutkan'}${repeatOrder ? '\n\n🔁 REPEAT ORDER' : ''}${ditahan ? `\n\n⏸️ DITAHAN, JANGAN INPUT RESI: ${ditahan.ditahan_alasan || 'order dobel'}` : ''}`.trim();
 }
 
 /* ── BUILD CUSTOMER CONFIRM MESSAGE ──────────────────────── */
@@ -108,60 +110,24 @@ async function handleCODClosing({ conversation, convState, customer, product, us
   await sbPatch('conversations', `?id=eq.${conversation.id}`, { status: 'selesai' });
   await updateConvState(conversation.id, { awaiting_order_confirm: false, order_placed: true });
 
-  // Generate closing personal
-  const keluhanSnap = convState.order_snapshot?.keluhan || convState.keluhan || '';
-  const namaSnap    = customer?.nama || 'kak';
-  // Pesan terakhir customer bisa berisi pertanyaan / permintaan ("berapa hari sampai", "jangan sampai
-  // kotaknya peot") → dijawab di pesan penutup, jangan cuma ucapan terima kasih.
-  const potong = (t, n) => Array.from(String(t || '')).slice(0, n).join('');
-  const pesanTerakhir = potong(pesanCustomer, 300).trim();
-  const keluhanDiketahui = keluhanSnap && !/belum disebutkan|tidak diketahui|^-$/i.test(keluhanSnap);
-  const snapAreaClosing = convState.order_snapshot?.area || convState.ongkir?.area || {};
-  const infoKirim = [
-    snapAreaClosing.kota || snapAreaClosing.kabupaten ? `Tujuan: ${[snapAreaClosing.kecamatan, snapAreaClosing.kota || snapAreaClosing.kabupaten, snapAreaClosing.provinsi].filter(Boolean).join(', ')}` : '',
-    product?.asal_pengiriman ? `Dikirim dari: ${product.asal_pengiriman}` : '',
-    (convState.order_snapshot?.ekspedisi || convState.ongkir?.ekspedisi) ? `Kurir: ${convState.order_snapshot?.ekspedisi || convState.ongkir?.ekspedisi}` : '',
-  ].filter(Boolean).join('\n');
-  const closingPrompt = `Buat pesan penutup WhatsApp yang hangat dan personal untuk customer yang baru saja order.
-Nama customer: ${namaSnap}
-Keluhan/kondisi customer: ${keluhanDiketahui ? keluhanSnap : 'tidak diketahui'}
-${pesanTerakhir ? `Pesan terakhir customer: "${pesanTerakhir}"\n` : ''}${infoKirim ? `${infoKirim}\n` : ''}Info produk (pakai hanya kalau perlu untuk menjawab pertanyaan customer):
-${potong(product?.product_knowledge, 1500) || '(tidak ada)'}
-
-Isi pesan:
-1. Kalau pesan terakhir customer berisi pertanyaan atau permintaan (misal lama pengiriman, minta packing aman), JAWAB DULU dengan singkat dan jujur pakai info di atas. Kalau infonya tidak ada, bilang akan kami sampaikan ke tim pengiriman. Jangan mengarang angka.
-2. Konfirmasi pesanan sedang diproses
-3. ${keluhanDiketahui ? 'Doakan kesembuhan customer sesuai keluhannya (natural, tidak lebay)' : 'Keluhan tidak diketahui: jangan doakan kesembuhan atau sebut sakit'}
-4. Bilang akan dikabari kalau sudah dikirim
-5. Ucapan terima kasih
-
-Gaya: hangat, santai, WhatsApp, 3-5 kalimat. Gunakan "kak". Jangan pakai bullet point.`;
-
-  let closingCustomer;
-  try {
-    closingCustomer = await callClaude(
-      'Kamu CS herbal yang hangat dan peduli. Balas singkat, natural, gaya WA.',
-      [{ role: 'user', content: closingPrompt }],
-      'claude-haiku-5-5',
-      aiKey, aiBase, aiFallback
-    );
-  } catch(e) { closingCustomer = null; }
-  if (!closingCustomer) {
-    closingCustomer = `Siap kak! Pesanan sedang kami proses 🚀\n\nNanti kami kabarin kalau barang udah dikirim ya kak.\nTerima kasih sudah belanja! 🙏`;
+  // Pengaman marker/klik dobel: order di chat ini yang baru masuk beberapa menit lalu.
+  // Order kedua yang memang baru (paket lama masih jalan) TIDAK ditolak lagi: tetap masuk,
+  // lalu database menahannya (sql/2026-12-30-tahan-order-blacklist-cod.sql, Alam: "Pakai aturan baru").
+  const dobel = await orderBaruSamaChat(conversation.id);
+  if (dobel) {
+    console.warn(`[closing] Order conv ${conversation.id} baru saja masuk (${dobel.id}) — skip insert & recap (dobel)`);
+    return { action: 'order_already_exists', orderId: dobel.id };
   }
-
-  const { wamid: wamid_cl } = await sendWA(waSession, reply_jid, closingCustomer).catch(()=>({}));
-  await saveMessage(conversation.id, 'ai', closingCustomer, wamid_cl);
-
-  // Guard: anti-double order
-  const existingOrder = await sbGet('orders_new', `?conversation_id=eq.${conversation.id}&limit=1`).catch(() => []);
-  if (existingOrder.length) {
-    console.warn(`[closing] Order untuk conv ${conversation.id} sudah ada — skip insert & recap`);
-    return { action: 'order_already_exists', orderId: existingOrder[0].id };
+  const cekRepeat = await cekRepeatOrder(conversation.id, customer?.id);
+  if (cekRepeat.masihJalan && !(await skemaTahanAda())) {
+    // Migration tahan order belum jalan → perilaku lama: tolak order kedua di chat ini
+    console.warn(`[closing] Order untuk conv ${conversation.id} masih jalan (${cekRepeat.masihJalan.id}) & kolom ditahan belum ada — skip insert`);
+    return { action: 'order_already_exists', orderId: cekRepeat.masihJalan.id };
   }
+  if (cekRepeat.isRepeat) console.log(`[closing] Repeat order — conv ${conversation.id}, order sebelumnya ${cekRepeat.orderSebelum?.id}`);
 
   // Insert orders_new
-  let insertedOrderId = null;
+  let insertedOrderId = null, insertedOrder = null;
   try {
     const snap       = convState.order_snapshot || {};
     const ongkirSnap = convState.ongkir || {};
@@ -174,7 +140,7 @@ Gaya: hangat, santai, WhatsApp, 3-5 kalimat. Gunakan "kak". Jangan pakai bullet 
       kodepos:    ongkirSnap.area?.kodePos   || customer.alamat?.kodepos   || '',
       ...(ongkirSnap.mengantar_dest_id ? { mengantar_dest_id: ongkirSnap.mengantar_dest_id } : {}),
     };
-    const insertedRows = await sbPost('orders_new', {
+    const insertedRows = await sbPost('orders_new', labelRepeat({
       user_id:           userId,
       customer_id:       customer.id,
       conversation_id:   conversation.id,
@@ -200,15 +166,74 @@ Gaya: hangat, santai, WhatsApp, 3-5 kalimat. Gunakan "kak". Jangan pakai bullet 
       customer_phone:    (customer.wa_number || '').replace(/^62/, '0'),
       product_nama:      product?.nama     || '',
       berat_gram:        product?.berat_gram || 0,
-    });
-    insertedOrderId = insertedRows?.[0]?.id || null;
-    console.log(`[closing] Insert orders_new OK — conv ${conversation.id}, order_id: ${insertedOrderId}`);
+    }, cekRepeat));
+    insertedOrder   = insertedRows?.[0] || null;
+    insertedOrderId = insertedOrder?.id || null;
+    console.log(`[closing] Insert orders_new OK — conv ${conversation.id}, order_id: ${insertedOrderId}${sedangDitahan(insertedOrder) ? ` (DITAHAN: ${insertedOrder.ditahan_tahap})` : ''}`);
   } catch(e) {
     console.error('[closing] Gagal insert orders_new:', e.message);
   }
+  const ditahan = sedangDitahan(insertedOrder);
+
+  // Pesan closing ke customer — order ditahan: "sudah kami catat, admin konfirmasi dulu"
+  let closingCustomer = null, sudahDitanya = false;
+  if (ditahan) {
+    const c = await pesanClosingUntuk(insertedOrder).catch(() => ({ pesan: PESAN_CLOSING_DITAHAN, sudahDitanya: false }));
+    closingCustomer = c.pesan; sudahDitanya = c.sudahDitanya;
+  } else {
+    const keluhanSnap = convState.order_snapshot?.keluhan || convState.keluhan || '';
+    const namaSnap    = customer?.nama || 'kak';
+    // Pesan terakhir customer bisa berisi pertanyaan / permintaan ("berapa hari sampai", "jangan sampai
+    // kotaknya peot") → dijawab di pesan penutup, jangan cuma ucapan terima kasih.
+    const potong = (t, n) => Array.from(String(t || '')).slice(0, n).join('');
+    const pesanTerakhir = potong(pesanCustomer, 300).trim();
+    const keluhanDiketahui = keluhanSnap && !/belum disebutkan|tidak diketahui|^-$/i.test(keluhanSnap);
+    const snapAreaClosing = convState.order_snapshot?.area || convState.ongkir?.area || {};
+    const infoKirim = [
+      snapAreaClosing.kota || snapAreaClosing.kabupaten ? `Tujuan: ${[snapAreaClosing.kecamatan, snapAreaClosing.kota || snapAreaClosing.kabupaten, snapAreaClosing.provinsi].filter(Boolean).join(', ')}` : '',
+      product?.asal_pengiriman ? `Dikirim dari: ${product.asal_pengiriman}` : '',
+      (convState.order_snapshot?.ekspedisi || convState.ongkir?.ekspedisi) ? `Kurir: ${convState.order_snapshot?.ekspedisi || convState.ongkir?.ekspedisi}` : '',
+    ].filter(Boolean).join('\n');
+    const closingPrompt = `Buat pesan penutup WhatsApp yang hangat dan personal untuk customer yang baru saja order.
+Nama customer: ${namaSnap}
+Keluhan/kondisi customer: ${keluhanDiketahui ? keluhanSnap : 'tidak diketahui'}
+${pesanTerakhir ? `Pesan terakhir customer: "${pesanTerakhir}"\n` : ''}${infoKirim ? `${infoKirim}\n` : ''}Info produk (pakai hanya kalau perlu untuk menjawab pertanyaan customer):
+${potong(product?.product_knowledge, 1500) || '(tidak ada)'}
+
+Isi pesan:
+1. Kalau pesan terakhir customer berisi pertanyaan atau permintaan (misal lama pengiriman, minta packing aman), JAWAB DULU dengan singkat dan jujur pakai info di atas. Kalau infonya tidak ada, bilang akan kami sampaikan ke tim pengiriman. Jangan mengarang angka.
+2. Konfirmasi pesanan sedang diproses
+3. ${keluhanDiketahui ? 'Doakan kesembuhan customer sesuai keluhannya (natural, tidak lebay)' : 'Keluhan tidak diketahui: jangan doakan kesembuhan atau sebut sakit'}
+4. Bilang akan dikabari kalau sudah dikirim
+5. Ucapan terima kasih
+
+Gaya: hangat, santai, WhatsApp, 3-5 kalimat. Gunakan "kak". Jangan pakai bullet point.`;
+    try {
+      closingCustomer = await callClaude(
+        'Kamu CS herbal yang hangat dan peduli. Balas singkat, natural, gaya WA.',
+        [{ role: 'user', content: closingPrompt }],
+        'claude-haiku-5-5',
+        aiKey, aiBase, aiFallback
+      );
+    } catch(e) { closingCustomer = null; }
+  }
+  if (!closingCustomer) {
+    closingCustomer = `Siap kak! Pesanan sedang kami proses 🚀\n\nNanti kami kabarin kalau barang udah dikirim ya kak.\nTerima kasih sudah belanja! 🙏`;
+  }
+  const { wamid: wamid_cl } = await sendWA(waSession, reply_jid, closingCustomer).catch(()=>({}));
+  await saveMessage(conversation.id, 'ai', closingCustomer, wamid_cl);
+
+  if (ditahan) {
+    // Kabari grup CS (QC → grup utama) + catat pertanyaan ke pembeli kalau sudah ditanya di closing
+    const { setelahOrderMasuk } = require('./tahan-order');
+    // Recap grup utama sudah bawa label DITAHAN → notif terpisah hanya kalau grup QC beda
+    await setelahOrderMasuk(insertedOrder, { waSession, convId: conversation.id, sudahDitanya, sudahDiGrup: userGroupJid })
+      .catch(e => console.error('[closing] notif tahan gagal:', e.message));
+  }
 
   if (insertedOrderId) {
-    await updateConvState(conversation.id, { closed_order_id: insertedOrderId }).catch(() => {});
+    // Penanda closing lama dipertahankan (riwayat); order terbaru di last_order_id
+    await updateConvState(conversation.id, stateSetelahOrder(convState, insertedOrderId)).catch(() => {});
     // Redeem voucher kalau ada
     const activeVoucher = convState.active_voucher;
     if (activeVoucher?.code) {
@@ -266,7 +291,9 @@ Format: langsung isinya saja, tanpa label/prefix. Fokus pada keluhan, preferensi
           ongkir:  ongkirSnap, product,
           keluhan: snap.keluhan || convState.keluhan || '-',
           metode:  snap.metode  || convState.metode_bayar || 'COD',
-          qty:     snap.qty     || 1, csNama,
+          qty:     parseInt(snap.qty || convState.qty || 1), csNama,
+          repeatOrder: !!cekRepeat.isRepeat,
+          ditahan: ditahan ? insertedOrder : null,
         });
         await sendWA(waSession, userGroupJid, closingMsg, true);
         console.log(`Recap order #${nomorUrutClosing} terkirim ke grup`);

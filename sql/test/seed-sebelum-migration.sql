@@ -1,0 +1,18 @@
+-- Data yang sudah ada SEBELUM migration (untuk tes isi awal)
+INSERT INTO companies (name, aktif, assigned_user_ids) VALUES
+  ('ADSY', true, ARRAY['00000000-0000-0000-0000-00000000000a'::uuid, '00000000-0000-0000-0000-00000000000b'::uuid]),
+  ('Idola', true, ARRAY['00000000-0000-0000-0000-00000000000c'::uuid]);
+INSERT INTO products (id, user_id, nama, sku) VALUES
+  ('10000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-00000000000a', 'Notelli A', 'NSR'),
+  ('10000000-0000-0000-0000-00000000000b', '00000000-0000-0000-0000-00000000000b', 'Notelli B', ' nsr '),
+  ('10000000-0000-0000-0000-00000000000c', '00000000-0000-0000-0000-00000000000c', 'Notelli Idola', 'NSR'),
+  ('10000000-0000-0000-0000-0000000000a2', '00000000-0000-0000-0000-00000000000a', 'Herbapil', 'HRB'),
+  ('10000000-0000-0000-0000-0000000000a3', '00000000-0000-0000-0000-00000000000a', 'Primagold', 'PG'),
+  ('10000000-0000-0000-0000-0000000000e0', '00000000-0000-0000-0000-00000000000a', 'Tanpa SKU', '');
+-- Mirip Ashari: paket lama UNDELIVERED, order kedua pending
+INSERT INTO orders_new (id, user_id, product_id, customer_phone, metode, status, status_tracking, no_resi, mengantar_status, created_at) VALUES
+  ('40000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-00000000000a', '10000000-0000-0000-0000-00000000000a', '082190000001', 'cod', 'dikirim', 'UNDELIVERED', 'JNE1', 'sent', now() - interval '16 days'),
+  ('40000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-00000000000b', '10000000-0000-0000-0000-00000000000b', '6282190000001', 'cod', 'pending', NULL, NULL, 'pending', now() - interval '1 hour'),
+-- Paket RTS lama di ADSY dan di Idola
+  ('40000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-00000000000a', '10000000-0000-0000-0000-00000000000a', '081190000002', 'cod', 'dikirim', 'RTS', 'JNE2', 'sent', now() - interval '20 days'),
+  ('40000000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-00000000000c', '10000000-0000-0000-0000-00000000000c', '081190000003', 'cod', 'dikirim', 'RTS', 'JNE3', 'sent', now() - interval '20 days');

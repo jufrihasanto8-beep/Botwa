@@ -16,6 +16,7 @@ const { cariWilayah, hitungOngkir, validateWilayahDB, formatWilayah, getKeluraha
 const { extractProposedWilayah } = require('./media');
 const { isNoCOD } = require('./no-cod');
 const { buildQtyChangeInjeksi } = require('./prompt-builder');
+const { sudahClosingAktif } = require('./repeat-order');
 
 const _normKec = s => String(s || '').toLowerCase().replace(/^(kec\.?|kecamatan)\s*/i, '').replace(/[^a-z0-9]/g, '');
 
@@ -59,7 +60,7 @@ async function bacaAlamatDetail({ message, convState, conversation, customer, ai
   const text = String(message || '').trim();
   if (!text || text.length < 4 || text.length > 500) return null;
   if (/^\[SISTEM/i.test(text)) return null;
-  if (convState.order_placed || convState.closed_order_id) return null;
+  if (sudahClosingAktif(convState)) return null; // repeat order (order lama sudah beres) tetap dibaca
   if (isConfirmation(text)) return null;
 
   const sudahAdaJalan = isAlamatLengkap(customer?.alamat, '', [convState.ongkir?.area, convState.wilayah_data]);
@@ -657,7 +658,7 @@ async function resolveWilayahPreClaude({
               // di bawah sudah menampilkan total dari ongkir baru → jangan dobel.
               // Sudah order / lagi konfirmasi order → jangan tawarkan harga lagi (koreksi punya alur sendiri).
               const sebutMetode = /\bcod\b/i.test(message) || /\btransfer\b|\btf\b|\bbank\b/i.test(message);
-              const sudahOrder = convState.order_placed || convState.closed_order_id
+              const sudahOrder = sudahClosingAktif(convState) // repeat order terbuka tetap dapat total baru
                 || convState.awaiting_order_confirm || convState.awaiting_order_correction;
               if (!sebutMetode && !sudahOrder) {
                 history.push({ role: 'user', content: buildQtyChangeInjeksi(freshOngkir, product, qtyBaru, prevOngkir) });
