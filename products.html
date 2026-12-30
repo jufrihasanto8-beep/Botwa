@@ -529,6 +529,11 @@ body.light .spin-add-btn{background:rgba(5,150,105,.08)!important;border-color:r
           </div>
         </div>
         <div class="form-group">
+          <label>Durasi konsumsi per box (hari)</label>
+          <input type="number" id="f-durasi-konsumsi" min="1" max="365" placeholder="contoh: 30">
+          <small id="f-durasi-note" style="color:#64748b;font-size:10px;margin-top:2px;">Untuk CRM: perkiraan stok customer habis = tanggal paket sampai + durasi × jumlah box. Kosongkan kalau belum tahu.</small>
+        </div>
+        <div class="form-group">
           <label>Cara Pakai</label>
           <textarea id="f-cara-pakai" rows="3" placeholder="2x sehari 1 kapsul, diminum setelah makan..."></textarea>
         </div>
@@ -1259,6 +1264,7 @@ function openAdd() {
   document.getElementById('f-laporan-platform').value = 'Meta';
   document.getElementById('f-laporan-channel').value = 'CTWA';
   document.getElementById('f-sumber-lead').value = 'ctwa';
+  setDurasiField(null);
   // Reset spin wheel
   document.getElementById('f-spin-aktif').checked = false;
   document.getElementById('f-spin-cycle').value = 2000;
@@ -1319,6 +1325,7 @@ async function openEdit(id) {
   document.getElementById('f-laporan-channel').value = p.laporan_channel || 'CTWA';
   // Sumber lead: kalau belum pernah diset, ikut Channel laporan (Web = Form)
   document.getElementById('f-sumber-lead').value = p.sumber_lead || (p.laporan_channel === 'Web' ? 'form' : 'ctwa');
+  setDurasiField(p.durasi_konsumsi_hari);
   // Load dropdowns first then set saved values
   loadLaporanAdvList().then(() => {
     document.getElementById('f-laporan-advertiser').value = p.laporan_advertiser || '';
@@ -1442,6 +1449,23 @@ function renderMappingList() {
     </div>`).join('');
 }
 
+/* ── Durasi konsumsi (CRM) ── */
+function hasDurasiCol() {
+  return Array.isArray(allProducts) && allProducts.length > 0 &&
+    Object.prototype.hasOwnProperty.call(allProducts[0], 'durasi_konsumsi_hari');
+}
+function setDurasiField(v) {
+  const el = document.getElementById('f-durasi-konsumsi');
+  const note = document.getElementById('f-durasi-note');
+  if (!el) return;
+  const ok = hasDurasiCol();
+  el.disabled = !ok;
+  el.value = ok && v ? v : '';
+  if (note) note.textContent = ok
+    ? 'Untuk CRM: perkiraan stok customer habis = tanggal paket sampai + durasi × jumlah box. Kosongkan kalau belum tahu.'
+    : 'Belum aktif: kolom durasi belum ada di database (SQL CRM tahap 1 belum dijalankan).';
+}
+
 /* ── Save Produk ── */
 async function saveProduk() {
   const nama = document.getElementById('f-nama').value.trim();
@@ -1483,6 +1507,12 @@ async function saveProduk() {
     spin_prizes: getSpinPrizesData(),
     spin_cycle: parseInt(document.getElementById('f-spin-cycle').value) || 2000,
   };
+  // Durasi konsumsi (CRM): hanya dikirim kalau kolomnya sudah ada di database,
+  // supaya simpan produk tidak gagal sebelum SQL 2026-12-30-crm-durasi-konsumsi dijalankan.
+  if (hasDurasiCol()) {
+    const d = parseInt(document.getElementById('f-durasi-konsumsi').value);
+    payload.durasi_konsumsi_hari = (d >= 1 && d <= 365) ? d : null;
+  }
 
   try {
     let productId = editId;

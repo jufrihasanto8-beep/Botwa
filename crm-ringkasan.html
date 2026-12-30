@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<link rel="icon" type="image/png" href="img/logo-adsy.png">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ringkasan CRM · Adsy CS</title>
+<script>if(localStorage.getItem('cs_theme')==='light')document.body.classList.add('light');</script>
+<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/crm.css">
+</head>
+<body>
+<div class="app-layout">
+  <div id="sidebar-container"></div>
+  <div class="main-content" style="overflow-y:auto;height:100vh">
+
+    <div class="ph">
+      <div class="ph-left">
+        <h1>💚 Ringkasan CRM</h1>
+        <p>Paket sampai, stok customer yang mau habis, dan repeat order</p>
+      </div>
+      <div class="ph-right">
+        <button class="icon-btn2" onclick="init()">↻ Refresh</button>
+      </div>
+    </div>
+
+    <div class="stat-row" id="stats"></div>
+    <div class="stat-row" id="stats2" style="padding-top:0"></div>
+    <div class="note-box" id="note" style="display:none"></div>
+
+    <div class="tc">
+      <div class="tc-hdr">
+        <div class="tc-hdr-left">
+          <div class="tc-hdr-icon">🔁</div>
+          <div>
+            <div class="tc-hdr-title">Repeat rate per produk</div>
+            <div class="tc-hdr-sub">Customer yang paketnya sudah sampai, lalu order produk yang sama lagi</div>
+          </div>
+        </div>
+      </div>
+      <div class="tc-wrap">
+        <table>
+          <thead><tr><th>Produk</th><th>Durasi / box</th><th>Customer sampai</th><th>Sudah repeat</th><th>Belum repeat</th><th>Repeat rate</th></tr></thead>
+          <tbody id="tbody"><tr><td colspan="6" class="empty-cell"><p>Memuat…</p></td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script src="js/config.js"></script>
+<script src="js/app.js"></script>
+<script src="js/prod-switcher.js"></script>
+<script src="js/theme.js"></script>
+<script src="js/crm-data.js"></script>
+<script>
+Auth.guard();
+document.getElementById('sidebar-container').innerHTML = renderSidebar('crm-ringkasan');
+
+let data = null;
+function esc(s){ return (s==null?'':String(s)).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+function card(cls, icon, label, num, sub) {
+  return `<div class="sc ${cls}"><div class="sc-icon ${cls}">${icon}</div><div class="sc-body">
+    <div class="sc-label">${label}</div><div class="sc-num">${num}</div>${sub?`<div class="sc-sub">${sub}</div>`:''}</div></div>`;
+}
+
+async function init() {
+  const uid = Auth.getUser()?.id;
+  if (!uid) return;
+  try {
+    data = await CRMData.load(uid);
+  } catch (e) {
+    document.getElementById('tbody').innerHTML = `<tr><td colspan="6" class="empty-cell"><p>Gagal memuat: ${esc(e.message)}</p></td></tr>`;
+    return;
+  }
+  render();
+}
+
+function render() {
+  const pf = window.__activeProductFilter || null;
+  const rows = pf ? data.rows.filter(r => r.product_id === pf) : data.rows;
+  const orders = data.orders.filter(o => o.status !== 'cancelled' && o.sampai && o.sampai_at && (!pf || o.product_id === pf));
+  const now = Date.now(), D = CRMData.DAY;
+
+  const sampai7  = orders.filter(o => now - new Date(o.sampai_at) <= 7 * D).length;
+  const sampai30 = orders.filter(o => now - new Date(o.sampai_at) <= 30 * D).length;
+  const akanHabis = rows.filter(r => r.fase === 'akan_habis').length;
+  const sudahHabis = rows.filter(r => r.fase === 'sudah_habis').length;
+  const repeat = rows.filter(r => r.sudah_repeat).length;
+  const belum = rows.length - repeat;
+  const rate = rows.length ? Math.round(repeat / rows.length * 100) : 0;
+
+  document.getElementById('stats').innerHTML =
+    card('blue', '📦', 'Paket sampai 7 hari', sampai7, 'order') +
+    card('purple', '🗓️', 'Paket sampai 30 hari', sampai30, 'order') +
+    card('yellow', '⏳', 'Akan habis minggu ini', akanHabis, `${sudahHabis} sudah lewat perkiraan habis`) +
+    card('green', '🔁', 'Repeat rate', rate + '%', `${rows.length} customer sampai`);
+  document.getElementById('stats2').innerHTML =
+    card('green', '✅', 'Sudah repeat', repeat, 'customer') +
+    card('blue', '🕓', 'Belum repeat', belum, 'customer') +
+    card('purple', '🚚', 'Repeat sedang jalan', rows.filter(r => r.repeat_jalan).length, 'order baru belum sampai') +
+    card('yellow', '❔', 'Durasi belum diisi', rows.filter(r => !r.durasi).length, 'customer tanpa perkiraan habis');
+
+  const note = document.getElementById('note');
+  if (!data.hasDurasiCol) {
+    note.style.display = '';
+    note.textContent = '"Akan habis" belum bisa dihitung: kolom durasi konsumsi belum ada di database.';
+  } else note.style.display = 'none';
+
+  // Per produk
+  const per = {};
+  rows.forEach(r => {
+    const k = r.product_id || r.produk;
+    const x = per[k] = per[k] || { produk: r.produk, durasi: r.durasi, total: 0, repeat: 0 };
+    x.total++; if (r.sudah_repeat) x.repeat++;
+  });
+  const list = Object.values(per).sort((a, b) => b.total - a.total);
+  const tb = document.getElementById('tbody');
+  tb.innerHTML = list.length ? list.map(x => {
+    const pct = x.total ? Math.round(x.repeat / x.total * 100) : 0;
+    return `<tr>
+      <td class="num-cell">${esc(x.produk)}</td>
+      <td class="num-cell">${x.durasi ? x.durasi + ' hari' : '<span class="muted">belum diisi</span>'}</td>
+      <td class="num-cell">${x.total}</td>
+      <td class="num-cell">${x.repeat}</td>
+      <td class="num-cell">${x.total - x.repeat}</td>
+      <td><div style="display:flex;align-items:center;gap:8px"><div class="bar"><span style="width:${pct}%"></span></div><b>${pct}%</b></div></td>
+    </tr>`;
+  }).join('') : `<tr><td colspan="6" class="empty-cell"><div class="e-icon">📦</div><p>Belum ada paket yang sampai.</p></td></tr>`;
+}
+
+window.addEventListener('productSwitch', () => { if (data) render(); });
+init();
+</script>
+</body>
+</html>
