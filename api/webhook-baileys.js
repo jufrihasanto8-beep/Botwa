@@ -1980,8 +1980,9 @@ Kalau pesan customer menjelaskan isi gambarnya (mis. "alamatnya yang ini"), mint
     const teksBatal = teksUntukDeteksiBatal(message, vnTranskripsi);
     if (teksBatal && adaKataBatal(teksBatal) && !convState.is_cancelled) {
       // Repeat order terbuka (order lama sudah beres) → "batal" = batal repeat yang belum jadi order,
-      // bukan batalkan order lama yang sudah selesai. Order aktif = order terbaru di chat ini.
-      const isPostClosing = sudahClosingAktif(convState);
+      // bukan batalkan order lama yang sudah selesai. Order lama masih jalan (order_jalan_id) →
+      // "batal" tetap soal order itu (alur konfirmasi batal). Order aktif = order terbaru di chat ini.
+      const isPostClosing = !!(convState.order_placed || (convState.closed_order_id && !convState.repeat_order_boleh));
       const orderAktifId = convState.last_order_id || convState.closed_order_id || null;
 
       if (isPostClosing) {
