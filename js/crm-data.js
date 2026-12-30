@@ -37,7 +37,7 @@
 
   async function load(userId) {
     const [orders, products, convs] = await Promise.all([
-      getAll('orders_new', `?user_id=eq.${userId}&select=id,customer_id,conversation_id,product_id,product_nama,customer_nama,customer_phone,qty,status,created_at,sampai,sampai_at,status_tracking&order=created_at.asc,id.asc`),
+      getAll('orders_new', `?user_id=eq.${userId}&select=id,customer_id,conversation_id,product_id,product_nama,customer_nama,customer_phone,qty,metode,status,created_at,sampai,sampai_at,status_tracking&order=created_at.asc,id.asc`),
       getAll('products', `?user_id=eq.${userId}&select=*`),
       getAll('conversations', `?user_id=eq.${userId}&select=id,last_msg_at,status&order=created_at.asc,id.asc`),
     ]);
@@ -95,6 +95,7 @@
         produk: (prod && prod.nama) || last.product_nama || '-',
         qty,
         order_id: last.id,
+        metode: last.metode || null,
         conversation_id: last.conversation_id,
         last_msg_at: conv ? conv.last_msg_at : null,
         sampai_at: lastSampai,

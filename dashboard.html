@@ -1452,7 +1452,7 @@ async function renderInboxNow() {
     }
 
     const crmTag  = window.CrmInbox?.aktif ? window.CrmInbox.tag(conv.id) : '';
-    const tags    = `${crmTag}<span class="ctag wa">WA</span>${isLive && !isCancelled?'<span class="ctag live">Live</span>':''}${isEsc?'<span class="ctag eskalasi">Eskalasi</span>':''}${closingTag}${isCancelled?'<span class="ctag eskalasi">Cancel</span>':''}${resiTag}`;
+    const tags    = window.CrmInbox?.aktif ? crmTag : `<span class="ctag wa">WA</span>${isLive && !isCancelled?'<span class="ctag live">Live</span>':''}${isEsc?'<span class="ctag eskalasi">Eskalasi</span>':''}${closingTag}${isCancelled?'<span class="ctag eskalasi">Cancel</span>':''}${resiTag}`;
     const unreadDot = (conv.status === 'baru' || isNew) ? '<div class="conv-unread"></div>' : '';
     return `<div class="conv-item${activeConvId===conv.id?' active':''}" onclick="selectConv('${conv.id}')">
       <div class="conv-av" style="background:${color}">${initials(nama)}</div>
@@ -2078,6 +2078,9 @@ function closeOngkirBox() {
 /* ── UPDATE CASE BOARD ── */
 async function updateCaseBoard() {
   if (!activeConvId || !activeConv) return;
+
+  // Percakapan CRM: panel kanan diganti Info Repeat Order (js/crm-inbox.js)
+  if (window.CrmInbox?.aktif) return window.CrmInbox.panel(activeConv, activeCustomer);
 
   // AI Engine chips
   document.getElementById('ae-chips').innerHTML = `
