@@ -9,24 +9,65 @@
 <link rel="stylesheet" href="css/style.css">
 <link rel="stylesheet" href="css/crm.css">
 <style>
-.fu-row{display:grid;grid-template-columns:28px 1.2fr 1.3fr 70px 80px 1fr 2.4fr 54px 30px;gap:8px;align-items:start;padding:10px 20px;border-bottom:1px solid var(--border)}
-.fu-row.hdr{font-size:10px;font-weight:700;color:var(--text-2);text-transform:uppercase;letter-spacing:.5px;background:var(--bg);align-items:center}
-.fu-row input,.fu-row select,.fu-row textarea,.sel{width:100%;padding:7px 9px;border:1px solid var(--border);background:var(--bg);color:var(--text);border-radius:7px;font-size:12px;outline:none;font-family:inherit}
-.fu-row textarea{min-height:54px;resize:vertical}
-.fu-row .urut{font-size:12px;color:var(--text-2);padding-top:8px;text-align:center}
-.fu-row .del{background:none;border:none;color:#ef4444;font-size:15px;cursor:pointer;padding-top:6px}
-.sw{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--text-2);padding-top:7px}
-.btn-p{padding:7px 14px;border-radius:8px;border:none;background:#3b82f6;color:#fff;font-size:12px;font-weight:600;cursor:pointer}
+.sel,.inp,.ta{width:100%;padding:9px 11px;border:1px solid var(--border);background:var(--bg);color:var(--text);border-radius:9px;font-size:13px;outline:none;font-family:inherit}
+.ta{min-height:86px;resize:vertical;line-height:1.45}
+.inp:focus,.ta:focus,.sel:focus{border-color:#3b82f6}
+.btn-p{padding:8px 16px;border-radius:9px;border:none;background:#3b82f6;color:#fff;font-size:12px;font-weight:600;cursor:pointer}
 .btn-p:disabled{opacity:.5;cursor:default}
-.btn-g{padding:7px 14px;border-radius:8px;border:1px solid var(--border);background:none;color:var(--text-2);font-size:12px;font-weight:500;cursor:pointer}
+.btn-g{padding:7px 14px;border-radius:9px;border:1px solid var(--border);background:none;color:var(--text-2);font-size:12px;font-weight:500;cursor:pointer}
 .btn-g:hover{border-color:#3b82f6;color:#3b82f6}
-.bar-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 20px;border-bottom:1px solid var(--border)}
-.hint{font-size:11px;color:var(--text-2);line-height:1.5}
+.btn-ai{padding:7px 14px;border-radius:9px;border:none;background:linear-gradient(135deg,#6366f1,#8b5cf6);color:#fff;font-size:12px;font-weight:600;cursor:pointer}
+.btn-ai:disabled{opacity:.6;cursor:default}
 .info-box{margin:0 24px 16px;padding:10px 14px;border-radius:10px;border:1px solid rgba(59,130,246,.25);background:rgba(59,130,246,.07);color:#93c5fd;font-size:12px}
 body.light .info-box{color:#2563eb}
-#toast{position:fixed;bottom:20px;right:20px;background:#1e293b;color:#f1f5f9;padding:10px 16px;border-radius:8px;font-size:13px;opacity:0;transition:opacity .2s;z-index:99;pointer-events:none}
+#toast{position:fixed;bottom:20px;right:20px;background:#1e293b;color:#f1f5f9;padding:10px 16px;border-radius:8px;font-size:13px;opacity:0;transition:opacity .2s;z-index:200;pointer-events:none}
 #toast.show{opacity:1}
-@media(max-width:900px){.fu-row{grid-template-columns:1fr 1fr}.fu-row.hdr{display:none}.fu-row .urut{display:none}}
+
+/* Daftar rule */
+.rules{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;padding:16px 20px}
+.rule{border:1px solid var(--border);border-radius:12px;padding:14px;background:var(--bg);display:flex;flex-direction:column;gap:8px}
+.rule.off{opacity:.55}
+.rule-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.rule-nama{font-size:14px;font-weight:700;color:var(--text)}
+.rule-waktu{font-size:12px;color:#60a5fa;font-weight:600;margin-top:2px}
+.chips{display:flex;flex-wrap:wrap;gap:5px}
+.chip{font-size:11px;padding:2px 8px;border-radius:12px;background:rgba(148,163,184,.13);color:var(--text-2)}
+.rule-isi{font-size:12px;color:var(--text-2);line-height:1.45;white-space:pre-wrap;max-height:54px;overflow:hidden}
+.rule-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:2px}
+.tog{position:relative;width:36px;height:20px;flex-shrink:0;cursor:pointer}
+.tog input{display:none}
+.tog span{position:absolute;inset:0;border-radius:10px;background:rgba(148,163,184,.35);transition:.15s}
+.tog span:before{content:'';position:absolute;width:16px;height:16px;left:2px;top:2px;border-radius:50%;background:#fff;transition:.15s}
+.tog input:checked+span{background:#22c55e}
+.tog input:checked+span:before{transform:translateX(16px)}
+.lnk{background:none;border:none;font-size:12px;cursor:pointer;color:var(--text-2);padding:2px 4px}
+.lnk:hover{color:#3b82f6}
+.lnk.del:hover{color:#ef4444}
+
+/* Modal */
+.ov{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:flex-start;justify-content:center;z-index:100;overflow-y:auto;padding:30px 12px}
+.ov.show{display:flex}
+.md{background:var(--white);border:1px solid var(--border);border-radius:16px;width:100%;max-width:640px;padding:22px 24px}
+.md h2{font-size:18px;font-weight:700;color:var(--text);margin-bottom:16px;display:flex;justify-content:space-between;align-items:center}
+.md h2 button{background:none;border:none;font-size:20px;color:var(--text-2);cursor:pointer}
+.lbl{font-size:11px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;color:var(--text-2);margin-bottom:6px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.fg{margin-bottom:14px}
+.prod-pick{display:flex;flex-wrap:wrap;gap:6px}
+.prod-pick label{display:flex;align-items:center;gap:6px;font-size:12px;padding:6px 10px;border:1px solid var(--border);border-radius:20px;cursor:pointer;color:var(--text)}
+.prod-pick label.on{border-color:#3b82f6;background:rgba(59,130,246,.12);color:#93c5fd}
+body.light .prod-pick label.on{color:#2563eb}
+.prod-pick input{display:none}
+.var-row{display:flex;gap:8px;align-items:flex-start;margin-bottom:8px}
+.var-no{width:18px;font-size:13px;color:var(--text-2);padding-top:9px}
+.var-del{border:1px solid var(--border);background:none;color:#ef4444;border-radius:8px;width:34px;height:34px;cursor:pointer;flex-shrink:0}
+.vchips{display:flex;flex-wrap:wrap;gap:6px}
+.vchip{font-size:12px;padding:4px 10px;border-radius:14px;cursor:pointer;border:none;background:rgba(59,130,246,.12);color:#60a5fa}
+.vchip.g{background:rgba(34,197,94,.12);color:#22c55e}
+.vchip.k{background:rgba(245,158,11,.14);color:#d97706}
+.md-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:18px;padding-top:14px;border-top:1px solid var(--border)}
+.sep{height:1px;background:var(--border);margin:6px 0 16px}
+@media(max-width:600px){.grid2{grid-template-columns:1fr}.md{padding:18px}}
 </style>
 </head>
 <body>
@@ -38,40 +79,30 @@ body.light .info-box{color:#2563eb}
     <div class="ph">
       <div class="ph-left">
         <h1>💚 Follow up CRM</h1>
-        <p>Atur jadwal follow up per produk setelah paket sampai</p>
+        <p>Pesan otomatis untuk customer setelah paketnya diterima</p>
       </div>
       <div class="ph-right" style="align-items:center">
-        <select class="sel" id="prod-sel" style="min-width:200px" onchange="pilihProduk(this.value)"></select>
+        <select class="sel" id="prod-filter" style="min-width:200px" onchange="renderRules();muatJadwal()"></select>
+        <button class="btn-p" onclick="bukaModal()">+ Buat Rule</button>
       </div>
     </div>
 
     <div style="height:16px"></div>
-    <div class="info-box">Belum ada pesan yang dikirim dari menu ini. Di sini jadwalnya cuma diatur dan dibuat; pengirimnya menyusul di tahap berikutnya.</div>
+    <div class="info-box">Belum ada pesan yang dikirim dari menu ini. Di sini rule dan jadwalnya cuma diatur; pengirimnya menyusul di tahap berikutnya.</div>
     <div class="note-box" id="note" style="display:none"></div>
 
-    <!-- ATURAN -->
+    <!-- DAFTAR RULE -->
     <div class="tc">
       <div class="tc-hdr">
         <div class="tc-hdr-left">
           <div class="tc-hdr-icon">🗓️</div>
           <div>
-            <div class="tc-hdr-title">Aturan follow up · <span id="nama-prod">-</span></div>
-            <div class="tc-hdr-sub" id="durasi-info"></div>
+            <div class="tc-hdr-title">Rule Follow-up</div>
+            <div class="tc-hdr-sub">Rule tanpa produk berlaku untuk semua produk</div>
           </div>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button class="btn-g" onclick="isiContoh()">Isi contoh</button>
-          <button class="btn-g" onclick="tambahBaris()">+ Tambah baris</button>
-          <button class="btn-p" id="btn-simpan" onclick="simpanAturan()">Simpan aturan</button>
-        </div>
       </div>
-      <div class="fu-row hdr"><div>#</div><div>Nama</div><div>Patokan</div><div>Hari</div><div>Jam (WIB)</div><div>Jenis pesan</div><div>Isi pesan / instruksi AI</div><div>Aktif</div><div></div></div>
-      <div id="aturan-list"></div>
-      <div class="bar-row"><div class="hint">
-        <b>Template</b>: dikirim apa adanya, <code>{nama}</code> dan <code>{produk}</code> diganti otomatis.
-        <b>Instruksi AI</b>: tulis maksudnya (misal "tanya perkembangan setelah seminggu pakai, jangan jualan"), AI yang menulis pesannya.
-        <b>Sebelum habis</b> butuh durasi konsumsi produk (Katalog &amp; SOP).
-      </div></div>
+      <div class="rules" id="rules"><div class="empty-cell"><p>Memuat…</p></div></div>
     </div>
 
     <!-- JADWAL -->
@@ -81,7 +112,7 @@ body.light .info-box{color:#2563eb}
           <div class="tc-hdr-icon">📋</div>
           <div>
             <div class="tc-hdr-title">Jadwal follow up</div>
-            <div class="tc-hdr-sub">Dibuat dari order yang paketnya sudah sampai. Order yang sampai setelah aturan dibuat masuk otomatis saat jadwal diperbarui.</div>
+            <div class="tc-hdr-sub">Dibuat dari order yang paketnya sudah sampai. Order yang sampai setelah rule dibuat masuk otomatis saat jadwal diperbarui.</div>
           </div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
@@ -101,13 +132,79 @@ body.light .info-box{color:#2563eb}
       </div>
       <div class="tc-wrap">
         <table>
-          <thead><tr><th>Waktu kirim</th><th>Customer</th><th>Aturan</th><th>Paket sampai</th><th>Status</th></tr></thead>
+          <thead><tr><th>Waktu kirim</th><th>Customer</th><th>Rule</th><th>Paket sampai</th><th>Status</th></tr></thead>
           <tbody id="tbody"><tr><td colspan="5" class="empty-cell"><p>Memuat…</p></td></tr></tbody>
         </table>
       </div>
       <div class="pager"><div class="pager-info" id="pager-info"></div><div></div></div>
     </div>
 
+  </div>
+</div>
+
+<!-- MODAL RULE -->
+<div class="ov" id="ov" onclick="if(event.target===this)tutupModal()">
+  <div class="md">
+    <h2><span id="md-judul">Buat Rule Follow-up</span><button onclick="tutupModal()">✕</button></h2>
+
+    <div class="grid2">
+      <div class="fg">
+        <div class="lbl">Nama rule *</div>
+        <input class="inp" id="f-nama" placeholder="contoh: FU Hari ke-1">
+      </div>
+      <div class="fg">
+        <div class="lbl" id="f-hari-lbl">Hari setelah delivered (D+) *</div>
+        <input class="inp" id="f-hari" type="number" min="0" max="365" value="1">
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="fg">
+        <div class="lbl">Hitung dari</div>
+        <select class="sel" id="f-patokan" onchange="ubahPatokan()">
+          <option value="sampai">Tanggal paket diterima (D+)</option>
+          <option value="habis">Perkiraan stok habis (sebelum habis)</option>
+        </select>
+      </div>
+      <div class="fg">
+        <div class="lbl">Jam kirim (WIB)</div>
+        <input class="inp" id="f-jam" type="time" value="10:00">
+      </div>
+    </div>
+    <div class="hint" id="f-patokan-hint" style="font-size:11px;color:var(--text-2);margin:-6px 0 14px"></div>
+
+    <div class="fg">
+      <div class="lbl">Produk (opsional, kosong = berlaku semua produk)</div>
+      <div class="prod-pick" id="f-produk"></div>
+    </div>
+
+    <div class="sep"></div>
+
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:4px">
+      <div style="font-size:16px;font-weight:700;color:var(--text)">Template Pesan</div>
+      <div style="display:flex;gap:8px">
+        <button class="btn-g" onclick="tambahVariasi()">+ Tambah Variasi</button>
+        <button class="btn-ai" id="btn-ai" onclick="generateAI()">🤖 Generate AI</button>
+      </div>
+    </div>
+    <div style="font-size:12px;color:var(--text-2);margin-bottom:12px">Tambahkan beberapa variasi pesan, nanti bot pilih salah satu secara acak supaya tidak kelihatan spam.</div>
+    <div id="f-variasi"></div>
+
+    <div style="display:flex;align-items:center;gap:12px;margin:6px 0 16px 26px">
+      <div id="f-img-thumb" style="font-size:26px;cursor:pointer" onclick="document.getElementById('f-img-file').click()">📷</div>
+      <div style="flex:1">
+        <div style="font-size:12px;color:var(--text-2)" id="f-img-name">Gambar opsional • maks 5MB</div>
+        <button class="lnk del" id="f-img-del" style="display:none;padding:0" onclick="hapusGambar()">Hapus gambar</button>
+      </div>
+      <input type="file" id="f-img-file" accept="image/*" style="display:none" onchange="uploadGambar(this)">
+    </div>
+
+    <div class="lbl">Variabel yang tersedia (klik untuk menyisipkan)</div>
+    <div class="vchips" id="f-vars"></div>
+
+    <div class="md-foot">
+      <button class="btn-g" onclick="tutupModal()">Batal</button>
+      <button class="btn-p" id="btn-simpan" onclick="simpanRule()">Simpan Rule</button>
+    </div>
   </div>
 </div>
 
@@ -122,8 +219,13 @@ document.getElementById('sidebar-container').innerHTML = renderSidebar('crm-foll
 const SB_URL = window.SUPABASE_URL, SB_KEY = window.SUPABASE_ANON_KEY;
 const H = { 'Content-Type':'application/json', apikey:SB_KEY, Authorization:'Bearer '+SB_KEY };
 const uid = Auth.getUser()?.id;
-let produk = [], prodId = null, aturan = [], hapusIds = [], jadwal = [], tab = 'menunggu', tabelAda = true;
+let produk = [], rules = [], jadwal = [], tab = 'menunggu', tabelAda = true, kolomBaru = true;
+let editId = null, fVariasi = [''], fGambar = null, fokusIdx = 0;
 
+const VARS = [
+  ['{nama}',''], ['{produk}',''], ['{qty}',''], ['{hari}',''],
+  ['{tgl_sampai}','g'], ['{perkiraan_habis}','k'], ['{resi}','g'], ['{ekspedisi}','g'], ['{alamat}','g'],
+];
 const STATUS = {
   menunggu: { t:'Menunggu',  c:'#93c5fd', b:'rgba(59,130,246,.12)' },
   ditahan:  { t:'Ditahan',   c:'#fcd34d', b:'rgba(245,158,11,.14)' },
@@ -133,9 +235,9 @@ const STATUS = {
   gagal:    { t:'Gagal',     c:'#fda4af', b:'rgba(244,63,94,.12)' },
 };
 const ALASAN = {
-  sudah_repeat:'customer sudah order lagi', order_batal:'order batal / RTS', aturan_dihapus:'aturan dihapus',
-  aturan_nonaktif:'aturan dimatikan', durasi_kosong:'durasi produk kosong', komplain:'chat sedang eskalasi',
-  waktu_lewat:'waktunya sudah lewat',
+  sudah_repeat:'customer sudah order lagi', order_batal:'order batal / RTS', aturan_dihapus:'rule dihapus',
+  aturan_nonaktif:'rule dimatikan', durasi_kosong:'durasi produk kosong', komplain:'chat sedang eskalasi',
+  waktu_lewat:'waktunya sudah lewat', produk_dikeluarkan:'produk dikeluarkan dari rule',
 };
 
 function esc(s){ return (s==null?'':String(s)).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
@@ -158,115 +260,220 @@ async function getAll(path) {
   }
   return all;
 }
-function tabelBelumAda(e) { return e && (e.code === '42P01' || e.code === 'PGRST205' || e.code === 'PGRST202' || /does not exist|Could not find/i.test(e.message)); }
-function tampilBelumAda() {
-  tabelAda = false;
-  const n = document.getElementById('note');
-  n.style.display = ''; n.textContent = 'Tabel jadwal CRM belum ada di database (SQL CRM tahap 2 belum dijalankan). Aturan belum bisa disimpan.';
-  document.getElementById('btn-simpan').disabled = true;
-}
+function tabelBelumAda(e) { return e && (e.code === '42P01' || e.code === 'PGRST205' || e.code === 'PGRST202' || /relation .* does not exist|Could not find the table|Could not find the function/i.test(e.message)); }
+function kolomBelumAda(e) { return e && (e.code === '42703' || e.code === 'PGRST204' || /column .* does not exist|Could not find the .* column/i.test(e.message)); }
+function catatan(teks) { const n = document.getElementById('note'); n.style.display = ''; n.textContent = teks; }
+
+function namaProduk(id) { return produk.find(p => p.id === id)?.nama || '(produk lain)'; }
+function idsRule(r) { return Array.isArray(r.product_ids) && r.product_ids.length ? r.product_ids : (r.product_id && !kolomBaru ? [r.product_id] : []); }
+function variasiRule(r) { return Array.isArray(r.variasi) && r.variasi.filter(Boolean).length ? r.variasi.filter(Boolean) : (r.isi ? [r.isi] : []); }
+function waktuRule(r) { return r.patokan === 'habis' ? `${r.hari} hari sebelum habis` : `D+${r.hari} setelah diterima`; }
 
 async function init() {
-  produk = await req(`products?user_id=eq.${uid}&aktif=eq.true&select=*&order=created_at.asc`);
-  const sel = document.getElementById('prod-sel');
-  sel.innerHTML = produk.map(p => `<option value="${p.id}">${esc(p.nama)}</option>`).join('');
-  const awal = (window.__activeProductFilter && produk.some(p => p.id === window.__activeProductFilter)) ? window.__activeProductFilter : produk[0]?.id;
-  if (!awal) { document.getElementById('aturan-list').innerHTML = '<div class="empty-cell"><p>Belum ada produk aktif.</p></div>'; return; }
-  sel.value = awal;
-  await pilihProduk(awal);
-  perbarui(true); // tarik order yang baru sampai ke jadwal (tidak mengirim apa pun)
-}
-
-async function pilihProduk(id) {
-  prodId = id; hapusIds = [];
-  const p = produk.find(x => x.id === id);
-  document.getElementById('nama-prod').textContent = p?.nama || '-';
-  document.getElementById('durasi-info').textContent = p?.durasi_konsumsi_hari
-    ? `Durasi konsumsi: ${p.durasi_konsumsi_hari} hari per box`
-    : 'Durasi konsumsi belum diisi: aturan "sebelum habis" belum bisa jalan';
-  try {
-    aturan = await req(`crm_fu_aturan?product_id=eq.${id}&user_id=eq.${uid}&order=urutan.asc,created_at.asc`);
-  } catch (e) {
-    if (tabelBelumAda(e)) { tampilBelumAda(); aturan = []; } else { toast('Gagal memuat aturan: ' + e.message); aturan = []; }
+  produk = await req(`products?user_id=eq.${uid}&aktif=eq.true&select=id,nama,durasi_konsumsi_hari&order=created_at.asc`);
+  const f = document.getElementById('prod-filter');
+  f.innerHTML = '<option value="">Semua produk</option>' + produk.map(p => `<option value="${p.id}">${esc(p.nama)}</option>`).join('');
+  if (window.__activeProductFilter && produk.some(p => p.id === window.__activeProductFilter)) f.value = window.__activeProductFilter;
+  // Cek kolom baru (product_ids, variasi, gambar_url) sudah ada
+  try { await req('crm_fu_aturan?select=product_ids,variasi,gambar_url&limit=1'); }
+  catch (e) {
+    if (tabelBelumAda(e)) { tabelAda = false; kolomBaru = false; catatan('Tabel Follow up CRM belum ada di database. Rule belum bisa disimpan.'); }
+    else if (kolomBelumAda(e)) { kolomBaru = false; catatan('SQL rule multi produk belum dijalankan, jadi rule baru belum bisa disimpan.'); }
   }
-  renderAturan();
-  await muatJadwal();
+  await muatRules();
+  await perbarui(true);
 }
 
-function renderAturan() {
-  const el = document.getElementById('aturan-list');
-  if (!aturan.length) { el.innerHTML = '<div class="empty-cell" style="padding:28px"><p>Belum ada aturan. Klik "Isi contoh" atau "+ Tambah baris".</p></div>'; return; }
-  el.innerHTML = aturan.map((a, i) => `<div class="fu-row">
-    <div class="urut">${i+1}</div>
-    <div><input value="${esc(a.nama)}" placeholder="Cek paket" oninput="aturan[${i}].nama=this.value"></div>
-    <div><select onchange="aturan[${i}].patokan=this.value">
-      <option value="sampai"${a.patokan==='sampai'?' selected':''}>H+ setelah sampai</option>
-      <option value="habis"${a.patokan==='habis'?' selected':''}>Hari sebelum habis</option>
-    </select></div>
-    <div><input type="number" min="0" max="365" value="${a.hari}" oninput="aturan[${i}].hari=this.value"></div>
-    <div><input type="time" value="${esc(String(a.jam||'10:00').slice(0,5))}" oninput="aturan[${i}].jam=this.value"></div>
-    <div><select onchange="aturan[${i}].mode=this.value">
-      <option value="template"${a.mode==='template'?' selected':''}>Template</option>
-      <option value="ai"${a.mode==='ai'?' selected':''}>Instruksi AI</option>
-    </select></div>
-    <div><textarea placeholder="${a.mode==='ai'?'Instruksi buat AI…':'Halo kak {nama}…'}" oninput="aturan[${i}].isi=this.value">${esc(a.isi)}</textarea></div>
-    <div><label class="sw"><input type="checkbox" ${a.aktif!==false?'checked':''} onchange="aturan[${i}].aktif=this.checked" style="width:auto"> on</label></div>
-    <div><button class="del" title="Hapus baris" onclick="hapusBaris(${i})">✕</button></div>
+async function muatRules() {
+  if (!tabelAda) { rules = []; renderRules(); return; }
+  try { rules = await req(`crm_fu_aturan?user_id=eq.${uid}&order=urutan.asc,created_at.asc`); }
+  catch (e) { rules = []; toast('Gagal memuat rule: ' + e.message); }
+  renderRules();
+}
+
+function renderRules() {
+  const pf = document.getElementById('prod-filter').value;
+  const el = document.getElementById('rules');
+  const list = rules.filter(r => { const ids = idsRule(r); return !pf || !ids.length || ids.includes(pf); });
+  if (!list.length) {
+    el.innerHTML = `<div class="empty-cell" style="grid-column:1/-1;padding:30px"><p>Belum ada rule${pf?' untuk produk ini':''}. Klik "+ Buat Rule".</p></div>`;
+    return;
+  }
+  el.innerHTML = list.map(r => {
+    const ids = idsRule(r), vs = variasiRule(r);
+    const prodChips = ids.length ? ids.map(id => `<span class="chip">${esc(namaProduk(id))}</span>`).join('') : '<span class="chip">Semua produk</span>';
+    return `<div class="rule${r.aktif===false?' off':''}">
+      <div class="rule-top">
+        <div><div class="rule-nama">${esc(r.nama)}</div><div class="rule-waktu">${esc(waktuRule(r))} · ${esc(String(r.jam||'10:00').slice(0,5))} WIB</div></div>
+        <label class="tog" title="Aktif / nonaktif"><input type="checkbox" ${r.aktif!==false?'checked':''} onchange="setAktif('${r.id}',this.checked)"><span></span></label>
+      </div>
+      <div class="chips">${prodChips}</div>
+      <div class="rule-isi">${esc(vs[0] || '')}</div>
+      <div class="rule-foot">
+        <div class="chips"><span class="chip">${vs.length} variasi</span>${r.gambar_url?'<span class="chip">🖼️ gambar</span>':''}</div>
+        <div><button class="lnk" onclick="bukaModal('${r.id}')">✏️ Edit</button><button class="lnk del" onclick="hapusRule('${r.id}')">🗑️ Hapus</button></div>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+async function setAktif(id, on) {
+  try {
+    await req(`crm_fu_aturan?id=eq.${id}`, { method:'PATCH', body:{ aktif:on, updated_at:new Date().toISOString() } });
+    const r = rules.find(x => x.id === id); if (r) r.aktif = on;
+    renderRules(); toast(on ? 'Rule diaktifkan' : 'Rule dimatikan');
+    await perbarui(true);
+  } catch (e) { toast('Gagal: ' + e.message); muatRules(); }
+}
+async function hapusRule(id) {
+  const r = rules.find(x => x.id === id);
+  if (!confirm(`Hapus rule "${r?.nama||''}"? Jadwal yang belum dikirim dari rule ini ikut batal.`)) return;
+  try { await req(`crm_fu_aturan?id=eq.${id}`, { method:'DELETE' }); toast('Rule dihapus'); await muatRules(); await perbarui(true); }
+  catch (e) { toast('Gagal hapus: ' + e.message); }
+}
+
+/* ── Modal ── */
+function bukaModal(id) {
+  editId = id || null;
+  const r = id ? rules.find(x => x.id === id) : null;
+  document.getElementById('md-judul').textContent = r ? 'Edit Rule Follow-up' : 'Buat Rule Follow-up';
+  document.getElementById('f-nama').value = r?.nama || '';
+  document.getElementById('f-hari').value = r ? r.hari : 1;
+  document.getElementById('f-patokan').value = r?.patokan || 'sampai';
+  document.getElementById('f-jam').value = String(r?.jam || '10:00').slice(0,5);
+  const pf = document.getElementById('prod-filter').value;
+  const terpilih = r ? idsRule(r) : (pf ? [pf] : []);
+  document.getElementById('f-produk').innerHTML = produk.map(p =>
+    `<label class="${terpilih.includes(p.id)?'on':''}"><input type="checkbox" value="${p.id}" ${terpilih.includes(p.id)?'checked':''} onchange="this.parentNode.classList.toggle('on',this.checked);ubahPatokan()">${esc(p.nama)}</label>`
+  ).join('') || '<span style="font-size:12px;color:var(--text-2)">Belum ada produk aktif.</span>';
+  fVariasi = r ? variasiRule(r) : [''];
+  if (!fVariasi.length) fVariasi = [''];
+  fGambar = r?.gambar_url || null;
+  renderVariasi(); renderGambar(); ubahPatokan();
+  document.getElementById('f-vars').innerHTML = VARS.map(([v,c]) => `<button class="vchip ${c}" onclick="sisip('${v}')">${v}</button>`).join('');
+  document.getElementById('btn-simpan').disabled = !tabelAda || !kolomBaru;
+  document.getElementById('ov').classList.add('show');
+}
+function tutupModal() { document.getElementById('ov').classList.remove('show'); }
+
+function produkTerpilih() { return [...document.querySelectorAll('#f-produk input:checked')].map(i => i.value); }
+function ubahPatokan() {
+  const pat = document.getElementById('f-patokan').value;
+  document.getElementById('f-hari-lbl').textContent = pat === 'habis' ? 'Hari sebelum habis *' : 'Hari setelah delivered (D+) *';
+  let hint = pat === 'habis'
+    ? 'Dikirim X hari sebelum perkiraan stok customer habis (tanggal diterima + durasi konsumsi × jumlah box), cocok untuk tawarkan repeat order.'
+    : 'Dikirim X hari setelah paket diterima, cocok untuk cek paket, tanya perkembangan, testimoni.';
+  if (pat === 'habis') {
+    const ids = produkTerpilih();
+    const cek = ids.length ? produk.filter(p => ids.includes(p.id)) : produk;
+    const kosong = cek.filter(p => !p.durasi_konsumsi_hari).map(p => p.nama);
+    if (kosong.length) hint += ` Durasi konsumsi belum diisi untuk ${kosong.join(', ')}, jadi produk itu belum dapat jadwal.`;
+  }
+  document.getElementById('f-patokan-hint').textContent = hint;
+}
+
+function renderVariasi() {
+  document.getElementById('f-variasi').innerHTML = fVariasi.map((v, i) => `<div class="var-row">
+    <div class="var-no">${i+1}</div>
+    <textarea class="ta" placeholder="Ketik pesan variasi ${i+1}…" onfocus="fokusIdx=${i}" oninput="fVariasi[${i}]=this.value">${esc(v)}</textarea>
+    <button class="var-del" title="Hapus variasi" onclick="hapusVariasi(${i})">✕</button>
   </div>`).join('');
 }
+function tambahVariasi(teks) {
+  if (fVariasi.length >= 10) { toast('Maksimal 10 variasi'); return; }
+  fVariasi.push(teks || ''); renderVariasi();
+}
+function hapusVariasi(i) {
+  fVariasi.splice(i, 1); if (!fVariasi.length) fVariasi = [''];
+  if (fokusIdx >= fVariasi.length) fokusIdx = fVariasi.length - 1;
+  renderVariasi();
+}
+function sisip(v) {
+  const tas = document.querySelectorAll('#f-variasi textarea');
+  const ta = tas[fokusIdx] || tas[0]; if (!ta) return;
+  const s = ta.selectionStart ?? ta.value.length, e = ta.selectionEnd ?? ta.value.length;
+  ta.value = ta.value.slice(0, s) + v + ta.value.slice(e);
+  fVariasi[[...tas].indexOf(ta)] = ta.value;
+  ta.focus(); ta.selectionStart = ta.selectionEnd = s + v.length;
+}
 
-function tambahBaris(a) {
-  aturan.push(Object.assign({ nama:'', patokan:'sampai', hari:1, jam:'10:00', mode:'template', isi:'', aktif:true }, a||{}));
-  renderAturan();
-}
-function hapusBaris(i) {
-  if (aturan[i].id) hapusIds.push(aturan[i].id);
-  aturan.splice(i, 1); renderAturan();
-}
-function isiContoh() {
-  if (aturan.length && !confirm('Tambahkan 3 baris contoh di bawah aturan yang ada?')) return;
-  tambahBaris({ nama:'Cek paket', patokan:'sampai', hari:1, mode:'template', isi:'Halo kak {nama}, paket {produk}-nya sudah sampai ya? Kalau ada yang mau ditanyakan soal cara pakainya, kabari aja kak 🙏' });
-  tambahBaris({ nama:'Tanya perkembangan', patokan:'sampai', hari:7, mode:'ai', isi:'Tanya kabar dan perkembangan setelah seminggu pakai. Dengarkan ceritanya, kasih tips cara pakai yang benar. Jangan menawarkan produk.' });
-  tambahBaris({ nama:'Tawarkan repeat', patokan:'habis', hari:5, mode:'ai', isi:'Stok customer diperkirakan habis 5 hari lagi. Tanya hasilnya, lalu tawarkan lanjut order supaya pemakaiannya tidak putus.' });
+async function generateAI() {
+  const btn = document.getElementById('btn-ai');
+  const ids = produkTerpilih();
+  const nama = ids.length ? produk.filter(p => ids.includes(p.id)).map(p => p.nama) : [];
+  btn.disabled = true; btn.textContent = '⏳ Membuat…';
+  try {
+    const r = await fetch('/api/ai-suggest', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({
+      action:'crm-fu-variasi', userId:uid, nama_rule:document.getElementById('f-nama').value.trim(),
+      patokan:document.getElementById('f-patokan').value, hari:parseInt(document.getElementById('f-hari').value)||1,
+      produk_nama:nama, jumlah:3, contoh:fVariasi.filter(v => v.trim()),
+    }) });
+    const d = await r.json();
+    if (!r.ok || !Array.isArray(d.variasi) || !d.variasi.length) throw new Error(d.error || 'AI tidak mengembalikan variasi');
+    // Isi slot kosong dulu, sisanya ditambahkan
+    fVariasi = fVariasi.filter(v => v.trim());
+    d.variasi.forEach(v => { if (fVariasi.length < 10) fVariasi.push(v); });
+    renderVariasi(); toast(`${d.variasi.length} variasi dibuat AI, cek dan edit dulu ya`);
+  } catch (e) { toast('Generate AI gagal: ' + e.message); }
+  finally { btn.disabled = false; btn.textContent = '🤖 Generate AI'; }
 }
 
-async function simpanAturan() {
-  if (!tabelAda) return;
-  for (const a of aturan) {
-    const h = parseInt(a.hari);
-    if (!a.nama.trim()) { toast('Nama tiap baris wajib diisi'); return; }
-    if (!(h >= 0 && h <= 365)) { toast(`Hari "${a.nama}" harus 0–365`); return; }
-    if (!String(a.isi).trim()) { toast(`Isi pesan "${a.nama}" masih kosong`); return; }
-  }
+function renderGambar() {
+  document.getElementById('f-img-thumb').innerHTML = fGambar ? `<img src="${esc(fGambar)}" style="width:56px;height:56px;object-fit:cover;border-radius:8px">` : '📷';
+  document.getElementById('f-img-name').textContent = fGambar ? 'Gambar terpasang' : 'Gambar opsional • maks 5MB';
+  document.getElementById('f-img-del').style.display = fGambar ? '' : 'none';
+}
+async function uploadGambar(input) {
+  const file = input.files[0];
+  if (!file) return;
+  if (file.size > 5 * 1024 * 1024) { toast('Gambar maksimal 5MB'); input.value = ''; return; }
+  const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const path = `${uid}/crm_${Date.now()}.${ext}`;
+  toast('Mengupload gambar…');
+  try {
+    const res = await fetch(`${SB_URL}/storage/v1/object/followup-media/${path}`, {
+      method:'POST', headers:{ Authorization:`Bearer ${SB_KEY}`, 'Content-Type':file.type }, body:file,
+    });
+    if (!res.ok) throw new Error('Upload gagal');
+    fGambar = `${SB_URL}/storage/v1/object/public/followup-media/${path}`;
+    renderGambar(); toast('Gambar terupload');
+  } catch (e) { toast('Gagal: ' + e.message); }
+  input.value = '';
+}
+function hapusGambar() { fGambar = null; renderGambar(); }
+
+async function simpanRule() {
+  if (!tabelAda || !kolomBaru) return;
+  const nama = document.getElementById('f-nama').value.trim();
+  const hari = parseInt(document.getElementById('f-hari').value);
+  const variasi = fVariasi.map(v => v.trim()).filter(Boolean);
+  if (!nama) { toast('Nama rule wajib diisi'); return; }
+  if (!(hari >= 0 && hari <= 365)) { toast('Hari harus 0–365'); return; }
+  if (!variasi.length) { toast('Isi minimal 1 variasi pesan'); return; }
+  const ids = produkTerpilih();
+  const body = {
+    user_id:uid, nama, hari, patokan:document.getElementById('f-patokan').value,
+    jam:document.getElementById('f-jam').value || '10:00', mode:'template',
+    product_ids: ids.length ? ids : null, product_id: ids[0] || null,
+    variasi, isi: variasi[0], gambar_url: fGambar, updated_at: new Date().toISOString(),
+  };
   const btn = document.getElementById('btn-simpan'); btn.disabled = true;
   try {
-    for (const id of hapusIds) await req(`crm_fu_aturan?id=eq.${id}`, { method:'DELETE' });
-    for (let i = 0; i < aturan.length; i++) {
-      const a = aturan[i];
-      const body = { user_id:uid, product_id:prodId, urutan:i+1, nama:a.nama.trim(), patokan:a.patokan, hari:parseInt(a.hari),
-        jam:(a.jam||'10:00'), mode:a.mode, isi:String(a.isi).trim(), aktif:a.aktif!==false, updated_at:new Date().toISOString() };
-      if (a.id) await req(`crm_fu_aturan?id=eq.${a.id}`, { method:'PATCH', body });
-      else { const r = await req('crm_fu_aturan', { method:'POST', body, prefer:'return=representation' }); a.id = r[0]?.id; }
-    }
-    hapusIds = [];
-    toast('Aturan tersimpan');
-    await perbarui(true);
-  } catch (e) {
-    toast('Gagal simpan: ' + e.message);
-  } finally { btn.disabled = false; }
+    if (editId) await req(`crm_fu_aturan?id=eq.${editId}`, { method:'PATCH', body });
+    else { body.urutan = rules.length + 1; body.aktif = true; await req('crm_fu_aturan', { method:'POST', body, prefer:'return=minimal' }); }
+    tutupModal(); toast('Rule tersimpan');
+    await muatRules(); await perbarui(true);
+  } catch (e) { toast('Gagal simpan: ' + e.message); }
+  finally { btn.disabled = false; }
 }
 
-async function rpcRefresh(sejak) {
-  const body = { p_user_id: uid };
-  if (sejak) body.p_sejak_hari = sejak;
-  return req('rpc/crm_refresh_jadwal', { method:'POST', body });
-}
+/* ── Jadwal ── */
 async function perbarui(diam) {
-  if (!tabelAda) return;
+  if (!tabelAda) { renderJadwal(); return; }
   try {
-    const r = await rpcRefresh(null);
+    const r = await req('rpc/crm_refresh_jadwal', { method:'POST', body:{ p_user_id: uid } });
     if (!diam) toast(`Jadwal diperbarui: ${r?.dibuat||0} baru, ${r?.diubah||0} berubah`);
-  } catch (e) { if (tabelBelumAda(e)) tampilBelumAda(); else toast('Gagal perbarui: ' + e.message); }
+  } catch (e) { if (!diam) toast('Gagal perbarui: ' + e.message); }
   await muatJadwal();
 }
 async function ambilOrderLama() {
@@ -274,20 +481,19 @@ async function ambilOrderLama() {
   const hari = parseInt(document.getElementById('backfill-hari').value);
   if (!confirm(`Buat jadwal untuk order yang paketnya sampai ${hari} hari terakhir? Jadwal yang waktunya sudah lewat ditandai "Lewat" dan tidak akan dikirim.`)) return;
   try {
-    const r = await rpcRefresh(hari);
+    const r = await req('rpc/crm_refresh_jadwal', { method:'POST', body:{ p_user_id: uid, p_sejak_hari: hari } });
     toast(`${r?.dibuat||0} jadwal dibuat`);
   } catch (e) { toast('Gagal: ' + e.message); }
   await muatJadwal();
 }
-
 async function muatJadwal() {
-  if (!tabelAda || !prodId) { renderJadwal(); return; }
+  if (!tabelAda) { jadwal = []; renderJadwal(); return; }
+  const pf = document.getElementById('prod-filter').value;
   try {
-    jadwal = await getAll(`crm_fu_jadwal?user_id=eq.${uid}&product_id=eq.${prodId}&select=id,jadwal_at,status,alasan,sent_at,orders_new(customer_nama,customer_phone,qty,sampai_at),crm_fu_aturan(nama)&order=jadwal_at.asc`);
-  } catch (e) { if (tabelBelumAda(e)) tampilBelumAda(); jadwal = []; }
+    jadwal = await getAll(`crm_fu_jadwal?user_id=eq.${uid}${pf?`&product_id=eq.${pf}`:''}&select=id,jadwal_at,status,alasan,sent_at,orders_new(customer_nama,customer_phone,qty,sampai_at,product_nama),crm_fu_aturan(nama)&order=jadwal_at.asc`);
+  } catch (e) { jadwal = []; }
   renderJadwal();
 }
-
 function renderJadwal() {
   const urut = ['menunggu','ditahan','lewat','batal','terkirim','gagal'];
   document.getElementById('tabs').innerHTML = urut.map(s =>
@@ -298,13 +504,12 @@ function renderJadwal() {
   if (q) rows = rows.filter(j => ((j.orders_new?.customer_nama||'')+' '+(j.orders_new?.customer_phone||'')).toLowerCase().includes(q));
   if (tab !== 'menunggu' && tab !== 'ditahan') rows = rows.slice().reverse();
   const tampil = rows.slice(0, 300);
-  const tb = document.getElementById('tbody');
-  tb.innerHTML = tampil.length ? tampil.map(j => {
+  document.getElementById('tbody').innerHTML = tampil.length ? tampil.map(j => {
     const s = STATUS[j.status] || STATUS.menunggu;
     return `<tr>
       <td class="num-cell">${fmtDT(j.jadwal_at)}</td>
       <td><div class="c-name">${esc(j.orders_new?.customer_nama||'-')}</div><div class="phone-txt">${esc(j.orders_new?.customer_phone||'')}</div></td>
-      <td class="num-cell">${esc(j.crm_fu_aturan?.nama || '(aturan dihapus)')}</td>
+      <td class="num-cell">${esc(j.crm_fu_aturan?.nama || '(rule dihapus)')}<div class="muted">${esc(j.orders_new?.product_nama||'')}</div></td>
       <td class="num-cell">${fmtD(j.orders_new?.sampai_at)}<div class="muted">${j.orders_new?.qty||1} box</div></td>
       <td><span class="fase" style="color:${s.c};background:${s.b}">${s.t}</span>${j.alasan?`<div class="muted" style="margin-top:3px">${esc(ALASAN[j.alasan]||j.alasan)}</div>`:''}</td>
     </tr>`;
