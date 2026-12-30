@@ -26,6 +26,7 @@
 Auth.guard();
 const menu = new URLSearchParams(location.search).get('menu') === 'promo' ? 'promo' : 'followup';
 if (menu === 'followup') location.replace('crm-followup.html'); // Follow up CRM sudah punya halaman sendiri (tahap 2)
+if (menu === 'promo') location.replace('crm-promo.html');       // Promo CRM sudah punya halaman sendiri (tahap 5)
 document.getElementById('sidebar-container').innerHTML = renderSidebar(menu === 'promo' ? 'crm-promo' : 'crm-followup');
 const T = {
   followup: ['💚 Follow up CRM', 'Atur jadwal follow up per produk setelah paket sampai (misal H+1 cek paket, H+7 tanya perkembangan).', 'Segera: tahap 2 CRM. Untuk sekarang belum ada pesan yang dikirim dari menu ini.'],

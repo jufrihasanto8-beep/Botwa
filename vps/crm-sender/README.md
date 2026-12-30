@@ -21,6 +21,15 @@ Tiap 5 menit (menit 4, 9, 14, … biar ga tabrakan cron lain):
 5. Catat ke jadwal (terkirim / gagal + alasan, wamid, pesan) dan ke `conv_messages`
    (role `ai`, diawali `[CRM: nama rule]`) supaya muncul di Percakapan.
 
+Promo CRM (tahap 5), di putaran yang sama setelah follow up:
+- Kampanye `crm_promo` berstatus `terjadwal` yang `kirim_at`-nya sudah lewat: penerimanya
+  (`crm_promo_kirim`, dikunci saat dijadwalkan di halaman Promo CRM) dikirim satu per satu.
+- Dicek lagi sebelum kirim: tidak opt-out promo, belum order lagi (untuk segmen akan habis /
+  sudah habis / masih pakai / belum repeat), chat tidak eskalasi, tidak baru chat.
+- Ikut saklar Kirim CRM, nomor tes, jam kirim, dan batas per nomor CS per hari (dibagi dengan follow up).
+- Penerima yang belum terkirim 7 hari setelah `kirim_at` dibatalkan, kampanye jadi `selesai`.
+- Tabel promo belum ada (SQL tahap 5 belum jalan) = bagian promo dilewati.
+
 Pengaman:
 - Saklar **Kirim CRM** default OFF. OFF = tidak ada yang dikirim.
 - **Nomor tes** diisi = SEMUA kiriman ke nomor itu (maks 10/hari), jadwal asli tetap
@@ -62,7 +71,7 @@ Tidak ada dependency npm, jadi tidak perlu `npm install`.
 
 - Matikan sementara: saklar **Kirim CRM** OFF di dashboard (proses tetap jalan, tidak kirim).
 - Matikan total: `pm2 stop crm-botwa`
-- Update kode: ulangi langkah 1 lalu `pm2 restart crm-botwa` (hanya proses ini).
+- Update kode: ulangi langkah 1 lalu `node test.js` dan `node index.js --cek`, baru `pm2 restart crm-botwa` (hanya proses ini).
 - Satu putaran manual: `node index.js --sekali`
 - Halaman Follow up CRM menampilkan kapan pengirim terakhir jalan (`crm_pengaturan.pengirim_cek_at`).
 
