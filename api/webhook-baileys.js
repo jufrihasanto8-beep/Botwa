@@ -22,6 +22,7 @@ const { resolveWilayahPreClaude, bacaAlamatDetail } = require('./_lib/auto-wilay
 const { siapkanWilayah, saranStr, cocokkanAlamat } = require('./_lib/wilayah-matcher');
 const { isNoCOD, buildNoCODRule, cariTawaranCOD, bersihkanTawaranCOD, barisKurirTF } = require('./_lib/no-cod');
 const { BUKTI_TF_MSG_PREFIX, rekeningStatusLabel, isTransferMetode, metodeBayarAktif, needsFallbackQC, pesananSudahLunas, submitBuktiTfQC, submitBuktiTfFallbackQC } = require('./_lib/bukti-tf-qc');
+const { teksUntukDeteksiBatal, adaKataBatal, konfirmasiBatalAktif, kunciOrderBatal, orderBisaDibatalkan, cekNiatBatal, klasifikasiJawabanBatal, pesanTanyaBatal, notifBatal } = require('./_lib/batal');
 const { detectVoucher, validateVoucher, parseVoucherDiscount, getActiveVoucher, redeemVoucher, applyVoucherToOngkir, applyVoucherToHarga, isManualVoucher } = require('./_lib/voucher');
 
 // Ambil objek JSON dari jawaban vision (boleh dibungkus ```json atau ada teks lain).
@@ -70,6 +71,7 @@ module.exports = async function handler(req, res) {
     const messageType = body.message_type || 'text';
     const mediaUrl    = body.media_url || null;
     const referral    = body.referral || null; // dari CTWA
+    let vnTranskripsi = null; // isi voice note yang bersih (dipakai deteksi batal, bukan bungkus [SISTEM ...])
     if (referral) console.log(`[ctwa] referral:`, JSON.stringify(referral));
 
     // ── Idempotency check: skip kalau msg_id sudah pernah diproses ──
@@ -264,6 +266,7 @@ module.exports = async function handler(req, res) {
 
       if (transkripsi && !isNoise) {
         console.log(`VN transcribed: ${transkripsi.slice(0, 80)}`);
+        vnTranskripsi = transkripsi;
         message = `[SISTEM: Customer kirim voice note, isi: "${transkripsi}". Balas sesuai isi voice note tersebut, jangan bilang tidak bisa dengar VN.]`;
       } else {
         console.log(`VN noise/gagal: ${transkripsi}`);
@@ -574,6 +577,96 @@ rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null j
         await saveMessage(conversation.id, 'ai', replyInvalid, wamid_vi);
         return res.status(200).json({ ok: true, action: 'voucher_invalid' });
       }
+    }
+
+    // ── Riwayat chat singkat untuk deteksi batal (pesan sebelum pesan yang sedang diproses) ──
+    const ambilRiwayatBatal = async () => {
+      const rows = await sbGet('conv_messages',
+        `?conversation_id=eq.${conversation.id}&order=created_at.desc&limit=12&select=id,role,isi`).catch(() => []);
+      const idx = (rows || []).findIndex(m => m.id === savedMsgId);
+      const lebihLama = idx >= 0 ? rows.slice(idx + 1) : (rows || []);
+      return lebihLama.filter(m => m.isi).slice(0, 8).reverse();
+    };
+
+    // ── Jawaban customer atas pertanyaan "pesanannya mau dibatalkan?" ──
+    // Order baru dibatalkan kalau customer jawab YA. TIDAK → lanjut. Jawaban lain → alur biasa, pertanyaan tetap menunggu.
+    const pendingBatal = convState.cancel_confirm_pending;
+    if (pendingBatal && !konfirmasiBatalAktif(pendingBatal)) {
+      await updateConvState(conversation.id, { cancel_confirm_pending: null }).catch(() => {});
+      convState.cancel_confirm_pending = null;
+      console.log(`[CANCEL-KONFIRM] Conv ${conversation.id} pertanyaan batal kedaluwarsa, dihapus`);
+    } else if (pendingBatal) {
+      const teksJawab = teksUntukDeteksiBatal(message, vnTranskripsi);
+      const jawab = teksJawab
+        ? await klasifikasiJawabanBatal({ teks: teksJawab, riwayat: await ambilRiwayatBatal(), aiKey, aiBase, aiFallback })
+        : 'LAIN';
+      console.log(`[CANCEL-KONFIRM] Conv ${conversation.id} jawaban: ${jawab}`);
+      const kirimBalasan = async (teks) => {
+        const { wamid } = await sendWA(waSession, reply_jid, teks).catch(() => ({}));
+        await saveMessage(conversation.id, 'ai', teks, wamid);
+      };
+
+      if (jawab === 'TIDAK') {
+        await updateConvState(conversation.id, { cancel_confirm_pending: null });
+        await kirimBalasan(`Siap kak, pesanannya tetap kami lanjutkan ya 😊🙏`);
+        return res.status(200).json({ ok: true, action: 'batal_tidak_jadi' });
+      }
+
+      if (jawab === 'YA') {
+        const kunci = pendingBatal.order_key || kunciOrderBatal(convState.closed_order_id, conversation.id);
+        const orderId = pendingBatal.order_id || null;
+        const order = orderId
+          ? (await sbGet('orders_new', `?id=eq.${orderId}&select=id,status,no_resi,sampai&limit=1`).catch(() => []))[0] || null
+          : null;
+        const sudahDiproses = convState.cancel_order_id === kunci;
+        const statusOrder = String(order?.status || '').toLowerCase();
+        const sudahBatal = ['cancelled', 'canceled', 'batal'].includes(statusOrder);
+        const resi = (order?.no_resi || '').trim();
+        const bolehUbahStatus = !!orderId && !!order && orderBisaDibatalkan(order) && !resi;
+
+        // Penanda dulu (sekali per order) — dipertahankan saat chat dibuka ulang, jadi notif tidak dobel
+        await updateConvState(conversation.id, {
+          cancel_confirm_pending: null,
+          cancel_order_id: kunci,
+          is_cancelled: true,
+          cancel_count: (convState.cancel_count || 0) + 1,
+          cancelled_at: new Date().toISOString(),
+        });
+        console.log(`[CANCEL-POST] Conv ${conversation.id} customer konfirmasi batal (order ${orderId || '-'})`);
+
+        if (bolehUbahStatus) {
+          await sbPatch('orders_new', `?id=eq.${orderId}`, { status: 'cancelled' })
+            .catch(e => console.error('[CANCEL-POST] Gagal update order:', e.message));
+          console.log(`[CANCEL-POST] Order ${orderId} → cancelled`);
+        } else if (resi) {
+          console.log(`[CANCEL-POST] Order ${orderId} sudah ada resi ${resi} — status tidak diubah, CS batalkan manual di kurir`);
+        }
+
+        if (!sudahDiproses && !sudahBatal && OPS_GROUP_JID_USER) {
+          try {
+            const teksNotif = notifBatal({
+              namaCustomer: customer?.nama,
+              hpCustomer: (customer?.wa_number || '').replace(/^62/, '0'),
+              namaProduk: product?.nama,
+              alasan: pendingBatal.alasan || teksJawab,
+              noResi: resi,
+              chatLink: `https://csadsy.vercel.app/chat-share?conv=${conversation.id}`,
+            });
+            await sendWA(waSession, OPS_GROUP_JID_USER, teksNotif, true).catch(() => {});
+            console.log(`[CANCEL-POST] Notif terkirim ke grup ${OPS_GROUP_JID_USER}`);
+          } catch (e) {
+            console.error('[CANCEL-POST] Notif error:', e.message);
+          }
+        }
+
+        await kirimBalasan(sudahBatal
+          ? `Pesanannya sudah dibatalkan ya kak 🙏 Kalau nanti mau order lagi, kabari kami aja ya kak 😊`
+          : bolehUbahStatus
+          ? `Baik kak, pesanannya sudah kami batalkan ya 🙏 Kalau nanti mau order lagi, kabari kami aja ya kak 😊`
+          : `Baik kak, permintaan pembatalannya sudah kami terima ya 🙏 Tim kami akan proses dan kabari kakak 😊`);
+        return res.status(200).json({ ok: true, action: 'batal_dikonfirmasi', orderId });
+      }
+      // LAIN → lanjut alur biasa
     }
 
     // ── Handle konfirmasi / koreksi order ─────────────────────
@@ -1380,10 +1473,14 @@ Jawab SATU KATA saja.` }],
     // Conversation sudah pernah closing (closed_order_id ada) — bot cukup bales chat, jangan order lagi
     if (convState.closed_order_id) {
       systemPrompt += `\n\n[SISTEM - PENTING] Pesanan customer ini SUDAH SELESAI dan tercatat di sistem (Order ID: ${convState.closed_order_id}). DILARANG KERAS generate marker [ORDER_CONFIRMED] atau [ORDER_DATA] dalam conversation ini. Tugasmu sekarang hanya membalas chat customer secara natural — jawab pertanyaan, ucapkan terima kasih, bantu tanya status pengiriman, dll. JANGAN proses order baru di conversation ini.`;
+      // Batal pesanan dikonfirmasi sistem terpisah — AI jangan bilang sudah dibatalkan duluan
+      if (!convState.is_cancelled && convState.cancel_order_id !== convState.closed_order_id) {
+        systemPrompt += ` Kalau customer minta batal, JANGAN bilang pesanannya sudah dibatalkan — sistem akan menanyakan konfirmasi batal ke customer secara terpisah.`;
+      }
     }
 
     // Customer sudah cancel — bot harus hormat keputusan, JANGAN paksa beli lagi
-    if (convState.is_cancelled) {
+    if (convState.is_cancelled || (convState.closed_order_id && convState.cancel_order_id === convState.closed_order_id)) {
       systemPrompt += `\n\n[SISTEM] Customer ini SUDAH MEMBATALKAN pesanannya. Hormat keputusannya — ucapkan terima kasih, bilang pintunya selalu terbuka kalau mau order lagi. JANGAN coba persuade, rayu, atau tanya alasan berkali-kali. Cukup 1x tanya "boleh tau kenapa kak?" lalu terima jawabannya.`;
     }
 
@@ -1808,45 +1905,67 @@ Kalau pesan customer menjelaskan isi gambarnya (mis. "alamatnya yang ini"), mint
     }
 
     // ── Detect cancel ────
-    const isCancelMsg = /\b(cancel|batal|tidak jadi|tdk jadi|ga jadi|gak jadi|gk jadi|ngga jadi|gk mau|ga mau|gak mau|tidak mau)\b/i.test(message);
-    if (isCancelMsg && !convState.is_cancelled) {
-      const prevCancelCount = (convState.cancel_count || 0) + 1;
+    // Kata kunci hanya saringan awal (dicek di teks customer yang bersih, bukan bungkus [SISTEM ...]).
+    // AI memutuskan apakah customer memang minta batal. Setelah closing: bot tanya konfirmasi dulu,
+    // order baru dibatalkan kalau customer jawab YA (lihat "Jawaban customer atas pertanyaan ..." di atas).
+    const teksBatal = teksUntukDeteksiBatal(message, vnTranskripsi);
+    if (teksBatal && adaKataBatal(teksBatal) && !convState.is_cancelled) {
       const isPostClosing = !!(convState.closed_order_id || convState.order_placed);
 
       if (isPostClosing) {
-        // ── Cancel post-closing: langsung cancel order + notif grup ──
-        await updateConvState(conversation.id, { is_cancelled: true, cancel_count: prevCancelCount, cancelled_at: new Date().toISOString() });
-        console.log(`[CANCEL-POST] Conv ${conversation.id} cancelled post-closing`);
-
-        // Update order di orders_new → cancelled
-        if (convState.closed_order_id) {
-          await sbPatch('orders_new', `?id=eq.${convState.closed_order_id}`, { status: 'cancelled' })
-            .catch(e => console.error('[CANCEL-POST] Gagal update order:', e.message));
-          console.log(`[CANCEL-POST] Order ${convState.closed_order_id} → cancelled`);
-        }
-
-        // Notif ke grup Operasional, fallback ke grup recap
-        try {
-          const opsGroupJid = OPS_GROUP_JID_USER;
-          const custPhone = (customer?.wa_number || '').replace(/^62/, '0');
-          const appUrl = 'https://csadsy.vercel.app';
-          const chatLink = `${appUrl}/chat-share?conv=${conversation.id}`;
-          const cancelNotif = `❌ *Pembatalan Order*\n\n👤 ${customer?.nama || '-'} (${custPhone || '-'})\n🛒 ${product?.nama || '-'}\n💬 Alasan: "${message.slice(0, 100)}"\n\n🔗 Lihat percakapan:\n${chatLink}`;
-          if (opsGroupJid) {
-            await sendWA(waSession, opsGroupJid, cancelNotif, true).catch(() => {});
-            console.log(`[CANCEL-POST] Notif terkirim ke grup ${opsGroupJid}`);
+        const kunci = kunciOrderBatal(convState.closed_order_id, conversation.id);
+        const sudahDiproses = convState.cancel_order_id === kunci;
+        const masihNunggu = konfirmasiBatalAktif(convState.cancel_confirm_pending);
+        if (sudahDiproses || masihNunggu) {
+          console.log(`[CANCEL-POST] Conv ${conversation.id} kata batal diabaikan (${sudahDiproses ? 'order sudah diproses batal' : 'konfirmasi batal masih menunggu'})`);
+        } else {
+          const order = convState.closed_order_id
+            ? (await sbGet('orders_new', `?id=eq.${convState.closed_order_id}&select=id,status,no_resi,sampai&limit=1`).catch(() => []))[0] || null
+            : null;
+          if (!orderBisaDibatalkan(order)) {
+            console.log(`[CANCEL-POST] Conv ${conversation.id} order ${order?.id} status ${order?.status}${order?.sampai ? ' (sudah sampai)' : ''} — tidak ditanya batal`);
+          } else {
+            const niat = await cekNiatBatal({
+              teks: teksBatal, riwayat: await ambilRiwayatBatal(), sudahClosing: true,
+              namaProduk: product?.nama, aiKey, aiBase, aiFallback,
+            });
+            console.log(`[CANCEL-POST] Conv ${conversation.id} niat batal: ${niat}`);
+            if (niat === 'BATAL') {
+              await updateConvState(conversation.id, {
+                cancel_confirm_pending: {
+                  order_id: convState.closed_order_id || null,
+                  order_key: kunci,
+                  alasan: teksBatal.slice(0, 300),
+                  asked_at: new Date().toISOString(),
+                },
+              });
+              await new Promise(r => setTimeout(r, 800));
+              const tanya = pesanTanyaBatal(product?.nama);
+              const { wamid: wamid_tb } = await sendWA(waSession, reply_jid, tanya).catch(() => ({}));
+              await saveMessage(conversation.id, 'ai', tanya, wamid_tb);
+              console.log(`[CANCEL-POST] Conv ${conversation.id} ditanya konfirmasi batal`);
+            }
           }
-        } catch (e) {
-          console.error('[CANCEL-POST] Notif error:', e.message);
         }
-      } else if (prevCancelCount >= 2) {
-        // Pre-closing: 2x batal baru label
-        await updateConvState(conversation.id, { is_cancelled: true, cancel_count: prevCancelCount });
-        console.log(`[CANCEL] Conv ${conversation.id} ditandai cancelled (customer bilang ${prevCancelCount}x)`);
       } else {
-        // Pre-closing: pertama kali bilang cancel → bot masih coba retain
-        await updateConvState(conversation.id, { cancel_count: prevCancelCount });
-        console.log(`[CANCEL] Conv ${conversation.id} cancel_count=${prevCancelCount} (bot akan coba retain)`);
+        const niat = await cekNiatBatal({
+          teks: teksBatal, riwayat: await ambilRiwayatBatal(), sudahClosing: false,
+          namaProduk: product?.nama, aiKey, aiBase, aiFallback,
+        });
+        if (niat !== 'BATAL') {
+          console.log(`[CANCEL] Conv ${conversation.id} ada kata batal tapi AI: bukan batal`);
+        } else {
+          const prevCancelCount = (convState.cancel_count || 0) + 1;
+          if (prevCancelCount >= 2) {
+            // Pre-closing: 2x batal baru label
+            await updateConvState(conversation.id, { is_cancelled: true, cancel_count: prevCancelCount });
+            console.log(`[CANCEL] Conv ${conversation.id} ditandai cancelled (customer bilang ${prevCancelCount}x)`);
+          } else {
+            // Pre-closing: pertama kali bilang cancel → bot masih coba retain
+            await updateConvState(conversation.id, { cancel_count: prevCancelCount });
+            console.log(`[CANCEL] Conv ${conversation.id} cancel_count=${prevCancelCount} (bot akan coba retain)`);
+          }
+        }
       }
     }
 
