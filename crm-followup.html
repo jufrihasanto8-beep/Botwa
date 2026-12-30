@@ -140,6 +140,20 @@ body.light .prod-pick label.on{color:#2563eb}
       <div class="kirim-status" id="k-status"></div>
     </div>
 
+    <!-- AI PENDAMPINGAN -->
+    <div class="tc" id="kartu-ai">
+      <div class="tc-hdr">
+        <div class="tc-hdr-left">
+          <div class="tc-hdr-icon">🤝</div>
+          <div>
+            <div class="tc-hdr-title">AI Pendampingan CRM</div>
+            <div class="tc-hdr-sub">Nyala = chat pelanggan yang paketnya sudah sampai dibalas mode pendampingan (cara pakai, progres, tawaran repeat saat stok mau habis). Mau order lagi → dibuatkan chat baru, closing jalan seperti biasa. Mati = bot persis seperti sekarang.</div>
+          </div>
+        </div>
+      </div>
+      <div class="kirim-body" id="ai-produk" style="grid-template-columns:repeat(auto-fill,minmax(230px,1fr))"><div class="muted">Memuat…</div></div>
+    </div>
+
     <!-- DAFTAR RULE -->
     <div class="tc">
       <div class="tc-hdr">
@@ -268,7 +282,7 @@ document.getElementById('sidebar-container').innerHTML = renderSidebar('crm-foll
 const SB_URL = window.SUPABASE_URL, SB_KEY = window.SUPABASE_ANON_KEY;
 const H = { 'Content-Type':'application/json', apikey:SB_KEY, Authorization:'Bearer '+SB_KEY };
 const uid = Auth.getUser()?.id;
-let produk = [], rules = [], jadwal = [], tab = 'menunggu', tabelAda = true, kolomBaru = true, kirimAda = true, peng = null;
+let produk = [], rules = [], jadwal = [], tab = 'menunggu', tabelAda = true, kolomBaru = true, kirimAda = true, peng = null, aiAda = true;
 let editId = null, fVariasi = [''], fGambar = null, fokusIdx = 0;
 
 const VARS = [
@@ -322,7 +336,13 @@ function variasiRule(r) { return Array.isArray(r.variasi) && r.variasi.filter(Bo
 function waktuRule(r) { return r.patokan === 'habis' ? `${r.hari} hari sebelum habis` : `D+${r.hari} setelah diterima`; }
 
 async function init() {
-  produk = await req(`products?user_id=eq.${uid}&aktif=eq.true&select=id,nama,durasi_konsumsi_hari&order=created_at.asc`);
+  try { produk = await req(`products?user_id=eq.${uid}&aktif=eq.true&select=id,nama,durasi_konsumsi_hari,crm_ai_pendampingan&order=created_at.asc`); }
+  catch (e) {
+    if (!kolomBelumAda(e)) throw e;
+    aiAda = false;
+    produk = await req(`products?user_id=eq.${uid}&aktif=eq.true&select=id,nama,durasi_konsumsi_hari&order=created_at.asc`);
+  }
+  renderAIPendampingan();
   const f = document.getElementById('prod-filter');
   f.innerHTML = '<option value="">Semua produk</option>' + produk.map(p => `<option value="${p.id}">${esc(p.nama)}</option>`).join('');
   if (window.__activeProductFilter && produk.some(p => p.id === window.__activeProductFilter)) f.value = window.__activeProductFilter;
@@ -335,6 +355,26 @@ async function init() {
   await muatPengaturan();
   await muatRules();
   await perbarui(true);
+}
+
+/* ── AI Pendampingan per produk ── */
+function renderAIPendampingan() {
+  const el = document.getElementById('ai-produk');
+  if (!aiAda) { el.innerHTML = '<div class="muted">SQL AI Pendampingan belum dijalankan, saklar belum bisa dipakai.</div>'; return; }
+  if (!produk.length) { el.innerHTML = '<div class="muted">Belum ada produk aktif.</div>'; return; }
+  el.innerHTML = produk.map(p => `<label style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;cursor:pointer">
+      <span style="font-size:13px;color:var(--text)">${esc(p.nama)}${p.durasi_konsumsi_hari ? '' : '<div class="muted">durasi konsumsi kosong, tawaran repeat cuma kalau customer minta</div>'}</span>
+      <span class="tog"><input type="checkbox" ${p.crm_ai_pendampingan ? 'checked' : ''} onchange="setAIPendampingan('${p.id}', this)"><span></span></span>
+    </label>`).join('');
+}
+async function setAIPendampingan(id, cb) {
+  const p = produk.find(x => x.id === id);
+  if (cb.checked && !confirm(`Nyalakan AI Pendampingan untuk ${p?.nama || 'produk ini'}? Chat pelanggan yang paketnya sudah sampai akan dibalas mode pendampingan mulai pesan berikutnya.`)) { cb.checked = false; return; }
+  try {
+    await req(`products?id=eq.${id}`, { method:'PATCH', body:{ crm_ai_pendampingan: cb.checked } });
+    if (p) p.crm_ai_pendampingan = cb.checked;
+    toast(cb.checked ? 'AI Pendampingan ON' : 'AI Pendampingan OFF');
+  } catch (e) { cb.checked = !cb.checked; toast('Gagal: ' + e.message); }
 }
 
 /* ── Pengiriman ── */

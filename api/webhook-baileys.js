@@ -24,6 +24,7 @@ const { isNoCOD, buildNoCODRule, cariTawaranCOD, bersihkanTawaranCOD, barisKurir
 const { BUKTI_TF_MSG_PREFIX, rekeningStatusLabel, isTransferMetode, metodeBayarAktif, needsFallbackQC, pesananSudahLunas, submitBuktiTfQC, submitBuktiTfFallbackQC } = require('./_lib/bukti-tf-qc');
 const { teksUntukDeteksiBatal, adaKataBatal, konfirmasiBatalAktif, kunciOrderBatal, orderBisaDibatalkan, cekNiatBatal, klasifikasiJawabanBatal, pesanTanyaBatal, notifBatal } = require('./_lib/batal');
 const { detectVoucher, validateVoucher, parseVoucherDiscount, getActiveVoucher, redeemVoucher, applyVoucherToOngkir, applyVoucherToHarga, isManualVoucher } = require('./_lib/voucher');
+const { tanganiCRM } = require('./_lib/crm-reply');
 
 // Ambil objek JSON dari jawaban vision (boleh dibungkus ```json atau ada teks lain).
 // Return null kalau tidak ada JSON utuh (mis. jawaban kepotong max_tokens).
@@ -531,6 +532,13 @@ rekening_cocok: true jika cocok dengan rekening sistem, false jika tidak, null j
         await updateConvState(conversation.id, { closed_order_id: existingOrders[0].id }).catch(() => {});
         console.log(`[backfill] closed_order_id set untuk conv ${conversation.id} → order ${existingOrders[0].id}`);
       }
+    }
+
+    // ── CRM: pelanggan yang paketnya sudah sampai → AI Pendampingan (saklar per produk, logika di _lib/crm-reply.js) ──
+    if (product?.crm_ai_pendampingan === true) {
+      const crm = await tanganiCRM({ conversation, convState, customer, product, userId, waSession, replyJid: reply_jid, pesan: msgText, aiKey, aiBase, aiFallback, model: chatModel })
+        .catch(e => { console.error('[crm] error, lanjut alur biasa:', e.message); return null; });
+      if (crm?.handled) return res.status(200).json({ ok: true, crm: crm.aksi });
     }
 
     // ── Voucher code detection ─────────────────────────────────
