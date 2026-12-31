@@ -636,7 +636,8 @@ async function resolveWilayahPreClaude({
   const lagiKonfirmasiOrder = convState.awaiting_order_confirm || convState.awaiting_order_correction;
   if (convState.ongkir && !autoOngkirResult && !lagiKonfirmasiOrder) {
     const qtyMatch = message.match(/\b(\d+)\s*(?:box|botol|pcs|buah|paket|biji|butir|kotak|dus|kardus|pack)\b/i)
-                   || message.match(/\b(?:mau|beli|ambil|pesan|order|qty)\s*(\d+)\b/i);
+                   || message.match(/\b(?:mau|beli|ambil|pesan|order|qty)\s*(\d+)\b/i)
+                   || message.match(/^\s*(\d{1,2})\s*(?:aja|ajah|saja|dulu)\b/i); // "1 aja", "2 dulu"
     if (qtyMatch) {
       const qtyBaru = parseInt(qtyMatch[1] || qtyMatch[2]);
       const qtyLama = parseInt(convState.qty) || 0;

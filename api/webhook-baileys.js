@@ -19,6 +19,7 @@ const { customerMintaFoto } = require('./_lib/penanda-foto');
 const { kirimFotoProduk } = require('./_lib/foto-produk');
 const { getChatModel } = require('./_lib/source-config');
 const { resolveWilayahPreClaude, bacaAlamatDetail } = require('./_lib/auto-wilayah');
+const { qtyHitungOngkir } = require('./_lib/qty-hitung');
 const { siapkanWilayah, saranStr, cocokkanAlamat } = require('./_lib/wilayah-matcher');
 const { isNoCOD, buildNoCODRule, cariTawaranCOD, bersihkanTawaranCOD, barisKurirTF } = require('./_lib/no-cod');
 const { BUKTI_TF_MSG_PREFIX, rekeningStatusLabel, isTransferMetode, metodeBayarAktif, needsFallbackQC, pesananSudahLunas, submitBuktiTfQC, submitBuktiTfFallbackQC } = require('./_lib/bukti-tf-qc');
@@ -1169,7 +1170,7 @@ Jawab SATU KATA saja.` }],
           const wilayahGeo = [geo.kecamatan, geo.kota, geo.provinsi].filter(Boolean).join(', ');
           const alamatGeo  = [geo.kelurahan, geo.kecamatan, geo.kota, geo.provinsi].filter(Boolean).join(', ');
           console.log(`Reverse geocode: ${wilayahGeo}`);
-          const hasilGeo = await hitungOngkir(wilayahGeo, product, parseInt(convState.qty) || 1, userMngAreaId).catch(() => null);
+          const hasilGeo = await hitungOngkir(wilayahGeo, product, qtyHitungOngkir(convState, product), userMngAreaId).catch(() => null);
           if (hasilGeo) {
             await updateConvState(conversation.id, { wilayah: wilayahGeo, ongkir: hasilGeo, alamat: alamatGeo });
             convState.ongkir  = hasilGeo;
@@ -1293,7 +1294,7 @@ Jawab SATU KATA saja.` }],
     if (convState.wilayah_data && !convState.ongkir && !autoLoadedOngkir && product) {
       try {
         const wd = convState.wilayah_data;
-        const hasilAuto = await hitungOngkir(wd, product, parseInt(convState.qty) || 1, userMngAreaId);
+        const hasilAuto = await hitungOngkir(wd, product, qtyHitungOngkir(convState, product), userMngAreaId);
         if (hasilAuto) {
           await updateConvState(conversation.id, { ongkir: hasilAuto, waiting_for_location: false });
           convState.ongkir = hasilAuto;
@@ -1310,7 +1311,7 @@ Jawab SATU KATA saja.` }],
     if ((convState.wilayah_data || convState.wilayah) && product && !autoLoadedOngkir) {
       try {
         const ongkirInput = convState.wilayah_data || convState.wilayah;
-        const freshOngkir = await hitungOngkir(ongkirInput, product, parseInt(convState.qty) || 1, userMngAreaId);
+        const freshOngkir = await hitungOngkir(ongkirInput, product, qtyHitungOngkir(convState, product), userMngAreaId);
         if (freshOngkir) {
           await updateConvState(conversation.id, { ongkir: freshOngkir, waiting_for_location: false });
           convState.ongkir = freshOngkir;
@@ -1612,7 +1613,7 @@ JANGAN langsung kirim ulang ringkasan pesanan kalau customer tidak minta.`;
         // Hitung ongkir otomatis dari wilayah KTP
         let hasilKTP = null;
         if (wilayahKTP && !convState.ongkir) {
-          hasilKTP = await hitungOngkir(wilayahKTP, product, parseInt(convState.qty) || 1, userMngAreaId).catch(() => null);
+          hasilKTP = await hitungOngkir(wilayahKTP, product, qtyHitungOngkir(convState, product), userMngAreaId).catch(() => null);
           if (hasilKTP) {
             stateKTP.wilayah = wilayahKTP;
             stateKTP.ongkir  = hasilKTP;
@@ -1670,7 +1671,7 @@ Data sudah tersimpan. Konfirmasi ke customer bahwa data sudah tercatat, lanjutka
         // Hitung ongkir otomatis dari wilayah di gambar
         let hasilAlamat = null;
         if (wilayahImg && !convState.ongkir) {
-          hasilAlamat = await hitungOngkir(wilayahImg, product, parseInt(convState.qty) || 1, userMngAreaId).catch(() => null);
+          hasilAlamat = await hitungOngkir(wilayahImg, product, qtyHitungOngkir(convState, product), userMngAreaId).catch(() => null);
           if (hasilAlamat) {
             stateAlamat.wilayah = wilayahImg;
             stateAlamat.ongkir  = hasilAlamat;
