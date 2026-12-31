@@ -15,6 +15,7 @@ const { adaPenandaFoto, hapusPenandaFoto } = require('./penanda-foto');
 const { applyVoucherToOngkir, applyVoucherToHarga } = require('./voucher');
 const { isNoCOD } = require('./no-cod');
 const { clearStalePendingKec } = require('./auto-wilayah');
+const { qtyHitungOngkir } = require('./qty-hitung');
 const { cariWilayahTeks, ambilDesaTeks, wilayahStr: fmtWilayahMatcher } = require('./wilayah-matcher');
 
 // Kelurahan di kecamatan yang sama sudah terkunci (wilayah_data / ongkir.area) dan ongkir sudah dihitung?
@@ -458,7 +459,7 @@ ${ongkirInfo}`;
       console.log(`[WILAYAH_OK] "${wilayah}" tidak ditemukan di local DB — fallback Mengantar`);
       await updateConvState(conversation.id, { wilayah, proposed_wilayah: null, pending_kecamatan: null });
       convState.pending_kecamatan = null;
-      const hasil = await hitungOngkir(wilayah, product, parseInt(convState.qty) || 1, userMngAreaId);
+      const hasil = await hitungOngkir(wilayah, product, qtyHitungOngkir(convState, product), userMngAreaId);
       if (hasil) {
         await updateConvState(conversation.id, { ongkir: hasil });
         convState.ongkir = hasil;
@@ -509,7 +510,7 @@ ${ongkirInfo}`;
   if (cekOngkirMatch && !autoOngkirResult && !wilayahOkMatch) {
     const wilayah = cekOngkirMatch[1].trim();
     await updateConvState(conversation.id, { wilayah });
-    const hasil = await hitungOngkir(wilayah, product, parseInt(convState.qty) || 1, userMngAreaId);
+    const hasil = await hitungOngkir(wilayah, product, qtyHitungOngkir(convState, product), userMngAreaId);
     if (hasil) {
       await updateConvState(conversation.id, { ongkir: hasil });
       convState.ongkir = hasil; // update local state
@@ -621,7 +622,7 @@ ${ongkirInfo}`;
     );
     if (match) {
       // Apply diskon ongkir per qty (persen/rupiah) — tidak pakai promo_ongkir global lagi
-      const curQty = parseInt(convState.qty) || 1;
+      const curQty = qtyHitungOngkir(convState, product);
       const dokGanti = Array.isArray(product?.diskon_ongkir_per_qty)
         ? product.diskon_ongkir_per_qty.find(d => d.qty === curQty)
         : null;
@@ -632,11 +633,12 @@ ${ongkirInfo}`;
         else ongkirPromo = Math.round(match.ongkir * (1 - dokGanti.diskon / 100));
       }
 
-      const harga = product?.harga || 0;
-      const totalTransferBulat = bulatkan(harga + ongkirPromo);
+      // Harga sesuai jumlah box (paket) — sama dengan ringkasan; total tidak dibulatkan
+      const harga = resolveHargaBundling(product, curQty) || product?.harga || 0;
+      const totalTransferBulat = harga + ongkirPromo;
       const feeCODRaw = Math.ceil((harga + ongkirPromo) * 0.03);
-      const totalCODBulat = bulatkan(harga + ongkirPromo + feeCODRaw);
-      const feeCODBulat = totalCODBulat - harga - ongkirPromo; // derive dari total agar konsisten
+      const totalCODBulat = harga + ongkirPromo + feeCODRaw;
+      const feeCODBulat = feeCODRaw;
       const tanpaCOD = isNoCOD(convState.ongkir); // wilayah tanpa COD → jangan munculkan angka COD lagi
       const newOngkir = {
         ...convState.ongkir,

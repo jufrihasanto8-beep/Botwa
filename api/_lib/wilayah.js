@@ -888,9 +888,11 @@ async function hitungOngkir(wilayahInput, product, qty = 1, userMngOriginId = nu
     const harga = resolveHargaBundling(product, qty);
 
     // Step 7: Hitung total — Transfer pakai kurir termurah, COD pakai kurir termurah yang bisa COD
-    const totalTransferBulat = bulatkan(harga + ongkirPromo);
+    // Total TIDAK dibulatkan: rumusnya sama persis dengan ringkasan konfirmasi & order
+    // (harga + ongkir + fee COD 3% dibulatkan ke atas), jadi angka yang disebut bot = angka yang ditagih.
+    const totalTransferBulat = harga + ongkirPromo;
     const codFeeCOD          = codAvailable ? Math.ceil((harga + codOngkirPromo) * 0.03) : 0;
-    const totalCODBulat      = codAvailable ? bulatkan(harga + codOngkirPromo + codFeeCOD) : 0;
+    const totalCODBulat      = codAvailable ? harga + codOngkirPromo + codFeeCOD : 0;
     const feeCODBulat        = codAvailable ? totalCODBulat - harga - codOngkirPromo : 0;
 
     if (codAvailable && codEkspedisi !== ekspedisi) {
@@ -900,7 +902,7 @@ async function hitungOngkir(wilayahInput, product, qty = 1, userMngOriginId = nu
     const allRates = rates.map(r => {
       const rPromo  = applyDiskon(r.price);
       const rFeeCOD = Math.ceil((harga + rPromo) * 0.03);
-      return { nama: r.courier_name, ongkir: r.price, ongkirPromo: rPromo, totalTF: bulatkan(harga + rPromo), totalCOD: bulatkan(harga + rPromo + rFeeCOD), cod_supported: r.cod_supported };
+      return { nama: r.courier_name, ongkir: r.price, ongkirPromo: rPromo, totalTF: harga + rPromo, totalCOD: harga + rPromo + rFeeCOD, cod_supported: r.cod_supported };
     });
 
     const result = {
