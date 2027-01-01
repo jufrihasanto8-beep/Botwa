@@ -343,6 +343,18 @@ Customer merasa DIDENGAR & terbantu. Kalau cocok → order tercatat.
 Customer puas balik lagi & rekomendasiin > maksa satu transaksi.`;
 }
 
+/* ── Teks ongkir baris COD ─────────────────────────────────
+ * Admin COD sengaja digabung ke angka ongkir. Kalau ada potongan ongkir, tampilkan coretan
+ * seperti baris Transfer: ~ongkir asli + admin~ ongkir setelah potongan + admin.
+ * Rumusnya sama dengan coretan di ringkasan konfirmasi (order.js), jadi customer tidak lihat angka baru.
+ */
+function teksOngkirCOD(ongkirAsli, ongkirPromo, feeCOD, fmt) {
+  const tampil = (ongkirPromo || 0) + (feeCOD || 0);
+  return (ongkirAsli || 0) > (ongkirPromo || 0)
+    ? `~${fmt((ongkirAsli || 0) + (feeCOD || 0))}~ ${fmt(tampil)}`
+    : fmt(tampil);
+}
+
 /* ── BUILD INJEKSI ONGKIR untuk Claude ───────────────────── */
 function buildOngkirInjeksi(hasil, product, konteks = '') {
   const fmt = (n) => `Rp ${n.toLocaleString('id-ID')}`;
@@ -436,7 +448,7 @@ function buildOngkirInjeksi(hasil, product, konteks = '') {
 
 Paket ${defaultPaket.qty} box ${product?.nama || 'Produk'}:
 💳 Transfer: ${fmt(defaultHarga)} + ongkir ${defaultOngkirDisplay} = TOTAL ${fmt(defaultTotalTF)}
-📦 COD: ${fmt(defaultHarga)} + ongkir ${fmt(codDefOngkir + codDefFee)} = TOTAL ${fmt(codDefTotal)}
+📦 COD: ${fmt(defaultHarga)} + ongkir ${teksOngkirCOD(codOngkirAsliBase, codDefOngkir, codDefFee, fmt)} = TOTAL ${fmt(codDefTotal)}
 
 ${viaInfo}
 
@@ -468,7 +480,7 @@ ${tabelSemuaPaket}
 HARGA 1 BOX (kalau customer minta 1 saja):
 ${codOk
   ? `💳 Transfer: ${fmt(satuanHarga)} + ongkir ${fmt(satuanOngkir)} = TOTAL ${fmt(satuanTotalTF)}
-📦 COD: ${fmt(satuanHarga)} + ongkir ${fmt(satuanCodOng + satuanCodFee)} = TOTAL ${fmt(satuanTotalCOD)}`
+📦 COD: ${fmt(satuanHarga)} + ongkir ${teksOngkirCOD(codOngkirAsliBase, satuanCodOng, satuanCodFee, fmt)} = TOTAL ${fmt(satuanTotalCOD)}`
   : `💳 Transfer: ${fmt(satuanHarga)} + ongkir ${fmt(satuanOngkir)} = TOTAL ${fmt(satuanTotalTF)}`}
 Kalau customer pilih 1 box: berikan harga di atas, lalu SEKALI rekomendasikan paket bundling lebih hemat. Kalau tetap pilih 1 → langsung proses, jangan paksa.`;
 
@@ -486,7 +498,7 @@ Kalau customer pilih 1 box: berikan harga di atas, lalu SEKALI rekomendasikan pa
 ${product?.nama || 'Produk'} ${fmt(hasil.harga)}
 
 💳 Transfer: ${fmt(hasil.harga)} + ongkir ${ongkirDisplay} = TOTAL ${fmt(hasil.totalTransfer)}
-📦 COD: ${fmt(hasil.harga)} + ongkir ${fmt(nbCodOngkir + nbCodFee)} = TOTAL ${fmt(hasil.totalCOD)}
+📦 COD: ${fmt(hasil.harga)} + ongkir ${teksOngkirCOD(hasil.codOngkirAsli || ongkirAsli, nbCodOngkir, nbCodFee, fmt)} = TOTAL ${fmt(hasil.totalCOD)}
 
 ${nbViaInfo}
 
@@ -538,7 +550,6 @@ function buildQtyChangeInjeksi(hasil, product, qty, prevOngkir = null) {
   const ongkirDisplay = hasil.ongkirAsli !== hasil.ongkirPromo
     ? `~${fmt(hasil.ongkirAsli)}~ ${fmt(hasil.ongkirPromo)}`
     : fmt(hasil.ongkirPromo);
-  const codOngkir = (hasil.codOngkirPromo || hasil.ongkirPromo || 0) + (hasil.feeCOD || 0);
   const codKurirBeda = hasil.codEkspedisi && hasil.codEkspedisi !== hasil.ekspedisi;
   const viaInfo = noCOD || !codKurirBeda
     ? `Via ${hasil.ekspedisi || 'kurir'} ya kak 🚗`
@@ -546,7 +557,7 @@ function buildQtyChangeInjeksi(hasil, product, qty, prevOngkir = null) {
 
   let totalBlok = `${namaProduk} ${qty} box:\n`
     + `💳 Transfer: ${fmt(hasil.harga)} + ongkir ${ongkirDisplay} = TOTAL ${fmt(hasil.totalTransfer)}`;
-  if (!noCOD) totalBlok += `\n📦 COD: ${fmt(hasil.harga)} + ongkir ${fmt(codOngkir)} = TOTAL ${fmt(hasil.totalCOD)}`;
+  if (!noCOD) totalBlok += `\n📦 COD: ${fmt(hasil.harga)} + ongkir ${teksOngkirCOD(hasil.codOngkirAsli || hasil.ongkirAsli, hasil.codOngkirPromo || hasil.ongkirPromo, hasil.feeCOD, fmt)} = TOTAL ${fmt(hasil.totalCOD)}`;
   totalBlok += `\n\n${viaInfo}`;
 
   // Pembanding: total paket bundling yang sebelumnya sudah ditampilkan (angka dari hitungan sistem, bukan karangan)
