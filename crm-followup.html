@@ -229,10 +229,21 @@ body.light .prod-pick label.on{color:#2563eb}
         </select>
       </div>
       <div class="fg">
+        <div class="lbl">Jam kirim</div>
+        <select class="sel" id="f-jam-mode" onchange="ubahJamMode()">
+          <option value="tetap">Jam tetap</option>
+          <option value="ikut_sampai">Ikut jam paket sampai</option>
+        </select>
+      </div>
+    </div>
+    <div class="grid2" id="fg-jam">
+      <div class="fg">
         <div class="lbl">Jam kirim (WIB)</div>
         <input class="inp" id="f-jam" type="time" value="10:00">
       </div>
+      <div></div>
     </div>
+    <div class="hint" id="f-jam-hint" style="font-size:11px;color:var(--text-2);margin:-6px 0 10px"></div>
     <div class="hint" id="f-patokan-hint" style="font-size:11px;color:var(--text-2);margin:-6px 0 14px"></div>
 
     <div class="fg">
@@ -282,7 +293,7 @@ document.getElementById('sidebar-container').innerHTML = renderSidebar('crm-foll
 const SB_URL = window.SUPABASE_URL, SB_KEY = window.SUPABASE_ANON_KEY;
 const H = { 'Content-Type':'application/json', apikey:SB_KEY, Authorization:'Bearer '+SB_KEY };
 const uid = Auth.getUser()?.id;
-let produk = [], rules = [], jadwal = [], tab = 'menunggu', tabelAda = true, kolomBaru = true, kirimAda = true, peng = null, aiAda = true;
+let produk = [], rules = [], jadwal = [], tab = 'menunggu', tabelAda = true, kolomBaru = true, jamModeAda = true, kirimAda = true, peng = null, aiAda = true;
 let editId = null, fVariasi = [''], fGambar = null, fokusIdx = 0;
 
 const VARS = [
@@ -351,6 +362,11 @@ async function init() {
   catch (e) {
     if (tabelBelumAda(e)) { tabelAda = false; kolomBaru = false; catatan('Tabel Follow up CRM belum ada di database. Rule belum bisa disimpan.'); }
     else if (kolomBelumAda(e)) { kolomBaru = false; catatan('SQL rule multi produk belum dijalankan, jadi rule baru belum bisa disimpan.'); }
+  }
+  // Cek kolom jam_mode (pilihan jam ikut paket sampai) sudah ada
+  if (tabelAda && kolomBaru) {
+    try { await req('crm_fu_aturan?select=jam_mode&limit=1'); }
+    catch (e) { if (kolomBelumAda(e)) jamModeAda = false; }
   }
   await muatPengaturan();
   await muatRules();
@@ -483,7 +499,7 @@ function renderRules() {
     const prodChips = ids.length ? ids.map(id => `<span class="chip">${esc(namaProduk(id))}</span>`).join('') : '<span class="chip">Semua produk</span>';
     return `<div class="rule${r.aktif===false?' off':''}">
       <div class="rule-top">
-        <div><div class="rule-nama">${esc(r.nama)}</div><div class="rule-waktu">${esc(waktuRule(r))} · ${esc(String(r.jam||'10:00').slice(0,5))} WIB</div></div>
+        <div><div class="rule-nama">${esc(r.nama)}</div><div class="rule-waktu">${esc(waktuRule(r))} · ${r.jam_mode === 'ikut_sampai' ? 'ikut jam paket sampai' : esc(String(r.jam||'10:00').slice(0,5)) + ' WIB'}</div></div>
         <label class="tog" title="Aktif / nonaktif"><input type="checkbox" ${r.aktif!==false?'checked':''} onchange="setAktif('${r.id}',this.checked)"><span></span></label>
       </div>
       <div class="chips">${prodChips}</div>
@@ -520,6 +536,9 @@ function bukaModal(id) {
   document.getElementById('f-hari').value = r ? r.hari : 1;
   document.getElementById('f-patokan').value = r?.patokan || 'sampai';
   document.getElementById('f-jam').value = String(r?.jam || '10:00').slice(0,5);
+  document.getElementById('f-jam-mode').value = r?.jam_mode === 'ikut_sampai' ? 'ikut_sampai' : 'tetap';
+  document.getElementById('f-jam-mode').querySelector('[value=ikut_sampai]').disabled = !jamModeAda;
+  ubahJamMode();
   const pf = document.getElementById('prod-filter').value;
   const terpilih = r ? idsRule(r) : (pf ? [pf] : []);
   document.getElementById('f-produk').innerHTML = produk.map(p =>
@@ -535,6 +554,16 @@ function bukaModal(id) {
 }
 function tutupModal() { document.getElementById('ov').classList.remove('show'); }
 
+function ubahJamMode() {
+  const ikut = document.getElementById('f-jam-mode').value === 'ikut_sampai';
+  document.getElementById('fg-jam').style.display = ikut ? 'none' : '';
+  const jm = String(peng?.jam_mulai || '08:00').slice(0,5), js = String(peng?.jam_selesai || '20:00').slice(0,5);
+  document.getElementById('f-jam-hint').textContent = !jamModeAda
+    ? 'Pilihan "Ikut jam paket sampai" aktif setelah SQL-nya dijalankan.'
+    : ikut
+      ? `Dikirim di jam paket sampai + acak 0–20 menit, jadi kiriman tersebar sepanjang hari. Kalau jamnya di luar jam kirim (${jm}–${js} WIB), digeser ke awal jam kirim berikutnya + acak 0–2 jam biar ga numpuk. Lebih aman buat nomor CS.`
+      : 'Semua customer di rule ini dikirim di jam yang sama. Kalau banyak, lebih aman pilih "Ikut jam paket sampai".';
+}
 function produkTerpilih() { return [...document.querySelectorAll('#f-produk input:checked')].map(i => i.value); }
 function ubahPatokan() {
   const pat = document.getElementById('f-patokan').value;
@@ -633,6 +662,7 @@ async function simpanRule() {
   const body = {
     user_id:uid, nama, hari, patokan:document.getElementById('f-patokan').value,
     jam:document.getElementById('f-jam').value || '10:00', mode:'template',
+    ...(jamModeAda ? { jam_mode: document.getElementById('f-jam-mode').value === 'ikut_sampai' ? 'ikut_sampai' : 'tetap' } : {}),
     product_ids: ids.length ? ids : null, product_id: ids[0] || null,
     variasi, isi: variasi[0], gambar_url: fGambar, updated_at: new Date().toISOString(),
   };
