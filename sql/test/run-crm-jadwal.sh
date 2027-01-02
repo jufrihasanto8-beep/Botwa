@@ -19,4 +19,7 @@ psql -q -v ON_ERROR_STOP=1 -d $DB -f sql/2026-12-30-crm-promo.sql
 psql -q -v ON_ERROR_STOP=1 -d $DB -f sql/2026-12-30-crm-promo.sql   # jalankan ulang: harus aman
 psql -q -v ON_ERROR_STOP=1 -d $DB -f sql/2026-12-30-crm-promo-hadiah.sql
 psql -q -v ON_ERROR_STOP=1 -d $DB -f sql/2026-12-30-crm-promo-hadiah.sql   # jalankan ulang: harus aman
+psql -q -v ON_ERROR_STOP=1 -d $DB -f sql/2027-01-02-crm-jam-ikut-sampai.sql
+psql -q -v ON_ERROR_STOP=1 -d $DB -f sql/2027-01-02-crm-jam-ikut-sampai.sql   # jalankan ulang: harus aman
+psql -q -v ON_ERROR_STOP=1 -d $DB -f sql/test/crm-jam-test.sql
 echo "OK tes SQL CRM lulus"
